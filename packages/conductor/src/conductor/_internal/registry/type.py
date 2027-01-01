@@ -20,7 +20,7 @@ A registry also knows every value type its nodes use, each by its id. Types belo
 process, so two registries may each have their own ``text`` type. ``registry.describe()`` shows an editor every node
 and every type.
 
-A host can give the nodes titles of its own, as in another language: ``registry.with_titles`` returns a new registry
+A host can give the nodes titles of its own, as in another language: ``registry.reword`` returns a new registry
 whose nodes are copies with those titles, so everything that reads them shows them. It can title the nodes' types and
 categories too, which ``registry.describe()`` shows.
 
@@ -171,7 +171,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         self._category = category
         self._tags = tuple(read["tags"])
         self._extra = dict(read["extra"])
-        #: The host's titles for the types and for the nodes' categories, each by id (``with_titles``). Only for a
+        #: The host's titles for the types and for the nodes' categories, each by id (``reword``). Only for a
         #: type or category that is here: ``_set_contents`` drops the rest. Never changed in place, so a copy may
         #: share them.
         self._type_titles: dict[str, str] = {}
@@ -299,9 +299,9 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         nodes does. Its nodes are checked against this registry's class when a graph is compiled. The same goes for
         ``event_type``.
 
-        The titles ``with_titles`` gave it come along: its nodes keep theirs, and those of its types and categories
+        The titles ``reword`` gave it come along: its nodes keep theirs, and those of its types and categories
         are added. Where both registries title one type or category, this registry's title wins, as its defaults do.
-        A registry made from this one by ``with_titles`` puts its titles on top.
+        A registry made from this one by ``reword`` puts its titles on top.
 
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
@@ -334,7 +334,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
         self._category_titles = {**subregistry._category_titles, **self._category_titles}
 
-    def with_titles(
+    def reword(
         self,
         *,
         nodes: Mapping[str, NodeTitles] = MappingProxyType({}),
@@ -346,7 +346,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         A host titles nodes by id, rather than declaring each node again: its title and description, and its inputs,
         outputs and choices::
 
-            danish = registry.with_titles(nodes={
+            danish = registry.reword(nodes={
                 "text-uppercase": {
                     "title": "Store bogstaver",
                     "description": "Skriver teksten med store bogstaver.",
@@ -415,7 +415,7 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
         """Returns a new registry with only the nodes ``predicate`` keeps.
 
         It has the same defaults, named types, ``context_type`` and ``event_type`` as this one, and what is in it
-        keeps its titles (``with_titles``).
+        keeps its titles (``reword``).
         """
         kept = copy.copy(self)
         nodes = {
@@ -518,9 +518,9 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
         Each type lists the types that take a value of it, its own type included. That list is worked out from
         subclassing and each type's ``accepts``, so nobody keeps a table of it by hand. A type's title is the one
-        ``with_titles`` gives it, or else its own.
+        ``reword`` gives it, or else its own.
 
-        The category of each node it lists is listed with its title: the one ``with_titles`` gives it, or else its
+        The category of each node it lists is listed with its title: the one ``reword`` gives it, or else its
         id. So a subgraph left out adds no category, and an editor never draws an empty group.
         """
         types = self.types.items()

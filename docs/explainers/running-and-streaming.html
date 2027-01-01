@@ -528,14 +528,14 @@ body { margin: 0; }
     <div class="section-head">
     <p class="eyebrow">Starting a run</p>
     <h2 id="start-h">A run is made from a graph</h2>
-    <p class="muted"><code>graph.with_inputs(...)</code> checks the inputs and returns a run that hasn't started. Its status is <code>ready</code>. <code>await run.resume()</code> calls every node that is ready, until the run is complete, waits for a person, fails or hits a limit. <code>await graph.run(...)</code> is the two in one call. In plain code, such as a script or a test, <code>resume_sync</code> and <code>run_sync</code> do the same.</p>
+    <p class="muted"><code>Run(graph, inputs)</code> makes a run, and <code>graph.run(inputs)</code> runs it. The first checks the inputs and calls no node. Its status is <code>ready</code>. <code>await run.resume()</code> calls every node that is ready, until the run is complete, waits for a person, fails or hits a limit. <code>await graph.run(...)</code> is the two in one call. In plain code, such as a script or a test, <code>resume_sync</code> and <code>run_sync</code> do the same.</p>
   </div>
 
       <figcaption>The run you call <code>resume()</code> on keeps its outcomes. The scheduler writes into a copy, and the copy comes back. The <code class="int" title="Internal">RunBlueprint</code> is the graph flattened for running. It holds every function node of the graph and of its <a href="subgraphs.html#open">subgraphs</a>, in the order a run tries them, with what each call reads.</figcaption>
     <p class="small">Solid boxes are public. The dashed boxes are internal.</p>
       </div>
     <div class="diagram">
-      <svg viewBox="0 0 900 250" role="img" aria-label="graph.with_inputs checks the inputs and makes a ready run, building the blueprint when the graph's first run is made. resume or stream copies the run, runs one Scheduler on the copy, and returns the copy with new outcomes.">
+      <svg viewBox="0 0 900 250" role="img" aria-label="Run(graph, inputs) checks the inputs and makes a ready run, building the blueprint when the graph's first run is made. resume or stream copies the run, runs one Scheduler on the copy, and returns the copy with new outcomes.">
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="d-head"/></marker>
           <marker id="ahk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="d-head key"/></marker>
@@ -551,7 +551,7 @@ body { margin: 0; }
         <text class="d-arrow" x="93" y="152">first run made</text>
 
         <path class="d-line" d="M150 99 L250 99" marker-end="url(#ah)"/>
-        <text class="d-arrow" x="200" y="90" text-anchor="middle">with_inputs()</text>
+        <text class="d-arrow" x="200" y="90" text-anchor="middle">Run(...)</text>
         <text class="d-sub" x="200" y="117" text-anchor="middle">inputs checked</text>
 
         <rect class="d-box" x="254" y="70" width="130" height="58" rx="8"/>
@@ -620,7 +620,7 @@ def lines(text: str) -> Series[str]:
 # shout and join as in the README
 graph = Graph.compile(make_graph(lines, shout, join), registry)
 
-run = graph.with_inputs({"text": "a\nb\nc"})
+run = Run(graph, {"text": "a\nb\nc"})
 print(run.status)
 print(run.progress.nodes["shout"].model_dump())
 
@@ -630,8 +630,8 @@ done = run.resume_sync()
 print(done.status, done.outputs)
 print(done.results)</pre>
 <pre class="out">ready
-{'finished': 0, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 0, 'total': None}
-{'finished': 0, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 3, 'total': 3}
+{'finished': 0, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 0, 'total': None}
+{'finished': 0, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 3, 'total': 3}
 complete {'result': 'A!+B!+C!'}
 {'lines': {'result': ['a', 'b', 'c']}, 'shout': {'result': ['A!', 'B!', 'C!']}, 'join': {'result': 'A!+B!+C!'}}</pre>
     </div>
@@ -711,13 +711,13 @@ complete {'result': 'A!+B!+C!'}
     <p class="eyebrow">What a call leaves behind</p>
     <h2 id="outcomes-h">Four kinds of outcome</h2>
     <p class="muted">A call has at most one outcome, and once stored it doesn't change, except that an answer turns <code class="int" title="Internal">Unanswered</code> into <code class="int" title="Internal">Done</code>, and a decline removes every <code class="int" title="Internal">Unanswered</code>. Three of the four kinds have outputs that the next node can read. <code class="int" title="Internal">Unanswered</code> has none yet, so a call that reads it isn't ready.</p>
-    <p class="muted">You never import the four classes. You see them through <code>run.results</code>, <a href="asking-a-person.html#host"><code>run.waiting</code></a>, <code>run.none_input_calls</code> and <code>run.status</code>.</p>
+    <p class="muted">You never import the four classes. You see them through <code>run.results</code>, <a href="asking-a-person.html#host"><code>run.waiting</code></a>, <code>run.left_out</code> and <code>run.status</code>.</p>
   </div>
   <div class="kinds">
     <div class="kind"><span class="swatch sw-done"></span><span><b>Done</b><span class="lvl int">Internal</span></span><p>The call has its outputs. The function returned them, or it asked and a person answered.</p></div>
     <div class="kind"><span class="swatch sw-unans"></span><span><b>Unanswered</b><span class="lvl int">Internal</span></span><p>The function raised <a href="asking-a-person.html#walk"><code>Ask</code></a>, and no answer has come. It keeps the prompt, the choices and the proposed answer.</p></div>
     <div class="kind"><span class="swatch sw-skip"></span><span><b>Skipped</b><span class="lvl int">Internal</span></span><p>The function wasn't called, because an input gets only <a href="nodes-and-types.html#outputs"><code>SKIPPED</code></a>. The node is downstream of a branch that wasn't chosen. Every output is <code>SKIPPED</code>.</p></div>
-    <div class="kind"><span class="swatch sw-none"></span><span><b>NoneInput</b><span class="lvl int">Internal</span></span><p>The function wasn't called, because an argument was <code>None</code> and its parameter doesn't take <code>None</code>. <code>run.none_input_calls</code> lists these.</p></div>
+    <div class="kind"><span class="swatch sw-none"></span><span><b>NoneInput</b><span class="lvl int">Internal</span></span><p>The call was left out: the function wasn't called, because an argument was <code>None</code> and its parameter doesn't take <code>None</code>. <code>run.left_out</code> lists these.</p></div>
   </div>
 </section>
 
@@ -758,7 +758,7 @@ graph = Graph.compile(make_graph(lines, tidy, gate, approve, edges=[
 run = graph.run_sync({"text": "ok\n \nskip\nask"})
 print(run.status, run.results["approve"]["result"])
 print(run.results["gate"])
-print(run.none_input_calls)
+print(run.left_out)
 print([waiting.loc for waiting in run.waiting])</pre>
     </div>
     <figure>
@@ -769,7 +769,7 @@ print([waiting.loc for waiting in run.waiting])</pre>
       <p class="label">what it prints</p>
 <pre class="out">waiting [True, None, None, None]
 {'keep': ['ok', None, None, 'ask'], 'drop': [None, None, 'skip', None]}
-[NoneInputCall(loc=('gate', 1), input='line')]
+[LeftOut(loc=('gate', 1), input='line')]
 [('approve', 3)]</pre>
       <p class="label">the outcome of each call <span class="lvl int">Internal</span></p>
       <div class="grid-wrap">
@@ -794,15 +794,15 @@ print([waiting.loc for waiting in run.waiting])</pre>
   <div class="section-head prose">
     <p class="eyebrow">How a run stands</p>
     <h2 id="status-h">The status is read from the outcomes and the last resume <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>run.status</code> comes from the outcomes and from how the last <code>resume()</code> left the run. <a href="asking-a-person.html#answering"><code>run.with_decline</code></a> stores its own ending in the same place, <code>declined</code>, with <a href="asking-a-person.html#answering"><code>answer_declined</code></a> as its cause, and so does <code>run.with_cancel</code>, <code>cancelled</code>. The one rule, with the order its checks go in, is in the reference: <code>python -m conductor.about running</code>, under "The status".</p>
+    <p class="muted"><code>run.status</code> comes from the outcomes and from how the last <code>resume()</code> left the run. <a href="asking-a-person.html#answering"><code>run.decline</code></a> stores its own ending in the same place, <code>declined</code>, with <a href="asking-a-person.html#answering"><code>answer_declined</code></a> as its cause, and so does <code>run.cancel</code>, <code>cancelled</code>. The one rule, with the order its checks go in, is in the reference: <code>python -m conductor.about running</code>, under "The status".</p>
   </div>
   <div class="sample" style="max-width:var(--col)">
     <p class="label">A sample and what it prints &middot; the run above, waiting at <code>approve</code></p>
 <pre data-lang="py">print(run.status)
-answered = run.with_answers(run.waiting[0], True)
+answered = run.answer(run.waiting[0], True)
 print(answered.status)
 
-declined = run.with_decline(run.waiting[0], reason="Over budget")
+declined = run.decline(run.waiting[0], reason="Over budget")
 print(declined.status, declined.cause.type, declined.cause.loc)
 print(declined.resume_sync().status, declined.waiting)</pre>
 <pre class="out">waiting
@@ -1096,12 +1096,12 @@ asyncio.run(follow())</pre>
 <pre class="out">{'type': 'run_start', 'waiting': []}
 {'loc': ['lines'], 'type': 'node_start'}
 {'loc': ['shout'], 'type': 'node_start'}
-{'loc': ['shout'], 'type': 'node_progress', 'count': {'finished': 1, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 2, 'total': 2}}
+{'loc': ['shout'], 'type': 'node_progress', 'count': {'finished': 1, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 2, 'total': 2}}
 {'loc': ['join'], 'type': 'node_start'}
-{'loc': ['lines'], 'type': 'node_complete', 'count': {'finished': 1, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 1, 'total': 1}, 'reused': 0}
-{'loc': ['shout'], 'type': 'node_progress', 'count': {'finished': 2, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 2, 'total': 2}}
-{'loc': ['shout'], 'type': 'node_complete', 'count': {'finished': 2, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 2, 'total': 2}, 'reused': 0}
-{'loc': ['join'], 'type': 'node_complete', 'count': {'finished': 1, 'waiting': 0, 'skipped': 0, 'none_input': 0, 'known': 1, 'total': 1}, 'reused': 0}
+{'loc': ['lines'], 'type': 'node_complete', 'count': {'finished': 1, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 1, 'total': 1}, 'reused': 0}
+{'loc': ['shout'], 'type': 'node_progress', 'count': {'finished': 2, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 2, 'total': 2}}
+{'loc': ['shout'], 'type': 'node_complete', 'count': {'finished': 2, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 2, 'total': 2}, 'reused': 0}
+{'loc': ['join'], 'type': 'node_complete', 'count': {'finished': 1, 'waiting': 0, 'skipped': 0, 'left_out': 0, 'known': 1, 'total': 1}, 'reused': 0}
 {'type': 'run_end', 'status': 'complete', 'cause': None}</pre>
     </div>
   </div>
@@ -1131,7 +1131,7 @@ ticking = chain(lines, tick)
 ten_lines = "\n".join("abcdefghij")
 </script>
 <pre data-lang="py"># tick sleeps 30 ms, called once per line of ten
-part = ticking.with_inputs({"text": ten_lines}).resume_sync(timeout=0.1)
+part = Run(ticking, {"text": ten_lines}).resume_sync(timeout=0.1)
 print(part.status, part.cause.type, part.progress.nodes["tick"].finished < 10)
 rest = part.resume_sync()
 print(rest.status, rest.progress.nodes["tick"].finished)</pre>
@@ -1143,7 +1143,7 @@ complete 10</pre>
       <p class="label">A sample and what it prints</p>
 <pre data-lang="py">big = graph.run_sync({"text": "a\nb\nc"}, max_items=2)
 print(big.status, big.cause.model_dump(mode="json"))
-print(big.with_max_items(10).resume_sync().outputs)</pre>
+print(big.resume_sync(max_items=10).outputs)</pre>
 <pre class="out">stopped {'type': 'item_limit', 'loc': ['lines'], 'msg': "lines.result has 3 items, more than this run's max_items of 2. Raise max_items and resume the run.", 'ctx': {'series': 'lines.result', 'items': 3, 'max_items': 2}}
 {'result': 'A!+B!+C!'}</pre>
     </div>
@@ -1220,7 +1220,7 @@ complete</pre>
     </article>
     <article class="choice">
       <h3>A run you hold doesn't change.<span class="lvl pub">Public</span></h3>
-      <p><code>resume()</code>, <code>again()</code> and each <code>with_...</code> method (<code>with_answers</code>, <code>with_decline</code>, <code>with_inputs</code>, <code>with_max_items</code>) return a new <code>Run</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
+      <p><code>resume()</code>, <code>again()</code>, <code>answer</code>, <code>decline</code> and <code>cancel</code> return a new <code>Run</code>, so keep it: <code>run = run.cancel()</code>. A host can keep the run it started from, and a checkpoint's copy is safe to save while the scheduler goes on. Setting an attribute of a <code>Run</code> raises <code>FrozenInstanceError</code>.</p>
       <p class="cost"><b>Cost:</b> each <code>resume()</code> copies the run's outcome dicts, one per node.</p>
     </article>
   </div>

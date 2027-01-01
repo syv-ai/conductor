@@ -7,7 +7,7 @@ as choices to pick from or a proposed default.
 A host sees each call that waits as a ``Waiting``. Its ``questions`` are one per output of the node. For example,
 ``approve(line: str) -> bool`` raising ``Ask("Approve b?")`` asks one question, ``result``, a yes or no.
 
-``run.with_answers`` checks an answer against those questions. It reports every fault at once, and it calls no node. A
+``run.answer`` checks an answer against those questions. It reports every fault at once, and it calls no node. A
 node that needs the answer gets it through an edge from the node that asked.
 """
 
@@ -146,9 +146,7 @@ def test_a_text_return_with_a_bare_ask_is_a_free_text_question():
         question.default,
         question.required,
     ) == ("Why was T-1 closed?", "str", None, MISSING, True)
-    assert run.with_answers(waiting, "a duplicate").resume_sync().outputs == {
-        "result": "a duplicate"
-    }
+    assert run.answer(waiting, "a duplicate").resume_sync().outputs == {"result": "a duplicate"}
 
 
 def test_how_a_question_looks_is_its_types_so_a_hook_can_give_each_output_a_widget():
@@ -184,10 +182,9 @@ def test_a_lone_branch_is_asked_as_required_as_its_answer_must_give_it():
     [question] = run.waiting[0].questions
     assert (question.name, question.required) == ("way", True)
     assert (
-        _refused(lambda: run.with_answers("q", None))[0].ctx["reason"]
-        == "Input should be a valid string"
+        _refused(lambda: run.answer("q", None))[0].ctx["reason"] == "Input should be a valid string"
     )
-    assert run.with_answers("q", "left").resume_sync().results["q"] == {"way": "left"}
+    assert run.answer("q", "left").resume_sync().results["q"] == {"way": "left"}
 
 
 def test_a_node_that_returns_nothing_is_answered_with_none_to_go_on():
@@ -197,7 +194,7 @@ def test_a_node_that_returns_nothing_is_answered_with_none_to_go_on():
 
     _, run = _once(ack, text="x")
     assert run.waiting[0].questions == []
-    assert run.with_answers("q", None).resume_sync().status == "complete"
+    assert run.answer("q", None).resume_sync().status == "complete"
 
 
 def test_an_ask_that_sets_nothing_saves_only_its_prompt():
@@ -223,13 +220,13 @@ def test_a_bool_is_a_yes_or_no_and_a_word_for_it_is_refused():
         {"type": "boolean"},
         True,
     )
-    (fault,) = _refused(lambda: run.with_answers(waiting, "maybe"))
+    (fault,) = _refused(lambda: run.answer(waiting, "maybe"))
     assert (fault.type, fault.loc, fault.ctx["waiting_id"]) == (
         "invalid_answer",
         ("answers", waiting.id),
         waiting.id,
     )
-    assert run.with_answers(waiting, True).resume_sync().outputs == {"result": True}
+    assert run.answer(waiting, True).resume_sync().outputs == {"result": True}
 
 
 def test_a_literal_offers_its_values_and_an_answer_outside_them_is_refused():
@@ -240,8 +237,8 @@ def test_a_literal_offers_its_values_and_an_answer_outside_them_is_refused():
     _, run = _once(urgency, name="x")
     (question,) = run.waiting[0].questions
     assert question.choices == (Choice("low", "low"), Choice("high", "high"))
-    assert _refused(lambda: run.with_answers("q", "urgent"))[0].type == "invalid_answer"
-    assert run.with_answers("q", "high").resume_sync().outputs == {"result": "high"}
+    assert _refused(lambda: run.answer("q", "urgent"))[0].type == "invalid_answer"
+    assert run.answer("q", "high").resume_sync().outputs == {"result": "high"}
 
 
 @dataclass(frozen=True)
@@ -267,11 +264,11 @@ def test_a_branch_typed_as_a_literal_offers_its_values_and_left_out_is_skipped()
     _, run = _once(close, ticket="T-1")
     (question,) = [q for q in run.waiting[0].questions if q.name == "escalate_to"]
     assert (question.choices, question.required) == (described["escalate_to"].choices, False)
-    (fault,) = _refused(lambda: run.with_answers("q", {"reason": "done", "escalate_to": "zed"}))
+    (fault,) = _refused(lambda: run.answer("q", {"reason": "done", "escalate_to": "zed"}))
     assert (fault.type, fault.ctx["question"]) == ("invalid_answer_to_question", "escalate_to")
-    taken = run.with_answers("q", {"reason": "done", "escalate_to": "ida"}).resume_sync()
+    taken = run.answer("q", {"reason": "done", "escalate_to": "ida"}).resume_sync()
     assert taken.outputs["escalate_to"] == "ida"
-    skipped = run.with_answers("q", {"reason": "done"}).resume_sync()
+    skipped = run.answer("q", {"reason": "done"}).resume_sync()
     assert (skipped.status, skipped.outputs["escalate_to"]) == ("complete", None)
 
 
@@ -285,9 +282,9 @@ def test_choices_the_run_knows_limit_the_answer_and_a_choice_gives_a_title():
         Choice("ida", "Ida B."),
         Choice("bo", "bo"),
     )
-    (fault,) = _refused(lambda: run.with_answers("q", "carl"))
+    (fault,) = _refused(lambda: run.answer("q", "carl"))
     assert fault.msg == 'That isn\'t a valid answer: the value is not "ida" or "bo".'
-    assert run.with_answers("q", "bo").resume_sync().outputs == {"result": "bo"}
+    assert run.answer("q", "bo").resume_sync().outputs == {"result": "bo"}
 
 
 def test_a_refused_answer_names_the_choices_and_counts_those_past_five_as_a_type_mismatch_does():
@@ -296,7 +293,7 @@ def test_a_refused_answer_names_the_choices_and_counts_those_past_five_as_a_type
         raise Ask(f"Where does {ticket} sit?", choices=[f"s{number}" for number in range(9)])
 
     _, run = _once(seat, ticket="T-1")
-    (fault,) = _refused(lambda: run.with_answers("q", "s9"))
+    (fault,) = _refused(lambda: run.answer("q", "s9"))
     assert fault.msg == (
         'That isn\'t a valid answer: the value is not "s0", "s1", "s2", "s3", "s4" or 4 more.'
     )
@@ -314,9 +311,9 @@ def test_an_answer_picks_a_choice_by_the_value_its_type_reads_so_1_picks_the_flo
 
     _, run = _once(rate, ticket="T-1")
     # A browser sends 1.0 in JSON as 1.
-    assert run.with_answers("q", 1).resume_sync().outputs == {"result": 1.0}
+    assert run.answer("q", 1).resume_sync().outputs == {"result": 1.0}
     assert (
-        _refused(lambda: run.with_answers("q", 2))[0].msg
+        _refused(lambda: run.answer("q", 2))[0].msg
         == "That isn't a valid answer: the value is not 1.0 or 2.5."
     )
 
@@ -364,11 +361,11 @@ def test_a_series_whose_items_take_none_is_answered_with_none_beside_its_picks()
         raise Ask(f"Tag {text}", choices=["a", "b"])
 
     _, run = _once(tags, text="x")
-    assert run.with_answers("q", ["a", None, "b", None]).resume_sync().outputs == {
+    assert run.answer("q", ["a", None, "b", None]).resume_sync().outputs == {
         "result": ["a", None, "b", None]
     }
     assert (
-        _refused(lambda: run.with_answers("q", ["a", None, "a"]))[0].msg
+        _refused(lambda: run.answer("q", ["a", None, "a"]))[0].msg
         == "That isn't a valid answer: a choice is picked twice."
     )
 
@@ -397,10 +394,10 @@ def test_an_answer_of_a_float_that_is_not_finite_is_refused():
 
     _, run = _once(cap, ticket="T-1")
     assert (
-        _refused(lambda: run.with_answers("q", float("inf")))[0].msg
+        _refused(lambda: run.answer("q", float("inf")))[0].msg
         == "That isn't a valid answer: Input should be a finite number."
     )
-    assert run.with_answers("q", 1.5).resume_sync().outputs == {"result": 1.5}
+    assert run.answer("q", 1.5).resume_sync().outputs == {"result": 1.5}
 
 
 def test_a_series_that_takes_none_is_answered_none_beside_its_choices():
@@ -409,8 +406,8 @@ def test_a_series_that_takes_none_is_answered_none_beside_its_choices():
         raise Ask(f"Tag {text}", choices=["a", "b"])
 
     _, run = _once(tags, text="x")
-    assert run.with_answers("q", None).resume_sync().outputs == {"result": None}
-    assert run.with_answers("q", ["a"]).resume_sync().outputs == {"result": ["a"]}
+    assert run.answer("q", None).resume_sync().outputs == {"result": None}
+    assert run.answer("q", ["a"]).resume_sync().outputs == {"result": ["a"]}
 
 
 def test_an_ask_proposing_none_for_a_series_that_takes_none_waits_with_that_default():
@@ -458,7 +455,7 @@ def test_a_hosts_own_choice_keeps_its_fields_in_the_question_as_a_plain_choice()
     assert run.waiting[0].questions[0].choices == (
         Choice("ida", "Ida B.", team="sales", since=None),
     )
-    assert run.with_answers("q", "ida").resume_sync().outputs == {"result": "ida"}
+    assert run.answer("q", "ida").resume_sync().outputs == {"result": "ida"}
 
 
 def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_back_from_a_save():
@@ -489,7 +486,7 @@ def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_bac
     for waiting in (run, loaded):
         (choice,) = waiting.waiting[0].questions[0].choices or ()
         assert (type(choice), choice.model_dump()) == (Choice, expected)
-    answered = loaded.with_answers("q", "ida").resume_sync()
+    answered = loaded.answer("q", "ida").resume_sync()
     assert answered.outputs == {"result": "ida"}
     for read in (answered, Run.from_json(answered.to_json(), graph)):
         assert [c.model_dump() for c in read.asked[0].questions[0].choices or ()] == [expected]
@@ -513,7 +510,7 @@ def test_a_choices_description_is_shown_wherever_its_title_is():
     graph = Graph.compile(make_graph(pick, defaults={"pick.db": "pg"}), registry_of(pick))
     run = graph.run_sync()
     loaded = Run.from_json(run.to_json(), graph)
-    answered = loaded.with_answers("pick", "lite")
+    answered = loaded.answer("pick", "lite")
     for port in (
         pick.describe().inputs["db"],
         graph.inputs["db"],
@@ -665,7 +662,7 @@ def test_the_choices_an_ask_offers_a_series_are_each_read_as_one_item():
 
     _, run = _once(numbers)
     assert run.waiting[0].questions[0].choices == (Choice(1.0, "1"), Choice(2.0, "Two"))
-    assert run.with_answers("q", [2, 1]).resume_sync().outputs == {"result": [2.0, 1.0]}
+    assert run.answer("q", [2, 1]).resume_sync().outputs == {"result": [2.0, 1.0]}
     assert (
         _once(lists)[1].cause.ctx["reason"]
         == "the choices for 'result' are wrong (Input should be a valid number)"
@@ -687,11 +684,11 @@ def test_a_number_and_a_date_are_read_from_their_json_form_into_the_outputs_type
     )
     run = graph.run_sync()
     assert run.waiting[0].questions[0].json_schema == {"format": "date", "type": "string"}
-    done = Run.from_json(run.with_answers("q", "2026-11-10").to_json(), graph).resume_sync()
+    done = Run.from_json(run.answer("q", "2026-11-10").to_json(), graph).resume_sync()
     assert done.results["q"]["result"] == datetime.date(2026, 11, 10) and done.outputs == {
         "result": 2
     }
-    assert _refused(lambda: run.with_answers("q", "next tuesday"))[0].type == "invalid_answer"
+    assert _refused(lambda: run.answer("q", "next tuesday"))[0].type == "invalid_answer"
 
 
 def test_a_lone_output_is_titled_by_its_own_param_never_by_the_node():
@@ -721,7 +718,7 @@ def test_a_question_whose_type_takes_none_may_be_answered_with_none():
 
     _, run = _once(note, name="x")
     assert run.waiting[0].questions[0].required is True
-    assert run.with_answers("q", None).resume_sync().outputs == {"result": None}
+    assert run.answer("q", None).resume_sync().outputs == {"result": None}
 
 
 @dataclass(frozen=True)
@@ -753,7 +750,7 @@ def test_a_frozen_dataclass_is_a_form_of_one_question_per_field():
 
 def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_and_refuses_one_with_neither():
     graph, run = _waiting_outcomes(review)
-    answered = run.with_answers(
+    answered = run.answer(
         {
             "q@0": {"approved": True},
             "q@1": {"approved": False, "amount": 5, "note": "late", "due": "2027-01-01"},
@@ -765,7 +762,7 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         "note": [None, "late"],
         "due": [datetime.date(2026, 12, 1), datetime.date(2027, 1, 1)],
     }
-    faults = _refused(lambda: run.with_answers("q@0", {"amount": "lots", "colour": "red"}))
+    faults = _refused(lambda: run.answer("q@0", {"amount": "lots", "colour": "red"}))
     assert [(f.type, f.ctx["question"], f.msg) for f in faults] == [
         (
             "missing_answer",
@@ -788,7 +785,7 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         {"waiting_id": "q@0", "question": "approved"},
         {"waiting_id": "q@0", "question": "colour"},
     ]
-    (whole,) = _refused(lambda: run.with_answers("q@0", True))
+    (whole,) = _refused(lambda: run.answer("q@0", True))
     assert (whole.type, whole.msg, whole.ctx["errors"][0]["type"]) == (
         "invalid_answer",
         "That isn't a valid answer: Input should be a valid dictionary.",
@@ -819,7 +816,7 @@ def test_a_question_whose_default_is_skipped_proposes_nothing_and_left_out_is_a_
     assert "default" not in escalate.model_dump(mode="json")
     run.to_json()
 
-    answered = run.with_answers(
+    answered = run.answer(
         {"q@0": {"note": "fine"}, "q@1": {"note": "late", "escalate": "boss"}}
     ).resume_sync()
 
@@ -830,7 +827,7 @@ def test_a_question_whose_default_is_skipped_proposes_nothing_and_left_out_is_a_
 def test_a_dataclass_answers_a_node_with_branches_and_a_branch_not_chosen_is_left_out():
     """A dataclass can't leave a field out, so a branch not chosen is ``SKIPPED`` in it, which has no JSON form."""
     _, run = _waiting_outcomes(route)
-    answered = run.with_answers(
+    answered = run.answer(
         {"q@0": Routed(note="fine"), "q@1": Routed(note="late", escalate="boss")}
     ).resume_sync()
 
@@ -856,7 +853,7 @@ def test_skipped_on_an_answer_output_that_isnt_a_branch_is_refused_at_its_questi
     _, run = _once(keep_or_drop, text="a")
     (waiting,) = run.waiting
     for answer in (Kept(keep=1, note=SKIPPED), {"keep": 1, "note": SKIPPED}):
-        (problem,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
+        (problem,) = _refused(lambda answer=answer: run.answer(waiting, answer))
         (error,) = problem.ctx["errors"]
         assert (problem.type, problem.ctx["question"], error["type"], error["loc"]) == (
             "invalid_answer_to_question",
@@ -895,7 +892,7 @@ def test_a_field_an_answer_leaves_out_inside_its_value_is_no_question_left_out()
     _, run = _once(parts, text="a")
     (waiting,) = run.waiting
 
-    given = _refused(lambda: run.with_answers(waiting, {"size": {}, "label": "a"}))
+    given = _refused(lambda: run.answer(waiting, {"size": {}, "label": "a"}))
     assert [(f.type, f.ctx["question"]) for f in given] == [
         ("invalid_answer_to_question", "size"),
         ("invalid_answer_to_question", "label"),
@@ -905,7 +902,7 @@ def test_a_field_an_answer_leaves_out_inside_its_value_is_no_question_left_out()
         "loc": ["width"],
         "msg": "Field required",
     }
-    left_out = _refused(lambda: run.with_answers(waiting, {5: "a", 1.5: "a", None: "a"}))
+    left_out = _refused(lambda: run.answer(waiting, {5: "a", 1.5: "a", None: "a"}))
     assert [(f.type, f.ctx["question"]) for f in left_out] == [
         ("missing_answer", "size"),
         ("missing_answer", "label"),
@@ -944,7 +941,7 @@ def test_a_question_is_answered_when_the_answer_names_it_whatever_its_types_own_
     _, run = _once(visit, text="a")
     (waiting,) = run.waiting
 
-    refused = _refused(lambda: run.with_answers(waiting, {"address": {"street": "Main"}, "zip": 1}))
+    refused = _refused(lambda: run.answer(waiting, {"address": {"street": "Main"}, "zip": 1}))
 
     assert [(f.type, f.ctx["question"]) for f in refused] == [
         ("invalid_answer_to_question", "address"),
@@ -975,7 +972,7 @@ def test_refusing_an_answer_takes_time_by_its_faults_not_by_their_square(fault: 
     }[fault]
 
     began = time.monotonic()
-    refused = _refused(lambda: run.with_answers(waiting, answer))
+    refused = _refused(lambda: run.answer(waiting, answer))
 
     assert [f.type for f in refused] == [fault] * 3_000
     assert time.monotonic() - began < 10
@@ -1001,9 +998,7 @@ def test_refusing_stale_ids_takes_time_by_their_number_not_by_its_square():
     asked_again = run.again_sync({"of": 2})
 
     began = time.monotonic()
-    refused = _refused(
-        lambda: asked_again.with_answers({waiting.id: True for waiting in run.waiting})
-    )
+    refused = _refused(lambda: asked_again.answer({waiting.id: True for waiting in run.waiting}))
 
     assert [f.type for f in refused] == ["answer_stale"] * 2_000
     assert time.monotonic() - began < 3
@@ -1020,12 +1015,12 @@ def test_a_branch_skipped_in_an_answer_is_left_out_so_it_takes_the_asks_default_
     _, run = _once(keep_one, text="a")
     (waiting,) = run.waiting
     for answer in (Kept(note="x"), {"keep": SKIPPED, "drop": SKIPPED, "note": "x"}):
-        direct = run.with_answers(waiting, answer).resume_sync().results
+        direct = run.answer(waiting, answer).resume_sync().results
         queued = run.graph.answers_as_json({waiting.id: answer})
 
         assert direct["q"] == {"keep": 1, "drop": None, "note": "x"}, answer
         assert queued == {waiting.id: {"note": "x"}}, answer
-        assert run.with_answers(queued).resume_sync().results == direct, answer
+        assert run.answer(queued).resume_sync().results == direct, answer
 
 
 def test_an_answer_mapping_may_give_a_branch_skipped_and_it_is_left_out_as_from_a_dataclass():
@@ -1034,12 +1029,12 @@ def test_an_answer_mapping_may_give_a_branch_skipped_and_it_is_left_out_as_from_
     (waiting,) = run.waiting
     answer = {"keep": 1, "drop": SKIPPED}
 
-    answered = run.with_answers(waiting, answer).resume_sync()
+    answered = run.answer(waiting, answer).resume_sync()
     queued = run.graph.answers_as_json({waiting.id: answer})
 
     assert answered.results["q"] == {"keep": 1, "drop": None, "note": "fallback"}
     assert queued == {waiting.id: {"keep": 1}}
-    assert run.with_answers(queued).resume_sync().results == answered.results
+    assert run.answer(queued).resume_sync().results == answered.results
 
 
 @dataclass(frozen=True)
@@ -1070,9 +1065,7 @@ def test_default_in_json_is_what_leaving_the_question_out_gives_and_null_is_only
         "drop": (False, "no default"),
     }
     assert Waiting.model_validate_json(run.waiting[0].model_dump_json()) == run.waiting[0]
-    answered = run.with_answers(
-        run.waiting[0], {"note": "n", "escalate": "e", "keep": "k"}
-    ).resume_sync()
+    answered = run.answer(run.waiting[0], {"note": "n", "escalate": "e", "keep": "k"}).resume_sync()
     assert answered.results["q"] == {
         "note": "n",
         "comment": None,
@@ -1130,8 +1123,8 @@ def test_an_ask_may_propose_a_default_for_one_branch_which_another_answered_bran
         MISSING,
         False,
     )
-    assert run.with_answers("q", {}).resume_sync().results["q"] == {"keep": "a", "drop": None}
-    assert run.with_answers("q", {"drop": "b"}).resume_sync().results["q"] == {
+    assert run.answer("q", {}).resume_sync().results["q"] == {"keep": "a", "drop": None}
+    assert run.answer("q", {"drop": "b"}).resume_sync().results["q"] == {
         "keep": None,
         "drop": "b",
     }
@@ -1205,16 +1198,16 @@ def test_a_waiting_call_shows_the_choices_and_default_its_answer_is_checked_agai
         False,
     )
 
-    assert run.with_answers("q", {"note": "fine"}).resume_sync().outputs == {
+    assert run.answer("q", {"note": "fine"}).resume_sync().outputs == {
         "note": "fine",
         "escalate": "team",
     }  # The Ask's default, not None.
-    assert run.with_answers("q", {"note": "fine", "escalate": "boss"}).resume_sync().outputs == {
+    assert run.answer("q", {"note": "fine", "escalate": "boss"}).resume_sync().outputs == {
         "note": "fine",
         "escalate": "boss",
     }
     assert [
-        f.msg for f in _refused(lambda: run.with_answers("q", {"note": "fine", "escalate": "ceo"}))
+        f.msg for f in _refused(lambda: run.answer("q", {"note": "fine", "escalate": "ceo"}))
     ] == [
         'That isn\'t a valid answer to \'escalate\': the value is not "boss" or "team".',
     ]
@@ -1290,9 +1283,9 @@ def test_an_asks_choices_on_a_table_are_whole_tables_shown_and_picked(given: lis
     }
     assert question.choices is not None and question.choices[1].id == b
     assert question.json_schema["enum"][1] == b
-    done = run.with_answers(waiting, [{"sku": "B", "qty": 2}]).resume_sync()
+    done = run.answer(waiting, [{"sku": "B", "qty": 2}]).resume_sync()
     assert done.outputs["result"].to_dicts() == [{"sku": "B", "qty": 2}]
-    refused = _refused(lambda: run.with_answers(waiting, [{"sku": "C", "qty": 3}]))
+    refused = _refused(lambda: run.answer(waiting, [{"sku": "C", "qty": 3}]))
     assert [problem.type for problem in refused] == ["invalid_answer"]
 
 
@@ -1319,7 +1312,7 @@ def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json
     }  # A table in the JSON form conductor writes.
     answered = Run.from_json(
         Run.from_json(run.to_json(), graph)
-        .with_answers("q", [{"sku": "B", "qty": 2}, {"sku": "C", "qty": 3}])
+        .answer("q", [{"sku": "B", "qty": 2}, {"sku": "C", "qty": 3}])
         .to_json(),
         graph,
     )
@@ -1329,7 +1322,7 @@ def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json
 def test_a_table_default_survives_saving_and_answers_like_any_value():
     graph = _lines_graph()
     run = Run.from_json(graph.run_sync().to_json(), graph)
-    assert run.with_answers("q", run.waiting[0].questions[0].default).resume_sync().outputs == {
+    assert run.answer("q", run.waiting[0].questions[0].default).resume_sync().outputs == {
         "result": ["A"]
     }
 
@@ -1337,24 +1330,24 @@ def test_a_table_default_survives_saving_and_answers_like_any_value():
 def test_an_empty_list_answers_a_table_with_no_rows_and_a_wrong_record_is_refused():
     graph = _lines_graph()
     run = graph.run_sync()
-    done = run.with_answers("q", []).resume_sync()
+    done = run.answer("q", []).resume_sync()
     assert (
         done.status == "complete"
         and done.results["q"]["result"].columns == ["sku", "qty"]
         and done.results["e"]["result"] == []
     )
-    assert [f.msg for f in _refused(lambda: run.with_answers("q", [{"sku": "B"}]))] == [
+    assert [f.msg for f in _refused(lambda: run.answer("q", [{"sku": "B"}]))] == [
         "That isn't a valid answer: the column 'qty' is missing, and the row type needs it.",
     ]
-    assert _refused(lambda: run.with_answers("q", [{"sku": "B", "qty": "two"}]))[0].msg.startswith(
+    assert _refused(lambda: run.answer("q", [{"sku": "B", "qty": "two"}]))[0].msg.startswith(
         "That isn't a valid answer: column 'qty':"
     )
     # Read strictly, like an answer of one value, so "2" is not an int.
-    assert _refused(lambda: run.with_answers("q", [{"sku": "B", "qty": "2"}]))[0].msg.startswith(
+    assert _refused(lambda: run.answer("q", [{"sku": "B", "qty": "2"}]))[0].msg.startswith(
         "That isn't a valid answer: column 'qty':"
     )
     assert (
-        _refused(lambda: run.with_answers("q", "B,2"))[0].msg
+        _refused(lambda: run.answer("q", "B,2"))[0].msg
         == 'That isn\'t a valid answer: a table must be a list with one object per row, or an object with its columns, as {"columns": [{"name", "type", "values"}]}; in Python it may be a polars.DataFrame too.'
     )
 
@@ -1362,13 +1355,13 @@ def test_an_empty_list_answers_a_table_with_no_rows_and_a_wrong_record_is_refuse
 def test_a_table_answer_is_read_as_a_callers_records_are_with_its_cells_read_strictly():
     graph = _lines_graph()
     run = graph.run_sync()
-    extra = run.with_answers("q", [{"sku": "B", "qty": 2, "colour": "red"}]).resume_sync()
+    extra = run.answer("q", [{"sku": "B", "qty": 2, "colour": "red"}]).resume_sync()
     assert extra.results["q"]["result"].columns == ["sku", "qty"] and extra.outputs == {
         "result": ["BB"]
     }
-    assert _refused(
-        lambda: run.with_answers("q", [{"sku": "B", "qty": True}, {"sku": "C", "qty": 1}])
-    )[0].msg == ("That isn't a valid answer: column 'qty': a yes or no is not a number.")
+    assert _refused(lambda: run.answer("q", [{"sku": "B", "qty": True}, {"sku": "C", "qty": 1}]))[
+        0
+    ].msg == ("That isn't a valid answer: column 'qty': a yes or no is not a number.")
 
 
 def test_a_hooks_outputs_are_asked_by_their_types():
@@ -1391,7 +1384,7 @@ def test_a_hooks_outputs_are_asked_by_their_types():
         ("signed", {"type": "boolean"}),
         ("paid", {"type": "boolean"}),
     ]
-    assert run.with_answers("q", {"signed": True, "paid": False}).resume_sync().outputs == {
+    assert run.answer("q", {"signed": True, "paid": False}).resume_sync().outputs == {
         "signed": True,
         "paid": False,
     }
@@ -1418,17 +1411,17 @@ def test_answering_one_branch_skips_the_other_and_answering_none_skips_both():
         ("keep", False, MISSING),
         ("drop", False, MISSING),
     ]
-    done = run.with_answers("q", {"keep": "a"}).resume_sync()
+    done = run.answer("q", {"keep": "a"}).resume_sync()
     assert (
         done.status == "complete"
         and done.results["k"]["result"] == "A"
         and done.results["d"]["result"] is None
     )
     assert (
-        _refused(lambda: run.with_answers("q", {"keep": "a", "drop": "a"}))[0].msg
+        _refused(lambda: run.answer("q", {"keep": "a", "drop": "a"}))[0].msg
         == "That isn't a valid answer: 'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node."
     )
-    neither = run.with_answers("q", {}).resume_sync()
+    neither = run.answer("q", {}).resume_sync()
     assert neither.status == "complete" and neither.results["k"] == neither.results["d"] == {
         "result": None
     }
@@ -1467,15 +1460,13 @@ def test_two_ways_to_go_are_two_nodes_and_an_answer_to_each_is_checked_on_its_ow
     ).run_sync()
 
     problems = _refused(
-        lambda: run.with_answers(
-            {"r": {"keep": "a", "drop": "b"}, "s": {"left": "a", "right": "b"}}
-        )
+        lambda: run.answer({"r": {"keep": "a", "drop": "b"}, "s": {"left": "a", "right": "b"}})
     )
     assert sorted(problem.ctx["reason"] for problem in problems) == [
         "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node",
         "'left' and 'right' both have a value, but they default to SKIPPED, so they are branches of one node",
     ]
-    done = run.with_answers({"r": {"keep": "a"}, "s": {"left": "b"}}).resume_sync()
+    done = run.answer({"r": {"keep": "a"}, "s": {"left": "b"}}).resume_sync()
     assert done.outputs == {"keep": "a", "left": "b"}
 
 
@@ -1501,12 +1492,12 @@ def test_a_series_of_a_literal_is_a_pick_of_several_run_end_to_end_through_json(
         ["red"],
         ["red", "green", "blue"],
     )
-    faults = _refused(lambda: run.with_answers({"q@0": ["red", "red"], "q@1": ["pink"]}))
+    faults = _refused(lambda: run.answer({"q@0": ["red", "red"], "q@1": ["pink"]}))
     assert [f.msg for f in faults] == [
         "That isn't a valid answer: a choice is picked twice.",
         "That isn't a valid answer: Input should be 'red', 'green' or 'blue'.",
     ]
-    answered = Run.from_json(run.with_answers({"q@0": ["red", "blue"], "q@1": []}).to_json(), graph)
+    answered = Run.from_json(run.answer({"q@0": ["red", "blue"], "q@1": []}).to_json(), graph)
     assert answered.results["u"]["result"] == [
         [None, None],
         [],
@@ -1534,12 +1525,10 @@ def test_a_series_with_choices_the_run_knows_is_a_pick_of_several_of_those():
         ["Ida B.", "Bo K.", "Carl"],
     )
     assert (
-        _refused(lambda: run.with_answers("q", ["ida", "eve"]))[0].msg
+        _refused(lambda: run.answer("q", ["ida", "eve"]))[0].msg
         == 'That isn\'t a valid answer: the value is not "ida", "bo" or "carl".'
     )
-    assert run.with_answers("q", ["carl", "ida"]).resume_sync().outputs == {
-        "result": ["carl", "ida"]
-    }
+    assert run.answer("q", ["carl", "ida"]).resume_sync().outputs == {"result": ["carl", "ida"]}
 
 
 def test_a_set_answered_for_a_series_is_refused_as_set_has_no_order():
@@ -1549,7 +1538,7 @@ def test_a_set_answered_for_a_series_is_refused_as_set_has_no_order():
 
     _, run = _once(members, team="sales")
 
-    (problem,) = _refused(lambda: run.with_answers("q", {"ida", "bo"}))
+    (problem,) = _refused(lambda: run.answer("q", {"ida", "bo"}))
     assert problem.msg == (
         "That isn't a valid answer: a set has no order, so its items could come in a different order each time."
     )
@@ -1569,7 +1558,7 @@ def test_a_frame_answered_for_a_table_is_read_as_a_callers_frame_is_keeping_only
         pl.col("when").dt.replace_time_zone("Europe/Copenhagen")
     )
 
-    (outcome,) = run.with_answers("q", frame).resume_sync().outputs.values()
+    (outcome,) = run.answer("q", frame).resume_sync().outputs.values()
     assert (outcome.columns, outcome.rows()) == (["amount"], [(1,)])
 
 
@@ -1582,7 +1571,7 @@ def test_an_answer_that_holds_itself_is_refused_as_invalid_answer():
     looped: list[Any] = []
     looped.append(looped)
 
-    (problem,) = _refused(lambda: run.with_answers("q", looped))
+    (problem,) = _refused(lambda: run.answer("q", looped))
     assert problem.msg == "That isn't a valid answer: the value can't be written as JSON."
 
 
@@ -1596,23 +1585,19 @@ def test_a_choice_whose_id_is_a_dict_or_a_list_is_picked_by_its_json():
         raise Ask("Which?", choices=[[1, 2], [3]])
 
     _, one = _once(pick, ticket="t")
-    assert one.with_answers("q", {"b": 2, "a": 1}).resume_sync().outputs == {
-        "result": {"b": 2, "a": 1}
-    }
+    assert one.answer("q", {"b": 2, "a": 1}).resume_sync().outputs == {"result": {"b": 2, "a": 1}}
     assert (
-        _refused(lambda: one.with_answers("q", {"c": 4}))[0].msg
+        _refused(lambda: one.answer("q", {"c": 4}))[0].msg
         == 'That isn\'t a valid answer: the value is not {"a":1,"b":2} or {"c":3}.'
     )
     _, several = _once(picks, ticket="t")
-    assert several.with_answers("q", [[3], [1, 2]]).resume_sync().outputs == {
-        "result": [[3], [1, 2]]
-    }
+    assert several.answer("q", [[3], [1, 2]]).resume_sync().outputs == {"result": [[3], [1, 2]]}
     assert (
-        _refused(lambda: several.with_answers("q", [[3], [3]]))[0].msg
+        _refused(lambda: several.answer("q", [[3], [3]]))[0].msg
         == "That isn't a valid answer: a choice is picked twice."
     )
     assert (
-        _refused(lambda: several.with_answers("q", [[3], [3], [4]]))[0].msg
+        _refused(lambda: several.answer("q", [[3], [3], [4]]))[0].msg
         == "That isn't a valid answer: the value is not [1,2] or [3]."
     )
 
@@ -1622,7 +1607,7 @@ def test_a_node_per_item_of_a_list_answered_empty_shows_an_empty_list_before_and
         make_graph(("q", colours), ("u", upper), constants={"q.name": "x"}),
         registry_of(colours, upper),
     )
-    answered = graph.run_sync().with_answers("q", [])
+    answered = graph.run_sync().answer("q", [])
     assert answered.results["u"]["result"] == []
     assert answered.resume_sync().outputs == {"result": []}
 
@@ -1745,7 +1730,7 @@ def test_a_question_on_inputs_with_no_json_form_fails_its_node_naming_the_input(
     )
 
     async def streamed() -> Any:
-        return [e async for e in graph.with_inputs({"text": "x"}).stream()][-1].run
+        return [e async for e in Run(graph, {"text": "x"}).stream()][-1].run
 
     import asyncio
 
@@ -1776,7 +1761,7 @@ def test_a_person_is_shown_an_input_as_deep_as_json_is_read():
 
     waiting = graph.run_sync({"depth": 200})
     assert waiting.waiting[0].inputs == {"value": nest(200)}
-    assert waiting.with_answers("approve", True).status == "complete"
+    assert waiting.answer("approve", True).status == "complete"
     assert graph.run_sync({"depth": 201}).cause.type == "question_unwritable"
 
 
@@ -1837,7 +1822,7 @@ def test_an_answer_reports_every_fault_of_every_question_and_the_branch_rule_in_
 
     _, run = _once(sort)
     faults = _refused(
-        lambda: run.with_answers("q", {"count": "3", "keep": 1, "drop": "b", "colour": "red"})
+        lambda: run.answer("q", {"count": "3", "keep": 1, "drop": "b", "colour": "red"})
     )
     assert [
         (f.type, f.ctx.get("question"), [e["type"] for e in f.ctx.get("errors", [])])
@@ -1866,7 +1851,7 @@ def test_a_return_an_answer_and_an_asks_default_refuse_two_branches_alike():
         raise Ask("?", default={"keep": "a", "drop": "b"})
 
     returned = _once(given)[1].cause
-    (answered,) = _refused(lambda: _once(asked)[1].with_answers("q", {"keep": "a", "drop": "b"}))
+    (answered,) = _refused(lambda: _once(asked)[1].answer("q", {"keep": "a", "drop": "b"}))
     (default,) = _once(proposed)[1].cause.ctx["errors"]
     branch = answered.ctx["errors"][0]
     assert (branch["type"], branch["ctx"], default["type"], default["ctx"]) == (
@@ -1887,12 +1872,12 @@ def test_an_answer_by_name_may_be_any_mapping_and_each_value_is_read_from_its_js
         raise Ask("?")
 
     _, run = _once(sort)
-    assert run.with_answers("q", MappingProxyType({"keep": "a"})).resume_sync().outputs == {
+    assert run.answer("q", MappingProxyType({"keep": "a"})).resume_sync().outputs == {
         "keep": "a",
         "drop": None,
     }
     for value, error in (("\ud800", "no_json_form"), ({"a"}, "set_has_no_order")):
-        (fault,) = _refused(lambda value=value: run.with_answers("q", {"keep": value}))
+        (fault,) = _refused(lambda value=value: run.answer("q", {"keep": value}))
         assert (fault.ctx["question"], fault.ctx["errors"][0]["type"]) == ("keep", error)
 
 
@@ -1907,7 +1892,7 @@ def test_a_number_answer_that_isnt_finite_is_refused_at_its_question():
         raise Ask("?")
 
     _, run = _once(measure)
-    (fault,) = _refused(lambda: run.with_answers("q", {"size": math.inf}))
+    (fault,) = _refused(lambda: run.answer("q", {"size": math.inf}))
     assert (fault.ctx["question"], fault.ctx["errors"][0]["type"]) == ("size", "finite_number")
 
 
@@ -1964,10 +1949,10 @@ def test_a_question_whose_choices_limit_it_must_be_answered_even_if_its_type_tak
     _, run = _once(pick)
     assert [q.required for q in run.waiting[0].questions] == [True, False]
     assert (
-        _refused(lambda: run.with_answers("q", {}))[0].msg
+        _refused(lambda: run.answer("q", {}))[0].msg
         == "The question 'who' isn't answered. Give it an answer."
     )
-    assert run.with_answers("q", {"who": "a"}).resume_sync().outputs == {"who": "a", "note": None}
+    assert run.answer("q", {"who": "a"}).resume_sync().outputs == {"who": "a", "note": None}
 
 
 @pytest.mark.parametrize(
@@ -1984,10 +1969,10 @@ def test_an_answer_is_read_strictly_from_its_json_form(returns, wrong, right):
         node("strict", title="Asks", description="For a test.", asks=True)(_returning(returns))
     )
     for value in wrong:
-        assert [f.type for f in _refused(lambda value=value: run.with_answers("q", value))] == [
+        assert [f.type for f in _refused(lambda value=value: run.answer("q", value))] == [
             "invalid_answer"
         ], value
-    assert run.with_answers("q", right).resume_sync().status == "complete"
+    assert run.answer("q", right).resume_sync().status == "complete"
 
 
 def _returning(returns: Any) -> Any:
@@ -2018,7 +2003,7 @@ def test_answer_runs_nothing_and_leaves_the_run_it_was_given_as_it_was():
     gate, called = _counted()
     _, run = _waiting_outcomes(gate, text="a,b1,b2")
     before, calls = run.to_json(), list(called)
-    answered = run.with_answers("q@1", "B1")
+    answered = run.answer("q@1", "B1")
     assert (
         called == calls
         and run.to_json() == before
@@ -2031,11 +2016,11 @@ def test_a_run_cant_be_changed_and_a_run_made_from_it_doesnt_share_its_inputs():
     """A ``Run`` is a value: its attributes can't be set, and its ``inputs`` can't be changed in place.
 
     The methods that move a run on return a new one, and a run that could still be changed would make that rule
-    leaky. Setting ``max_items`` would skip the check ``with_max_items`` makes. The run ``with_answers`` returns would
+    leaky. Setting ``max_items`` would skip the check ``resume`` makes of it. The run ``answer`` returns would
     share its inputs with the run it was made from, so changing one would change both.
     """
     run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
-    answered = run.with_answers(run.waiting[0], True)
+    answered = run.answer(run.waiting[0], True)
     with pytest.raises(FrozenInstanceError):
         run.max_items = -3  # type: ignore[misc]
     with pytest.raises(TypeError):
@@ -2046,11 +2031,11 @@ def test_a_run_cant_be_changed_and_a_run_made_from_it_doesnt_share_its_inputs():
 def test_a_run_whose_every_question_is_answered_is_complete_when_nothing_is_left_to_call():
     gate, _ = _counted()
     _, run = _waiting_outcomes(gate, text="a,b1,b2")
-    half = run.with_answers("q@1", "B1")
+    half = run.answer("q@1", "B1")
     assert (half.status, half.cause) == ("waiting", None)
     with pytest.raises(RunError):
         half.outputs
-    answered = half.with_answers("q@2", "B2")
+    answered = half.answer("q@2", "B2")
     assert (answered.status, answered.waiting, answered.outputs) == (
         "complete",
         [],
@@ -2060,7 +2045,7 @@ def test_a_run_whose_every_question_is_answered_is_complete_when_nothing_is_left
 
 def test_a_run_whose_every_question_is_answered_is_ready_while_a_node_has_calls_to_make():
     run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
-    answered = run.with_answers(run.waiting[0], True)
+    answered = run.answer(run.waiting[0], True)
     assert (answered.status, answered.waiting) == ("ready", [])
     with pytest.raises(RunError):
         answered.outputs
@@ -2085,9 +2070,9 @@ def _ask_or_wait_or_fail() -> Any:
 
 def test_a_run_that_timed_out_and_is_answered_is_ready_as_its_outcomes_say_also_read_back():
     graph, _ = _waiting_outcomes(_ask_or_wait_or_fail(), text="ask,slow,slow")
-    timed_out = graph.with_inputs().resume_sync(timeout=0.03)
+    timed_out = Run(graph).resume_sync(timeout=0.03)
     assert (timed_out.status, timed_out.cause.type) == ("timed_out", "run_timed_out")
-    answered = timed_out.with_answers(timed_out.waiting[0], "A")
+    answered = timed_out.answer(timed_out.waiting[0], "A")
     assert (answered.status, answered.cause, answered.waiting) == ("ready", None, [])
     assert Run.from_json(answered.to_json(), graph).status == "ready"
     assert answered.resume_sync().outputs == {"result": ["A", "slow", "slow"]}
@@ -2095,10 +2080,10 @@ def test_a_run_that_timed_out_and_is_answered_is_ready_as_its_outcomes_say_also_
 
 def test_an_empty_answer_changes_nothing_so_a_run_that_timed_out_stays_timed_out():
     graph, _ = _waiting_outcomes(_ask_or_wait_or_fail(), text="ask,slow,slow")
-    timed_out = graph.with_inputs().resume_sync(timeout=0.03)
+    timed_out = Run(graph).resume_sync(timeout=0.03)
     assert timed_out.status == "timed_out"
 
-    answered = timed_out.with_answers({})
+    answered = timed_out.answer({})
 
     assert (answered.status, answered.cause) == ("timed_out", timed_out.cause)
     assert answered.to_json() == timed_out.to_json()
@@ -2106,7 +2091,7 @@ def test_an_empty_answer_changes_nothing_so_a_run_that_timed_out_stays_timed_out
 
 def test_a_failed_call_keeps_the_run_failed_after_an_answer_to_another_call():
     graph, run = _waiting_outcomes(_ask_or_wait_or_fail(), text="ask,boom")
-    answered = run.with_answers(run.waiting[0], "A")
+    answered = run.answer(run.waiting[0], "A")
     assert (run.status, answered.status, answered.cause) == ("failed", "failed", run.cause)
     assert Run.from_json(answered.to_json(), graph).cause == run.cause
 
@@ -2114,7 +2099,7 @@ def test_a_failed_call_keeps_the_run_failed_after_an_answer_to_another_call():
 def test_every_fault_of_one_answer_call_is_refused_at_once_and_nothing_is_answered():
     gate, _ = _counted()
     _, run = _waiting_outcomes(gate, text="a,b1,b2")
-    faults = _refused(lambda: run.with_answers({"q@1": 1, "q@0": "A", "nope@3": "x", "q@2": "B2"}))
+    faults = _refused(lambda: run.answer({"q@1": 1, "q@0": "A", "nope@3": "x", "q@2": "B2"}))
     assert [(f.type, f.loc, f.ctx["waiting_id"]) for f in faults] == [
         ("invalid_answer", ("answers", "q@1"), "q@1"),
         ("not_waiting", ("answers", "q@0"), "q@0"),
@@ -2126,7 +2111,7 @@ def test_every_fault_of_one_answer_call_is_refused_at_once_and_nothing_is_answer
 def test_answering_with_ids_that_are_no_waiting_id_is_refused_as_problems():
     gate, _ = _counted()
     _, run = _waiting_outcomes(gate, text="b1,b2")
-    faults = _refused(lambda: run.with_answers({"0": "B1", "q@x": "B", "q": "B", "q@0@1": "B"}))
+    faults = _refused(lambda: run.answer({"0": "B1", "q@x": "B", "q": "B", "q@0@1": "B"}))
     assert [(f.type, f.loc) for f in faults] == [
         ("not_waiting", ("answers", "0")),
         ("not_waiting", ("answers", "q@x")),
@@ -2142,10 +2127,10 @@ def test_a_waiting_id_has_one_spelling_and_any_other_names_nothing():
     # "١" is an Arabic digit, and 5000 digits are more than Python converts to an int.
     too_long = "q@" + "1" * 5000
     other_spellings = ["q@01", "q@+1", "q@ 1", "q@-0", "q@0~", f"/{first}", "q@١", too_long]
-    faults = _refused(lambda: run.with_answers(dict.fromkeys(other_spellings, "B")))
+    faults = _refused(lambda: run.answer(dict.fromkeys(other_spellings, "B")))
     assert [f.type for f in faults] == ["not_waiting"] * len(other_spellings)
     assert (
-        run.with_answers({"q@1": "B", first: "A"}).waiting == []
+        run.answer({"q@1": "B", first: "A"}).waiting == []
     )  # An id is found with or without its fingerprint.
 
 
@@ -2156,9 +2141,9 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
     _, run = _waiting_outcomes(gate, text="b1,b2")
     not_text: Any = 5
     for call, function, argument, loc in [
-        (lambda: run.with_decline(not_text), "run.with_decline", "waiting_id", []),
-        (lambda: run.with_answers(not_text, "B"), "run.with_answers", "waiting", []),
-        (lambda: run.with_answers({not_text: "B"}), "run.with_answers", "answers", ["[key]"]),
+        (lambda: run.decline(not_text), "run.decline", "waiting_id", []),
+        (lambda: run.answer(not_text, "B"), "run.answer", "waiting", []),
+        (lambda: run.answer({not_text: "B"}), "run.answer", "answers", ["[key]"]),
         (
             lambda: run.graph.answers_as_json({not_text: "B"}),
             "graph.answers_as_json",
@@ -2177,7 +2162,7 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
         assert "5" not in problem.msg
     # As make_graph refuses an argument: one problem for the argument, with every fault in it, before anything else.
     for call in (
-        lambda: run.with_answers({not_text: "B", 6.5: "B", "nope": "B"}),
+        lambda: run.answer({not_text: "B", 6.5: "B", "nope": "B"}),
         lambda: run.graph.answers_as_json({not_text: "B", 6.5: "B", "nope": "B"}),
     ):
         (problem,) = _refused(call)
@@ -2191,20 +2176,20 @@ def test_answer_takes_one_waiting_call_and_its_value_or_a_mapping_of_several():
     gate, _ = _counted()
     _, run = _waiting_outcomes(gate, text="b1,b2")
     assert (
-        run.with_answers(run.waiting[0], "1").with_answers("q@1", "2").to_json()
-        == run.with_answers({"q@0": "1", "q@1": "2"}).to_json()
+        run.answer(run.waiting[0], "1").answer("q@1", "2").to_json()
+        == run.answer({"q@0": "1", "q@1": "2"}).to_json()
     )
     with pytest.raises(TypeError):
-        run.with_answers("q@0")  # type: ignore[call-overload]
+        run.answer("q@0")  # type: ignore[call-overload]
     with pytest.raises(TypeError):
-        run.with_answers({"q@0": "1"}, "2")  # type: ignore[call-overload]
+        run.answer({"q@0": "1"}, "2")  # type: ignore[call-overload]
 
 
 def test_an_answer_is_given_once():
     gate, _ = _counted()
     _, run = _waiting_outcomes(gate, text="b")
-    answered = run.with_answers("q@0", "B")
-    assert [f.type for f in _refused(lambda: answered.with_answers("q@0", "B"))] == ["not_waiting"]
+    answered = run.answer("q@0", "B")
+    assert [f.type for f in _refused(lambda: answered.answer("q@0", "B"))] == ["not_waiting"]
 
 
 def test_a_value_no_question_can_read_is_refused_as_a_problem_never_an_exception_of_its_own():
@@ -2217,13 +2202,11 @@ def test_a_value_no_question_can_read_is_refused_as_a_problem_never_an_exception
             "invalid_answer_to_question",
         ),
     ):
-        assert {f.type for f in _refused(lambda value=value: run.with_answers("q@0", value))} == {
-            code
-        }
+        assert {f.type for f in _refused(lambda value=value: run.answer("q@0", value))} == {code}
     graph = _lines_graph()
     for value in ([object()], [{"sku": object(), "qty": 1}], pl.DataFrame({"sku": [1]})):
         assert [
-            f.type for f in _refused(lambda value=value: graph.run_sync().with_answers("q", value))
+            f.type for f in _refused(lambda value=value: graph.run_sync().answer("q", value))
         ] == ["invalid_answer"]
 
 
@@ -2248,7 +2231,7 @@ def test_after_an_answer_resume_calls_only_what_waited_on_it_and_an_item_left_un
     )
     run = graph.run_sync()
     called.clear()
-    resumed = Run.from_json(run.with_answers("q@1", "yes").to_json(), graph).resume_sync()
+    resumed = Run.from_json(run.answer("q@1", "yes").to_json(), graph).resume_sync()
     assert (
         called == []
         and resumed.status == "waiting"
@@ -2276,7 +2259,7 @@ def test_a_node_that_reads_the_world_is_not_called_again_when_a_run_goes_on_from
         make_graph(("n", now), ("q", ask), constants={"n.text": "x"}),
         registry_of(now, ask),
     )
-    graph.run_sync().with_answers("q", "y").resume_sync()
+    graph.run_sync().answer("q", "y").resume_sync()
     assert read == ["x"]
 
 
@@ -2305,7 +2288,7 @@ def test_an_item_skipped_above_never_asks_and_the_others_complete_when_answered(
     )
     run = graph.run_sync()
     assert called == ["b1", "b2"] and [place(w) for w in run.waiting] == ["q@1", "q@2"]
-    assert run.with_answers({"q@1": "1", "q@2": "2"}).resume_sync().results["q"]["result"] == [
+    assert run.answer({"q@1": "1", "q@2": "2"}).resume_sync().results["q"]["result"] == [
         None,
         "1",
         "2",
@@ -2416,7 +2399,7 @@ def test_a_waiting_id_is_the_same_when_a_store_gives_the_saved_inputs_back_with_
     saved["inputs"]["data"] = {"b": 2, "a": 1}
     loaded = Run.from_json(json.dumps(saved), graph)
     assert [w.id for w in loaded.waiting] == [w.id for w in run.waiting]
-    assert loaded.with_answers(run.waiting[0].id, True).resume_sync().outputs == {"result": True}
+    assert loaded.answer(run.waiting[0].id, True).resume_sync().outputs == {"result": True}
 
 
 def test_items_made_of_what_a_caller_gives_pause_save_answer_and_finish():
@@ -2437,7 +2420,7 @@ def test_items_made_of_what_a_caller_gives_pause_save_answer_and_finish():
     )
     run = Run.from_json(graph.run_sync({"text": "a,b"}).to_json(), graph)
     assert [place(w) for w in run.waiting] == ["q@1"]
-    assert Run.from_json(run.with_answers("q@1", "B").to_json(), graph).resume_sync().outputs == {
+    assert Run.from_json(run.answer("q@1", "B").to_json(), graph).resume_sync().outputs == {
         "result": ["a", "B"]
     }
 
@@ -2463,7 +2446,7 @@ def test_an_answer_names_its_item_by_index_so_one_for_an_item_that_no_longer_wai
     assert [place(w) for w in run.waiting] == ["q@0"] and [place(w) for w in moved.waiting] == [
         "q@1"
     ]
-    assert [f.type for f in _refused(lambda: moved.with_answers("q@0", "B1"))] == ["not_waiting"]
+    assert [f.type for f in _refused(lambda: moved.answer("q@0", "B1"))] == ["not_waiting"]
 
 
 def test_a_saved_waiting_call_the_graph_has_no_call_for_is_refused_on_load():
@@ -2654,7 +2637,7 @@ def test_an_enum_is_described_asked_and_answered_by_its_values():
     (output,) = shade.describe().outputs.values()
     graph, run = _once(shade, ticket="T-1")
     (question,) = run.waiting[0].questions
-    answered = run.with_answers(run.waiting[0], "red")
+    answered = run.answer(run.waiting[0], "red")
     answered.resume_sync()
 
     assert [(choice.id, choice.title) for choice in output.choices] == [
@@ -2731,7 +2714,7 @@ def test_an_answer_to_an_enum_is_read_as_the_enum_reads_it():
         raise Ask(f"Weigh {ticket}?")
 
     _, run = _once(weigh, ticket="T-1")
-    answered = run.with_answers(run.waiting[0], 1)
+    answered = run.answer(run.waiting[0], 1)
     answered.resume_sync()
 
     assert answered.outputs == {"result": _Weight.ONE}
@@ -2754,7 +2737,7 @@ def test_an_ask_narrowing_a_type_whose_check_converts_shows_its_question():
 
     assert [(choice.id, choice.title) for choice in question.choices] == [("x!", "x")]
     with pytest.raises(InvalidCallError) as raised:
-        run.with_answers(run.waiting[0], "x!")
+        run.answer(run.waiting[0], "x!")
     assert raised.value.problems[0].type == "invalid_answer"
 
 
@@ -2772,7 +2755,7 @@ def test_an_ask_that_offers_some_of_a_types_titled_choices_by_id_keeps_their_tit
 def test_one_item_answered_twice_in_one_call_is_refused_and_nothing_is_answered():
     gate, _ = _counted()
     _, run = _waiting_outcomes(gate, text="b1,b2")
-    faults = _refused(lambda: run.with_answers({"q@0": "one", run.waiting[0].id: "two"}))
+    faults = _refused(lambda: run.answer({"q@0": "one", run.waiting[0].id: "two"}))
     assert [(f.type, f.loc, f.ctx) for f in faults] == [
         ("answer_given_twice", ("answers", run.waiting[0].id), {"waiting_id": run.waiting[0].id})
     ]
@@ -2785,10 +2768,10 @@ def test_an_id_whose_item_index_is_not_a_number_answers_nothing_not_even_a_node_
         raise Ask("ok?")
 
     run = Graph.compile(make_graph(once), registry_of(once)).run_sync({"text": "x"})
-    assert [(f.type, f.loc) for f in _refused(lambda: run.with_answers("once@banana", "y"))] == [
+    assert [(f.type, f.loc) for f in _refused(lambda: run.answer("once@banana", "y"))] == [
         ("not_waiting", ("answers", "once@banana"))
     ]
-    assert run.with_answers("once", "y").outputs == {
+    assert run.answer("once", "y").outputs == {
         "result": "y"
     }  # Answered, and there is no call left to make.
 
@@ -2832,7 +2815,7 @@ def test_a_question_inside_a_subgraph_is_the_inner_nodes_own_and_its_waiting_cal
     assert [
         (w.id.partition("~")[0], w.loc, [q.name for q in w.questions]) for w in run.waiting
     ] == [("both/q", ("both", "q"), ["result"]), ("both/q2", ("both", "q2"), ["result"])]
-    done = run.with_answers({w.id: "yes" for w in run.waiting}).resume_sync()
+    done = run.answer({w.id: "yes" for w in run.waiting}).resume_sync()
     assert done.outputs == {"first": "yes", "second": "yes"}
 
 
@@ -2871,7 +2854,7 @@ def test_a_question_names_the_definition_that_asked_through_a_subgraph_in_memory
 
     (waiting,) = run.waiting
     assert (waiting.loc, waiting.node, waiting.version) == (("vetting", "check"), "vet", 3)
-    answered = Run.from_json(run.with_answers(waiting, True).to_json(), graph)
+    answered = Run.from_json(run.answer(waiting, True).to_json(), graph)
     (asked,) = answered.asked
     assert (asked.node, asked.version) == ("vet", 3)
 
@@ -2951,12 +2934,12 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
         ("e", "z1"): ["a", "b"],
         ("e", "z2"): ["a", "b"],
     }
-    assert run.with_answers(answers).resume_sync().results == {
+    assert run.answer(answers).resume_sync().results == {
         "e/z1": {"a": "A", "b": 5},
         "e/z2": {"a": "A", "b": 5},
         "e": {"z1_a": "A", "z1_b": 5, "z2_a": "A", "z2_b": 5},
     }
-    (wrong,) = _refused(lambda: run.with_answers({run.waiting[0].id: {"a": 3}}))
+    (wrong,) = _refused(lambda: run.answer({run.waiting[0].id: {"a": 3}}))
     assert (wrong.type, wrong.loc, wrong.ctx["question"]) == (
         "invalid_answer_to_question",
         ("answers", run.waiting[0].id, "a"),
@@ -2970,7 +2953,7 @@ def test_an_answer_to_a_run_with_nothing_waiting_says_the_runs_status():
         return text
 
     run = Graph.compile(make_graph(plain), registry_of(plain)).run_sync({"text": "a"})
-    (problem,) = _refused(lambda: run.with_answers("plain", "b"))
+    (problem,) = _refused(lambda: run.answer("plain", "b"))
     assert (problem.type, problem.ctx["status"]) == (
         "not_waiting",
         "complete",
@@ -3022,7 +3005,7 @@ def test_a_declared_choice_is_answered_by_the_id_its_question_shows() -> None:
         (waiting,) = run.waiting
         shown = waiting.questions[0].choices
         assert shown is not None
-        assert run.with_answers(waiting, shown[0].id).resume_sync().outputs == {"result": read}
+        assert run.answer(waiting, shown[0].id).resume_sync().outputs == {"result": read}
 
 
 def test_an_ask_pickled_as_another_process_raises_it_still_proposes_no_default() -> None:
@@ -3282,7 +3265,7 @@ def test_approval_then_pay_waits_only_when_approval_asks():
 def test_an_answer_resumes_pay_with_ok_and_asks_nothing_again():
     run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     calls_made.clear()
-    done = run.with_answers(run.waiting[0], False).resume_sync()
+    done = run.answer(run.waiting[0], False).resume_sync()
     assert done.outputs == {"result": "paid A; held B"}
     assert calls_made == [("pay", "B", False)]
 
@@ -3290,7 +3273,7 @@ def test_an_answer_resumes_pay_with_ok_and_asks_nothing_again():
 def test_an_answer_saved_before_resume_and_read_back_in_another_process_resumes_pay_with_it():
     graph = _approve_then_pay()
     run = Run.from_json(graph.run_sync({"text": "B:900"}).to_json(), graph)
-    answered = Run.from_json(run.with_answers(run.waiting[0], True).to_json(), graph)
+    answered = Run.from_json(run.answer(run.waiting[0], True).to_json(), graph)
     assert answered.waiting == []
     calls_made.clear()
     assert answered.resume_sync().outputs == {"result": "paid B"}
@@ -3311,7 +3294,7 @@ def test_pay_failing_after_the_answer_is_retried_and_resumed_and_nothing_is_aske
 
     graph = _approve_then_pay(flaky_pay)
     run = graph.run_sync({"text": "B:900"})
-    failed = run.with_answers(run.waiting[0], True).resume_sync()
+    failed = run.answer(run.waiting[0], True).resume_sync()
     assert failed.status == "failed" and attempts == [True, True]
     calls_made.clear()
     assert Run.from_json(failed.to_json(), graph).resume_sync().outputs == {"result": "paid B"}
@@ -3324,7 +3307,7 @@ def test_pay_failing_after_the_answer_is_retried_and_resumed_and_nothing_is_aske
 def test_a_declined_question_ends_the_run_declined_with_the_reason_in_ctx_and_keeps_what_ran():
     run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
     calls_made.clear()
-    declined = run.with_decline(run.waiting[0], reason="Over budget")
+    declined = run.decline(run.waiting[0], reason="Over budget")
     assert (declined.status, declined.waiting) == ("declined", [])
     assert (declined.cause.type, declined.cause.loc, declined.cause.ctx) == (
         "answer_declined",
@@ -3341,7 +3324,7 @@ def test_a_declined_question_ends_the_run_declined_with_the_reason_in_ctx_and_ke
 
 async def test_a_declined_run_calls_no_node_on_resume_or_stream_and_stays_declined():
     run = _approve_then_pay().run_sync({"text": "B:900"})
-    declined = run.with_decline(run.waiting[0].id)
+    declined = run.decline(run.waiting[0].id)
     assert declined.cause.ctx.get("reason") is None
     calls_made.clear()
     resumed = declined.resume_sync()
@@ -3354,13 +3337,13 @@ async def test_a_declined_run_calls_no_node_on_resume_or_stream_and_stays_declin
 
 def test_again_after_a_decline_starts_a_new_run_that_reuses_what_ran_and_asks_again():
     run = _approve_then_pay().run_sync({"text": "A:100,B:900"})
-    declined = run.with_decline(run.waiting[0])
+    declined = run.decline(run.waiting[0])
     calls_made.clear()
     again = declined.again_sync()
     assert (again.status, [w.id for w in again.waiting]) == ("waiting", [run.waiting[0].id])
     # Only the declined question is asked again: what ran for A is reused.
     assert calls_made == [("approval", "B")]
-    assert again.with_answers(again.waiting[0], True).resume_sync().outputs == {
+    assert again.answer(again.waiting[0], True).resume_sync().outputs == {
         "result": "paid A; paid B"
     }
 
@@ -3368,7 +3351,7 @@ def test_again_after_a_decline_starts_a_new_run_that_reuses_what_ran_and_asks_ag
 def test_a_declined_run_saved_and_read_back_is_declined_with_the_same_cause_and_calls_nothing():
     graph = _approve_then_pay()
     run = graph.run_sync({"text": "B:900"})
-    declined = run.with_decline(run.waiting[0], reason="Over budget")
+    declined = run.decline(run.waiting[0], reason="Over budget")
     read = Run.from_json(declined.to_json(), graph)
     assert (read.status, read.cause, read.waiting) == ("declined", declined.cause, [])
     calls_made.clear()
@@ -3378,10 +3361,10 @@ def test_a_declined_run_saved_and_read_back_is_declined_with_the_same_cause_and_
 def test_a_decline_ends_the_other_questions_too_so_an_answer_or_a_decline_to_them_is_not_waiting():
     run = _approve_then_pay().run_sync({"text": "A:900,B:900"})
     first, second = run.waiting
-    declined = run.with_decline(first)
+    declined = run.decline(first)
     assert declined.waiting == []
-    (answered,) = _refused(lambda: declined.with_answers(second, True))
-    (again,) = _refused(lambda: declined.with_decline(second))
+    (answered,) = _refused(lambda: declined.answer(second, True))
+    (again,) = _refused(lambda: declined.decline(second))
     assert [(p.type, p.ctx["status"]) for p in (answered, again)] == [
         ("not_waiting", "declined"),
         ("not_waiting", "declined"),
@@ -3395,7 +3378,7 @@ def _cancelled_by_resume(run: Run) -> Run:
 
 
 def _declined(run: Run) -> Run:
-    return run.with_decline(run.waiting[0])
+    return run.decline(run.waiting[0])
 
 
 @pytest.mark.parametrize(
@@ -3403,9 +3386,9 @@ def _declined(run: Run) -> Run:
     [
         (_declined, "declined"),
         (_cancelled_by_resume, "cancelled"),
-        (lambda run: run.with_cancel(), "cancelled"),
+        (lambda run: run.cancel(), "cancelled"),
         (lambda run: _read_back(_cancelled_by_resume(run), run.graph), "cancelled"),
-        (lambda run: _read_back(run.with_cancel(), run.graph), "cancelled"),
+        (lambda run: _read_back(run.cancel(), run.graph), "cancelled"),
     ],
     ids=["declined", "cancel-event", "with-cancel", "cancel-event-saved", "with-cancel-saved"],
 )
@@ -3424,9 +3407,9 @@ async def test_a_cancelled_run_is_as_final_as_a_declined_one(
     assert (ended.status, ended.waiting, ended.progress.waiting) == (status, [], 0)
     assert ended.results["pay"]["result"] == ["paid A", None, None]
     for refused in (
-        lambda: ended.with_answers(second, True),
-        lambda: ended.with_answers({first.id: True, second.id: True}),
-        lambda: ended.with_decline(second),
+        lambda: ended.answer(second, True),
+        lambda: ended.answer({first.id: True, second.id: True}),
+        lambda: ended.decline(second),
     ):
         assert {(p.type, p.ctx["status"]) for p in _refused(refused)} == {("not_waiting", status)}
     resumed = ended.resume_sync()
@@ -3434,7 +3417,7 @@ async def test_a_cancelled_run_is_as_final_as_a_declined_one(
     events = [event async for event in ended.stream()]
     assert [event.type for event in events] == ["run_start", "run_end"]
     assert (events[-1].status, events[-1].cause) == (status, ended.cause)
-    assert ended.with_max_items(9).resume_sync().status == status
+    assert ended.resume_sync(max_items=9).status == status
     assert calls_made == []
     again = ended.again_sync()
     assert [w.id for w in again.waiting] == [first.id, second.id]
@@ -3451,13 +3434,13 @@ def test_a_cancelled_run_saved_with_a_question_waiting_reads_back_waiting_on_not
     read = Run.from_json(json.dumps(saved), run.graph)
 
     assert (read.status, read.waiting) == ("cancelled", [])
-    (problem,) = _refused(lambda: read.with_answers(run.waiting[0], True))
+    (problem,) = _refused(lambda: read.answer(run.waiting[0], True))
     assert (problem.type, problem.ctx["status"]) == ("not_waiting", "cancelled")
 
 
-def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that_ended_for_good_as_it_is():
+def test_a_cancel_ends_a_run_that_waits_or_ended_early_and_leaves_one_that_ended_for_good_as_it_is():
     run = _approve_then_pay().run_sync({"text": "B:900"})
-    cancelled = run.with_cancel()
+    cancelled = run.cancel()
     assert (cancelled.status, cancelled.cause.type, cancelled.cause.loc, cancelled.cause.ctx) == (
         "cancelled",
         "run_cancelled",
@@ -3466,26 +3449,26 @@ def test_with_cancel_cancels_a_run_that_waits_or_ended_early_and_leaves_one_that
     )
     assert run.status == "waiting"  # the run cancelled is left as it was
 
-    declined = run.with_decline(run.waiting[0])
-    complete = run.with_answers(run.waiting[0], True).resume_sync()
+    declined = run.decline(run.waiting[0])
+    complete = run.answer(run.waiting[0], True).resume_sync()
     for ended in (cancelled, declined, complete):
-        assert ended.with_cancel() is ended
+        assert ended.cancel() is ended
 
 
 def test_a_decline_names_its_call_by_the_rules_an_answer_does():
     graph = _approve_then_pay()
     run = graph.run_sync({"text": "A:900"})
     (waiting,) = run.waiting
-    declined = run.with_decline(waiting)
-    (twice,) = _refused(lambda: declined.with_decline(waiting))
-    (nothing,) = _refused(lambda: run.with_decline("pay@0"))
+    declined = run.decline(waiting)
+    (twice,) = _refused(lambda: declined.decline(waiting))
+    (nothing,) = _refused(lambda: run.decline("pay@0"))
     assert (twice.type, twice.ctx["status"], nothing.type) == (
         "not_waiting",
         "declined",
         "not_waiting",
     )
-    moved = graph.with_inputs({"text": "A:950"}, previous=run).resume_sync()
-    (stale,) = _refused(lambda: moved.with_decline(waiting))
+    moved = Run(graph, {"text": "A:950"}, previous=run).resume_sync()
+    (stale,) = _refused(lambda: moved.decline(waiting))
     assert (stale.type, stale.ctx["current"]) == ("answer_stale", moved.waiting[0].id)
 
 
@@ -3501,11 +3484,11 @@ def test_a_decline_whose_reason_isnt_text_is_refused_and_the_run_is_left_as_it_w
         (object(), "no_json_form"),
         ("\ud800", "no_json_form"),
     ):
-        (problem,) = _refused(lambda reason=reason: run.with_decline(waiting, reason=reason))
+        (problem,) = _refused(lambda reason=reason: run.decline(waiting, reason=reason))
         assert (problem.type, problem.loc, problem.ctx["function"], problem.ctx["waiting_id"]) == (
             "invalid_argument",
             ("reason",),
-            "run.with_decline",
+            "run.decline",
             waiting.id,
         )
         assert [(e["type"], e["loc"]) for e in problem.ctx["errors"]] == [(error, [])]
@@ -3530,9 +3513,9 @@ def test_a_cancel_keeps_its_reason_as_a_decline_does_and_refuses_what_a_decline_
         (b"\xff", {"reason": "_w=="}),
         (_Reason.LATE, {"reason": "Too late"}),
     ):
-        cancelled = run.with_cancel(reason=reason)
+        cancelled = run.cancel(reason=reason)
         read = _read_back(cancelled, run.graph)
-        for ended in (cancelled, read, run.with_decline(waiting, reason=reason)):
+        for ended in (cancelled, read, run.decline(waiting, reason=reason)):
             assert ended.cause.ctx == kept, reason
         assert (read.status, read.cause) == ("cancelled", cancelled.cause)
     for reason, error in (
@@ -3542,13 +3525,13 @@ def test_a_cancel_keeps_its_reason_as_a_decline_does_and_refuses_what_a_decline_
         (object(), "no_json_form"),
         ("\ud800", "no_json_form"),
     ):
-        (declined,) = _refused(lambda reason=reason: run.with_decline(waiting, reason=reason))
-        for cancelling in (run, run.with_cancel()):
-            (problem,) = _refused(lambda reason=reason: cancelling.with_cancel(reason=reason))
+        (declined,) = _refused(lambda reason=reason: run.decline(waiting, reason=reason))
+        for cancelling in (run, run.cancel()):
+            (problem,) = _refused(lambda reason=reason: cancelling.cancel(reason=reason))
             assert (problem.type, problem.loc, problem.ctx["function"]) == (
                 "invalid_argument",
                 ("reason",),
-                "run.with_cancel",
+                "run.cancel",
             ), reason
             assert "waiting_id" not in problem.ctx
             assert [e["type"] for e in problem.ctx["errors"]] == [error], reason
@@ -3596,7 +3579,7 @@ def test_an_answer_queued_for_later_is_refused_when_json_cant_write_it():
             },
         ), answer
     for answer in ({"name": "\ud800", "count": 1}, _Pair(name="\ud800", count=1)):
-        (named,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
+        (named,) = _refused(lambda answer=answer: run.answer(waiting, answer))
         assert (named.ctx["question"], named.ctx["errors"][0]["type"]) == ("name", "no_json_form")
     # An id that names no call has a place like any other.
     (problem,) = _refused(lambda: run.graph.answers_as_json({"approval@x/pay": object()}))
@@ -3630,11 +3613,11 @@ def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is()
     refused = {"rows": pl.DataFrame({"a": ["x"]})}
     (problem,) = _refused(lambda: run.graph.answers_as_json({waiting.id: refused}))
     assert (problem.type, problem.ctx["column"]) == ("invalid_answer_to_question", "a")
-    assert [problem] == _refused(lambda: run.with_answers(waiting, refused))
+    assert [problem] == _refused(lambda: run.answer(waiting, refused))
 
     both = {**refused, "count": "x"}
     problems = _refused(lambda: run.graph.answers_as_json({waiting.id: both}))
-    assert problems == _refused(lambda: run.with_answers(waiting, both))
+    assert problems == _refused(lambda: run.answer(waiting, both))
     assert [problem.ctx["question"] for problem in problems] == ["rows", "count"]
 
 
@@ -3646,8 +3629,7 @@ def test_an_answer_queued_for_later_is_read_by_the_run_as_the_answer_itself():
     for answer in (_Pair(name="bolt", count=3), {"name": "bolt", "count": 3}, {"name": 3}):
         queued = run.graph.answers_as_json({waiting.id: answer})[waiting.id]
         direct, later = (
-            _outcome(lambda value=value: run.with_answers(waiting, value))
-            for value in (answer, queued)
+            _outcome(lambda value=value: run.answer(waiting, value)) for value in (answer, queued)
         )
         assert direct == later, answer
     answers = run.graph.answers_as_json(
@@ -3668,19 +3650,19 @@ def _outcome(answer: Any) -> Any:
         return refused.problems
 
 
-# -- with_inputs reuses the answer ---------------------------------------------------------------------
+# -- a new run reuses the answer ----------------------------------------------------------------------
 
 
-def test_with_inputs_reuses_the_answer_and_asks_only_for_the_invoice_that_changed():
+def test_a_new_run_reuses_the_answer_and_asks_only_for_the_invoice_that_changed():
     graph = _approve_then_pay()
     run = graph.run_sync({"text": "A:900,B:900"})
     old_a, old_b = (waiting.id for waiting in run.waiting)
-    run = run.with_answers({old_a: True, old_b: False}).resume_sync()
+    run = run.answer({old_a: True, old_b: False}).resume_sync()
     calls_made.clear()
-    again = graph.with_inputs({"text": "A:900,B:950"}, previous=run).resume_sync()
+    again = Run(graph, {"text": "A:900,B:950"}, previous=run).resume_sync()
     assert [waiting.prompt for waiting in again.waiting] == ["Pay B?"]
     assert calls_made == [("approval", "B")]  # pay for A is reused, its arguments unchanged.
-    (problem,) = _refused(lambda: again.with_answers(old_b, True))
+    (problem,) = _refused(lambda: again.answer(old_b, True))
     assert problem.type == "answer_stale"
 
 
@@ -3706,7 +3688,7 @@ def test_an_answer_after_the_nodes_code_changed_is_answer_stale_and_its_message_
     after_graph = Graph.compile(make_graph(vet_after), registry_of(vet_after))
     loaded = Run.from_json(before.to_json(), after_graph)
     assert [waiting.prompt for waiting in loaded.waiting] == ["Ok big?"]
-    (problem,) = _refused(lambda: loaded.with_answers(before.waiting[0].id, True))
+    (problem,) = _refused(lambda: loaded.answer(before.waiting[0].id, True))
     assert (problem.type, problem.ctx["current"]) == ("answer_stale", loaded.waiting[0].id)
     assert problem.msg == (
         f"The call {before.waiting[0].id!r} names now waits under {loaded.waiting[0].id!r}, since its inputs or "
@@ -3731,12 +3713,10 @@ def test_two_identical_invoices_answered_differently_keep_their_answers_when_one
     graph = _approve_then_pay()
     run = graph.run_sync({"text": "A:900,A:900"})
     first, second = run.waiting
-    run = run.with_answers({first.id: True, second.id: False}).resume_sync()
+    run = run.answer({first.id: True, second.id: False}).resume_sync()
     assert run.outputs == {"result": "paid A; held A"}
     calls_made.clear()
-    again = graph.with_inputs(
-        {"text": "C:100,A:900,A:900"}, previous=kept(run, graph)
-    ).resume_sync()
+    again = Run(graph, {"text": "C:100,A:900,A:900"}, previous=kept(run, graph)).resume_sync()
     assert again.outputs == {"result": "paid C; paid A; held A"}
     assert calls_made == [("approval", "C"), ("pay", "C", True)]
 
@@ -3744,8 +3724,8 @@ def test_two_identical_invoices_answered_differently_keep_their_answers_when_one
 def test_an_answer_given_and_not_yet_resumed_is_reused_by_a_run_of_changed_inputs():
     graph = _approve_then_pay()
     run = graph.run_sync({"text": "A:900"})
-    answered = run.with_answers(run.waiting[0], True)
-    moved = graph.with_inputs({"text": "A:900,B:100"}, previous=answered).resume_sync()
+    answered = run.answer(run.waiting[0], True)
+    moved = Run(graph, {"text": "A:900,B:100"}, previous=answered).resume_sync()
     assert moved.outputs == {"result": "paid A; paid B"}
 
 
@@ -3774,7 +3754,7 @@ def test_approval_and_pay_as_a_subgraph_is_one_node_that_waits_where_approval_as
     run = graph.run_sync({"text": "A:100,B:900"})
     (waiting,) = run.waiting
     assert waiting.loc == ("approve_and_pay", 1, "approval") and waiting.prompt == "Pay B?"
-    assert run.with_answers(waiting, True).resume_sync().outputs == {"result": "paid A; paid B"}
+    assert run.answer(waiting, True).resume_sync().outputs == {"result": "paid A; paid B"}
 
 
 def test_results_show_one_none_per_item_of_a_branch_inside_a_loop_while_a_question_outside_waits():
@@ -3824,5 +3804,5 @@ def test_results_show_one_none_per_item_of_a_branch_inside_a_loop_while_a_questi
         "pick": {"yes": [None, None], "no": [None, None]},
         "loud": {"result": [None, None]},
     }
-    answered = waiting.with_answers(waiting.waiting[0], "!").resume_sync()
+    answered = waiting.answer(waiting.waiting[0], "!").resume_sync()
     assert answered.results["loud"] == {"result": ["A!", None]}

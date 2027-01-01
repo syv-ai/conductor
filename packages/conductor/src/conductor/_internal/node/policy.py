@@ -37,7 +37,7 @@ class Policy:
     call that never began is not skipped: see ``attempt_timeout``.
 
     ``reuse_when_inputs_match=False`` is for a node that reads the outside world, not only its inputs. A run made
-    from a previous one (``run.again``, ``run.with_inputs`` or ``graph.with_inputs(previous=)``) then calls it again for
+    from a previous one (``run.again``, or ``Run(graph, previous=)``) then calls it again for
     every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it.
 
     ``costs_nothing=True`` is for a cheap node that touches nothing outside the run, like one that splits a table.
@@ -72,7 +72,7 @@ class Policy:
         costs_nothing: Whether a call is cheap enough for ``run.estimate()`` to make. A node
             that takes the run's context can't set it.
         on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
-            ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it
+            ``"skip"`` skips the call, as after a branch not taken: its item inside a loop, and what depends on it
             outside one. ``run.failed_calls`` keeps its problem, and a run made from this one tries it again.
     """
 

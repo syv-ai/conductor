@@ -21,7 +21,7 @@ module declares the kinds its nodes fail with on a ``PROBLEMS`` of its own, besi
 empty. A host that words problems in its own language joins it with conductor's, and gives its sentences::
 
     problems = ProblemCatalogue.joined(conductor.PROBLEMS, conductor_nodes.PROBLEMS)
-    danish = problems.with_sentences({"division_by_zero": "Man kan ikke dele med 0."})
+    danish = problems.reword({"division_by_zero": "Man kan ikke dele med 0."})
 """
 
 from conductor import NodeRegistry, ProblemCatalogue

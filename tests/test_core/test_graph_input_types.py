@@ -146,7 +146,7 @@ def test_a_series_given_as_a_graph_input_is_looped_over_by_a_node_that_takes_one
         "int",
         {"total": "int", "first": "int", "half": "float", "any": "Any", "same": "int"},
     )
-    assert {name: one.per_item_of for name, one in described.nodes.items()} == {
+    assert {name: one.loops_over for name, one in described.nodes.items()} == {
         "n0": None,
         "n1": None,
         "n2": GraphInputEntry(graph_input="x"),
@@ -258,7 +258,7 @@ def test_a_choice_keeps_the_registrys_title_beside_an_input_with_no_choices() ->
     def plain(value: str) -> str:
         return value
 
-    titled = registry_of(join, plain).with_titles(
+    titled = registry_of(join, plain).reword(
         nodes={"join": {"inputs": {"value": {"choices": {", ": {"title": "Komma"}}}}}}
     )
     given = {"inputs": {"value": {"graph_input": "x"}}}
@@ -662,7 +662,7 @@ def test_a_none_calls_no_node_whose_input_does_not_take_it() -> None:
     assert graph.inputs["x"].json_schema == {"anyOf": [{"type": "integer"}, {"type": "null"}]}
     assert (graph.outputs["maybe"].required, graph.outputs["half"].required) == (True, False)
     assert run.outputs == {"maybe": "None", "half": None}
-    assert [(call.loc, call.input) for call in run.none_input_calls] == [(("n1",), "value")]
+    assert [(call.loc, call.input) for call in run.left_out] == [(("n1",), "value")]
 
 
 def test_lists_that_come_from_one_graph_input_keep_the_same_items() -> None:
@@ -692,7 +692,7 @@ def test_a_run_keeps_what_the_caller_gave_and_reuses_a_call_by_it() -> None:
     (waiting,) = run.waiting
 
     assert (waiting.inputs, run.inputs) == ({"value": 3}, {"x": 3})
-    done = run.with_answers({waiting.id: "yes"}).resume_sync()
+    done = run.answer({waiting.id: "yes"}).resume_sync()
     assert done.outputs == {"whole": 3, "half": 1.5, "ask": "yes"}
     assert done.again_sync().outputs == done.outputs
     assert calls == ["half"]
@@ -705,7 +705,7 @@ def test_a_list_a_caller_gives_is_held_to_the_item_limit() -> None:
     assert run.status == "stopped" and run.cause is not None
     assert (run.cause.type, run.cause.loc) == ("item_limit", ("inputs", "x"))
     assert run.cause.ctx is not None and run.cause.ctx["series"] == "x"
-    assert run.with_max_items(3).resume_sync().outputs == {"total": 6, "same": [1, 2, 3]}
+    assert run.resume_sync(max_items=3).outputs == {"total": 6, "same": [1, 2, 3]}
     # nothing loops over it here
     assert _sharing(total).run_sync({"x": [1, 2, 3]}, max_items=2).outputs == {"total": 6}
 
@@ -1402,7 +1402,7 @@ def test_a_none_item_a_subgraph_leaves_out_keeps_its_place_inside() -> None:
     run = graph.run_sync()
     assert run.outputs["half"] == [0.5, None, 1.5]
     assert run.outputs["both"] == run.outputs["across"] == "[1, 3] [0.5, 1.5]"
-    assert ("inner", "half", 1) in [call.loc for call in run.none_input_calls]
+    assert ("inner", "half", 1) in [call.loc for call in run.left_out]
     schema = graph.outputs["half"].json_schema
     assert schema == {
         "type": "array",
@@ -1483,7 +1483,7 @@ def test_the_first_input_that_got_a_none_is_named_wherever_it_came_from() -> Non
         registry_of(add, nothing),
     )
 
-    assert [call.input for call in graph.run_sync({"b": None}).none_input_calls] == ["a"]
+    assert [call.input for call in graph.run_sync({"b": None}).left_out] == ["a"]
 
 
 @pytest.mark.parametrize("other", ["Table | None", "Series[Table]"])

@@ -299,7 +299,7 @@ class Worker(Generic[M, X]):
             inputs: Values for the graph's inputs, by name, every one the graph needs.
             metadata: The run's metadata, stored with it; the graph is compiled on its nodes.
             previous: The id of a run of this graph, or of an earlier version of it, that lends its work as
-                ``graph.with_inputs(previous=...)`` takes it: a call that receives what a call of the same node
+                ``Run(graph, previous=...)`` takes it: a call that receives what a call of the same node
                 received there is not made again. It is loaded on ``metadata``'s nodes. The new run starts at this
                 worker's ``max_items``, not at a ceiling ``previous`` was resumed with; ``again`` keeps that one.
             allows: The run filter of the request, which ``previous`` must pass: a run it turns away is refused as
@@ -341,7 +341,7 @@ class Worker(Generic[M, X]):
         previous: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunProgress:
-        """How many calls the run ``create`` would start will make, from ``run.estimate()``, which calls only the nodes
+        """How many calls the run ``create`` would start will make, as ``graph.estimate()`` says it, which calls only the nodes
         that cost nothing; nothing is stored.
 
         The run has this worker's ``timeout`` and ``max_items``, and its calls are made on this event loop, as a stored
@@ -418,7 +418,7 @@ class Worker(Generic[M, X]):
         """Answer what waits in a run, by waiting id.
 
         A running run a worker holds, or one handed back with replies queued, queues the answers until its resume
-        call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
+        call ends. Any other run takes them as ``run.answer`` does, whatever its status, and is resumed; its
         outcome is written from the answered run, so an answered question no longer shows as waiting. A ``cancelled``
         or ``declined`` run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change
         nothing. An id the run's view lists is taken also after a deploy has changed the code of the node that asked,
@@ -453,7 +453,7 @@ class Worker(Generic[M, X]):
         reason: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunView:
-        """Decline to answer a question that waits in a run, so the run ends for good, as ``run.with_decline`` ends it.
+        """Decline to answer a question that waits in a run, so the run ends for good, as ``run.decline`` ends it.
 
         A run that takes the decline is ``declined``, with ``answer_declined``: nothing more is called, and a later
         answer or decline is refused. A running run a worker holds, or one handed back with replies queued,
@@ -525,9 +525,9 @@ class Worker(Generic[M, X]):
         Args:
             run_id: The run's id.
             max_items: A new ceiling on the items of any one Series, for a run that stopped at its ceiling; ``None``
-                for no limit, as ``run.with_max_items`` takes it. Left out, the run keeps the one it has. The run is
-                stored with it as the run is claimed, so every later resume call has it. Only a run that
-                ended early takes one, and any other is refused.
+                for no limit, as ``run.resume`` takes it. Left out, the run keeps the one it has. The row keeps it from
+                the claim on, so every later resume call has it. Only a run that ended early takes one, and any other
+                is refused.
             allows: The request's run filter.
 
         Returns:
@@ -535,7 +535,7 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``unknown_run``). With ``max_items``, also when the run didn't end
-                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling, at ``("run_id", ...)``.
+                early (``new_item_limit_not_taken``), or a run refuses the limit (``invalid_limit``).
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -548,13 +548,13 @@ class Worker(Generic[M, X]):
                         [new_item_limit_not_taken("max_items", status=state.status)]
                     )
                 return await self._taken(row) if state.is_running else row
-            changed = None
+            running = state.running()
             if max_items is not MISSING:
-                run = await self._settings.load(row, row.metadata)
-                changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
+                check_limits(max_items=max_items)
+                running = running.with_max_items(max_items)
             if self._hold_runs:
-                return await self._store.update(row, lease=HELD, state=state.running(), run=changed)
-            return await self._claim(row, state.running(), changed=changed)
+                return await self._store.update(row, lease=HELD, state=running)
+            return await self._claim(row, running)
 
         row = await self._row(run_id, allows)
         return RunView.of_row((await self._store.change(row, resumed)).stored)
@@ -931,21 +931,17 @@ class Worker(Generic[M, X]):
         self._stop_if_asked(row)
         return row
 
-    async def _claim(
-        self, row: RunRow[M], state: RunState, *, changed: str | None = None
-    ) -> RunRow[M] | None:
+    async def _claim(self, row: RunRow[M], state: RunState) -> RunRow[M] | None:
         """Take a run and resume it in the background, if it is still at the ``rev`` read. Of two calls, one wins.
 
         Every run this worker resumes in the background is taken here, so the cap of ``max_runs`` is kept here. A
-        worker that is full takes nothing: it writes only the ``state`` and ``changed`` the call gives, with the run
+        worker that is full takes nothing: it writes only the ``state`` the call gives, with the run
         free for any worker, so the run stays due. A slot is counted from before the store's write, so two takes in
         flight never both fill the last one.
 
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
-            changed: The run as the call changed it, as JSON (its ceiling raised); the row's ``run`` then. Left
-                out, the row keeps the run it has.
 
         Returns:
             The row as written, or as given when a full worker has nothing to write; ``None`` when another call wrote
@@ -956,21 +952,19 @@ class Worker(Generic[M, X]):
         """
         self._check_served()
         if self._full:
-            if state == row.state and changed is None:
+            if state == row.state:
                 return row
-            return await self._store.update(row, lease=ANY_WORKER, state=state, run=changed)
+            return await self._store.update(row, lease=ANY_WORKER, state=state)
         self._taking += 1
         try:
-            written = await self._take(row, state, changed=changed)
+            written = await self._take(row, state)
         finally:
             self._taking -= 1
         if written is not None:
             self._resume_in_background(written)
         return written
 
-    async def _take(
-        self, row: RunRow[M], state: RunState, *, changed: str | None = None
-    ) -> RunRow[M] | None:
+    async def _take(self, row: RunRow[M], state: RunState) -> RunRow[M] | None:
         """Write that this worker holds a run, if it is still at the ``rev`` read: the one way a run is taken, for a
         resume call in the background (``_claim``) or in the caller's task (``_resume_here``). ``max_runs`` caps only
         the first, so ``resume_here`` drives a run whatever the cap.
@@ -988,7 +982,7 @@ class Worker(Generic[M, X]):
             The row as written; ``None`` when another call wrote it first.
         """
         lease = self._store.lease_of(uuid.uuid4().hex)
-        return await self._store.update(row, lease=lease, state=state, run=changed)
+        return await self._store.update(row, lease=lease, state=state)
 
     def _stop_if_asked(self, row: RunRow[M]) -> None:
         """Stop this worker's resume call of the run in ``row`` before its next node call, if the row asks it to

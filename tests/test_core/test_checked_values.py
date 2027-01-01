@@ -211,11 +211,11 @@ def test_an_answer_is_what_its_types_own_check_gives_whatever_its_class():
         make_graph(("g", square)),
         registry_of(square),
     ).run_sync()
-    answered = waiting.with_answers(waiting.waiting[0].id, {"side": 2}).resume_sync()
+    answered = waiting.answer(waiting.waiting[0].id, {"side": 2}).resume_sync()
 
     assert (answered.status, answered.outputs) == ("complete", {"result": {"side": 2}})
     with pytest.raises(InvalidCallError) as refused:
-        waiting.with_answers(waiting.waiting[0].id, {"corner": 2})
+        waiting.answer(waiting.waiting[0].id, {"corner": 2})
     assert [(p.type, p.ctx["reason"]) for p in refused.value.problems] == [
         ("invalid_answer", "The value did not pass its type's own check")
     ]
@@ -1139,7 +1139,7 @@ def test_a_slow_output_check_runs_on_its_nodes_thread_and_delays_no_other_call()
     )
 
     async def go() -> str:
-        async for event in graph.with_inputs().stream():
+        async for event in Run(graph).stream():
             if event.type == "node_complete" and event.loc[0] == "o":
                 _SlowOutput.other_reported.set()
             if event.type == "run_end":
@@ -2430,7 +2430,7 @@ def test_true_returned_or_answered_for_a_number_is_refused_with_one_code_whereve
         failed = Graph.compile(make_graph(give), registry_of(give)).run_sync()
         waiting = Graph.compile(make_graph(ask), registry_of(ask)).run_sync()
         with pytest.raises(InvalidCallError) as refused:
-            waiting.with_answers(waiting.waiting[0].id, value)
+            waiting.answer(waiting.waiting[0].id, value)
         expected = [
             {"type": "bool_is_not_a_number", "loc": loc, "msg": "a yes or no is not a number"}
         ]
@@ -2503,7 +2503,7 @@ def test_a_yes_or_no_is_no_number_of_a_type_that_names_other_values_too(hint, ye
     returned = Graph.compile(make_graph(gives), registry_of(gives)).run_sync()
     waiting = Graph.compile(make_graph(asks), registry_of(asks)).run_sync()
     with pytest.raises(InvalidCallError) as answered:
-        waiting.with_answers(waiting.waiting[0].id, yes)
+        waiting.answer(waiting.waiting[0].id, yes)
 
     assert _refused_reasons(hint, yes) == ["bool_is_not_a_number"]
     assert returned.cause is not None
@@ -2576,7 +2576,7 @@ def _answering(hint: Any, value: Any) -> Run[None]:
     ask.__annotations__["return"] = hint
     asking = node("ask", title="Ask", description="For a test.", asks=True)(ask)
     run = Graph.compile(make_graph(asking), registry_of(asking)).run_sync()
-    return run.with_answers(run.waiting[0].id, value)
+    return run.answer(run.waiting[0].id, value)
 
 
 @pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
@@ -2995,7 +2995,7 @@ def test_a_type_that_runs_a_function_outside_its_tables_takes_no_frame_inside_a_
     _CHECKED.clear()
     for refuse in (
         lambda: _given(given, input_type),
-        lambda: run.with_answers(waiting, given),
+        lambda: run.answer(waiting, given),
         lambda: graph.answers_as_json({waiting.id: given}),
     ):
         with pytest.raises(InvalidCallError) as refused:
@@ -3152,13 +3152,13 @@ def test_a_list_of_frames_answers_a_question_at_once_and_queued():
     day = datetime.date(2026, 1, 2)
     answer = [pl.DataFrame({"day": [day, day], "size": [1, 2]}), pl.DataFrame({"size": []})]
 
-    assert run.with_answers(waiting, answer).resume_sync().outputs == {"result": [3, 0]}
+    assert run.answer(waiting, answer).resume_sync().outputs == {"result": [3, 0]}
     queued = json.loads(json.dumps(graph.answers_as_json({waiting.id: answer})))
-    assert run.with_answers(queued).resume_sync().results["tables"]["result"][0].equals(answer[0])
+    assert run.answer(queued).resume_sync().results["tables"]["result"][0].equals(answer[0])
     wrong = [answer[0].drop("day")]
     types = []
     for refuse in (
-        lambda: run.with_answers(waiting, wrong),
+        lambda: run.answer(waiting, wrong),
         lambda: graph.answers_as_json({waiting.id: wrong}),
     ):
         with pytest.raises(InvalidCallError) as refused:
@@ -3202,5 +3202,5 @@ def test_a_run_given_tables_runs_again_and_moves_to_an_edited_graph():
         run = graph("!").run_sync(given)
         for kept in (run, Run.from_json(run.to_json(), run.graph)):
             assert kept.again_sync({"mark": "?"}).outputs == {"result": f"{shown}?"}
-            moved = graph("#").with_inputs(kept.inputs, previous=kept)
+            moved = Run(graph("#"), kept.inputs, previous=kept)
             assert moved.resume_sync().outputs == {"result": f"{shown}#"}

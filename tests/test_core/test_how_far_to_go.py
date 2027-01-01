@@ -30,6 +30,7 @@ from conductor import (
     NodeError,
     Policy,
     Run,
+    RunProgress,
     Series,
     make_graph,
     node,
@@ -141,7 +142,7 @@ def _refused(call: Callable[[], object]) -> list[tuple[str, tuple[Any, ...], Any
 
 
 def test_up_to_calls_the_named_node_and_what_it_needs_and_the_next_resume_the_rest() -> None:
-    run = _editor().with_inputs(INPUTS).resume_sync(up_to=["answer"])
+    run = Run(_editor(), INPUTS).resume_sync(up_to=["answer"])
 
     assert _called() == ["fetch", "answer"]
     assert run.status == "ready"
@@ -157,7 +158,7 @@ def test_up_to_nodes_that_need_every_node_leaves_the_run_complete() -> None:
 
 
 def test_an_empty_up_to_calls_nothing_and_none_is_no_bound() -> None:
-    ready = _editor().with_inputs(INPUTS)
+    ready = Run(_editor(), INPUTS)
 
     assert ready.resume_sync(up_to=[]).status == "ready" and _called() == []
     assert ready.resume_sync(up_to=None).status == "complete"
@@ -172,7 +173,7 @@ def test_an_outcome_the_run_has_is_not_made_again() -> None:
 
 @pytest.mark.parametrize("function", ["resume_sync", "stream", "estimate_sync"])
 def test_a_wrong_up_to_is_refused_at_the_call(function: str) -> None:
-    ready = _editor().with_inputs(INPUTS)
+    ready = Run(_editor(), INPUTS)
     go = getattr(ready, function)
 
     named = f"run.{function}"
@@ -205,9 +206,9 @@ def test_in_an_estimate_up_to_a_node_one_is_called_only_if_both_allow_it() -> No
     graph = _graph(free[0], fetch, free[1], edges=[("a.result", "fetch.text")])
     inputs = dict.fromkeys(graph.inputs, "x")
 
-    graph.with_inputs(inputs).estimate_sync(up_to=["fetch"])
+    Run(graph, inputs).estimate_sync(up_to=["fetch"])
     assert _called() == ["a"]
-    graph.with_inputs(inputs).estimate_sync()
+    Run(graph, inputs).estimate_sync()
     assert sorted(_called()) == ["a", "c"]
 
 
@@ -257,11 +258,11 @@ def test_nothing_is_called_twice_whose_arguments_did_not_change() -> None:
     unchanged = run.again_sync(up_to=["fetch"])
     assert _called() == [] and unchanged.status == "complete" and unchanged.results == run.results
     changed = {"fetch": "How?", "letter": "Bo"}
-    run = graph.with_inputs(changed, previous=run).resume_sync(up_to=["fetch"])
+    run = Run(graph, changed, previous=run).resume_sync(up_to=["fetch"])
     assert _called() == ["fetch"] and run.results["letter"] == {"result": None}
-    run = graph.with_inputs(changed, previous=run).resume_sync(up_to=["letter"])
+    run = Run(graph, changed, previous=run).resume_sync(up_to=["letter"])
     assert _called() == ["letter"] and run.results["fetch"] == {"result": "fetch(How?)"}
-    run = graph.with_inputs(changed, previous=run).resume_sync()
+    run = Run(graph, changed, previous=run).resume_sync()
     assert _called() == ["answer", "receipt"] and run.status == "complete"
 
 
@@ -338,7 +339,7 @@ def test_random_presses_call_only_what_is_needed_and_what_changed(seed: int) -> 
             ),
             registry,
         )
-        run = graph.with_inputs(previous=previous).resume_sync(up_to=pressed and [pressed])
+        run = Run(graph, previous=previous).resume_sync(up_to=pressed and [pressed])
         assert sorted(_called()) == sorted(expected)
         assert {name: shown["result"] for name, shown in run.results.items()} == {
             name: value.get(name) for name in ids
@@ -431,7 +432,7 @@ def test_a_subgraph_named_means_all_of_it_and_one_that_is_read_only_what_is_need
     assert _called() == ["fetch", "answer"]
     graph.run_sync({"text": "x"}, up_to=["both"])
     assert sorted(_called()) == ["fetch", "mail"]
-    ready = graph.with_inputs({"text": "x"})
+    ready = Run(graph, {"text": "x"})
     assert _refused(lambda: ready.resume_sync(up_to=["both/mail"])) == [
         ("node_not_in_graph", ("up_to", 0), None)
     ]
@@ -446,7 +447,7 @@ def test_a_needed_node_that_asks_leaves_the_run_waiting_and_an_answer_goes_on() 
     run = graph.run_sync(inputs, up_to=["answer"])
 
     assert run.status == "waiting" and _called() == ["sign x"]
-    run = run.with_answers(run.waiting[0], "Ida").resume_sync(up_to=["answer"])
+    run = run.answer(run.waiting[0], "Ida").resume_sync(up_to=["answer"])
     assert run.status == "ready" and _called() == ["answer"]
 
 
@@ -467,7 +468,7 @@ def test_a_question_outside_goes_on_waiting_while_the_named_node_is_called() -> 
 def test_answers_outside_are_kept_by_their_items_and_never_asked_again() -> None:
     graph = _graph(lines, sign)
     run = graph.run_sync({"text": "a,b,a"})
-    run = run.with_answers({waiting.id: waiting.id for waiting in run.waiting}).resume_sync()
+    run = run.answer({waiting.id: waiting.id for waiting in run.waiting}).resume_sync()
     replies = run.results["sign"]["result"]
     assert isinstance(replies, list)
     assert run.status == "complete"
@@ -519,7 +520,7 @@ def test_the_item_limit_stops_a_needed_series_and_no_other() -> None:
     mailed = stopped.resume_sync(up_to=["mail"])
     assert mailed.status == "ready" and _called() == ["mail"]
     assert mailed.resume_sync().status == "stopped"
-    assert mailed.with_max_items(3).resume_sync().status == "complete"
+    assert mailed.resume_sync(max_items=3).status == "complete"
 
 
 @pytest.mark.parametrize("up_to", [["mail"], []])
@@ -531,7 +532,7 @@ def test_a_run_over_its_item_limit_still_stops_after_going_up_to_another_node(
     though a plain ``resume()`` stops at the limit. That holds for a series called again and for one reused."""
     graph = _graph(lines, answer, mail, edges=[("lines.result", "answer.text")])
     first = graph.run_sync({"lines": "a,b,c", "mail": "x"})
-    stopped = first.with_max_items(2).again_sync(forget=called_again)
+    stopped = first.again_sync(max_items=2, forget=called_again)
     assert stopped.status == "stopped"
     _called()
 
@@ -543,7 +544,7 @@ def test_a_run_over_its_item_limit_still_stops_after_going_up_to_another_node(
     assert pressed.resume_sync().status == stopped.resume_sync().status == "stopped"
     # what the items may reuse is still there under a higher limit
     _called()
-    done = pressed.with_max_items(3).resume_sync()
+    done = pressed.resume_sync(max_items=3)
     assert done.results == first.results and "answer" not in _called()
 
 
@@ -566,7 +567,7 @@ def test_a_skipped_item_of_a_series_over_the_limit_is_left_too() -> None:
         edges=[("lines.result", "both.text"), ("choose.left", "both.left")],
     )
     inputs = {"lines": "a,b,c", "choose": "x", "mail": "x"}
-    first = graph.run_sync(inputs).with_max_items(2).with_inputs()
+    first = Run(graph, inputs, max_items=2, previous=graph.run_sync(inputs))
 
     pressed = first.resume_sync(up_to=["choose", "mail"])
     assert pressed.status == "ready" and pressed.progress.nodes["both"].skipped == 0
@@ -586,7 +587,8 @@ def test_only_the_items_of_the_inner_series_over_the_limit_are_left() -> None:
         mail,
         edges=[("lines.result", "words.text"), ("words.result", "answer.text")],
     )
-    first = graph.run_sync({"lines": "a b c,d", "mail": "x"}).with_max_items(2).with_inputs()
+    inputs = {"lines": "a b c,d", "mail": "x"}
+    first = Run(graph, inputs, max_items=2, previous=graph.run_sync(inputs))
 
     pressed = first.resume_sync(up_to=["mail"])
     assert pressed.status == "ready"
@@ -613,11 +615,11 @@ def test_the_items_of_every_loop_inside_a_series_over_the_limit_are_left() -> No
         ],
     )
     first = graph.run_sync({"lines": "a,b,c", "mail": "x"})
-    looped = first.with_inputs(forget=["mail"]).resume_sync(up_to=["words"]).with_max_items(2)
+    looped = first.again_sync(forget=["mail"], up_to=["words"])
 
-    pressed = looped.resume_sync(up_to=["mail"])
+    pressed = looped.resume_sync(up_to=["mail"], max_items=2)
     assert pressed.status == "ready"
-    assert pressed.resume_sync().status == looped.resume_sync().status == "stopped"
+    assert pressed.resume_sync().status == looped.resume_sync(max_items=2).status == "stopped"
 
 
 def test_a_reused_series_over_the_limit_stops_an_estimate_when_a_node_it_may_call_runs_per_item() -> (
@@ -626,11 +628,13 @@ def test_a_reused_series_over_the_limit_stops_an_estimate_when_a_node_it_may_cal
     """Only ``free`` may be called, once per line. ``lines`` is reused, so its items are known, and are too many."""
     free = _writes_down("free", Policy(costs_nothing=True))
     graph = _graph(lines, free)
-    limited = graph.run_sync({"text": "a,b,c"}).with_max_items(2).with_inputs(forget=["free"])
+    text = {"text": "a,b,c"}
+    first = graph.run_sync(text)
     _called()
 
-    estimated = limited.estimate_sync().nodes["free"]
-    assert (estimated.finished, estimated.total) == (0, 3) and _called() == []
+    estimated = graph.estimate_sync(text, max_items=2, previous=first, forget=["free"])
+    free_calls = estimated.nodes["free"]
+    assert (free_calls.finished, free_calls.total) == (0, 3) and _called() == []
 
 
 def test_an_answered_series_over_the_limit_outside_is_reused_and_shown() -> None:
@@ -640,13 +644,13 @@ def test_an_answered_series_over_the_limit_outside_is_reused_and_shown() -> None
 
     graph = _graph(pick, answer, mail, edges=[("pick.result", "answer.text")])
     run = graph.run_sync(dict.fromkeys(graph.inputs, "x"))
-    run = run.with_answers(run.waiting[0], ["a", "b", "c"]).with_max_items(2)
+    run = run.answer(run.waiting[0], ["a", "b", "c"])
 
-    mailed = run.again_sync(up_to=["mail"])
+    mailed = run.again_sync(up_to=["mail"], max_items=2)
     assert mailed.status == "ready"
     assert mailed.results["pick"] == {"result": ["a", "b", "c"]}
     assert mailed.resume_sync().status == "stopped"
-    assert mailed.with_max_items(None).resume_sync().status == "complete"
+    assert mailed.resume_sync(max_items=None).status == "complete"
 
 
 def test_a_timeout_leaves_the_named_nodes_to_the_next_resume() -> None:
@@ -667,7 +671,7 @@ def test_a_timeout_leaves_the_named_nodes_to_the_next_resume() -> None:
 
 def test_a_stream_announces_the_nodes_it_calls_and_those_that_reuse() -> None:
     graph = _editor()
-    first = graph.with_inputs(INPUTS)
+    first = Run(graph, INPUTS)
 
     events = _events(first, up_to=["answer"])
     assert _announced(events) == [
@@ -678,7 +682,8 @@ def test_a_stream_announces_the_nodes_it_calls_and_those_that_reuse() -> None:
     ]
     assert isinstance(events[-1], RunEnd) and events[-1].status == "ready"
 
-    pressed = events[-1].run.resume_sync().with_inputs({"fetch": "How?"})
+    done = events[-1].run.resume_sync()
+    pressed = Run(graph, {**INPUTS, "fetch": "How?"}, previous=done)
     events = _events(pressed, up_to=["fetch"])
     assert [(e.loc, e.reused) for e in events if isinstance(e, NodeComplete)] == [
         (("fetch",), 0),
@@ -702,7 +707,7 @@ def test_a_run_handed_back_and_its_checkpoints_go_on_as_if_up_to_was_never_said(
         return text
 
     graph = _graph(fetch, answer, mail, edges=[("fetch.result", "answer.text")])
-    ready = graph.with_inputs({"fetch": "x", "mail": "y"})
+    ready = Run(graph, {"fetch": "x", "mail": "y"})
     events = _events(ready, up_to=["answer"], checkpoint_every=0, hand_back=hand_back)
 
     assert _called() == ["fetch"] and events[-1].run.status == "running"
@@ -726,9 +731,8 @@ def test_forget_is_taken_wherever_a_run_is_made_from_another() -> None:
         return ready.resume_sync(up_to=["answer"])
 
     ways: list[Callable[[], Run]] = [
-        lambda: pressed(run.with_inputs(forget=["fetch"])),
         lambda: run.again_sync(forget=["fetch"], up_to=["answer"]),
-        lambda: pressed(graph.with_inputs(INPUTS, previous=run, forget=["fetch"])),
+        lambda: pressed(Run(graph, INPUTS, previous=run, forget=["fetch"])),
         lambda: graph.run_sync(INPUTS, previous=run, forget=["fetch"], up_to=["answer"]),
     ]
     for way in ways:
@@ -755,8 +759,8 @@ def test_forget_without_a_previous_run_only_checks_the_ids() -> None:
         (None, "invalid_argument", ("forget",)),
         (["nope"], "node_not_in_graph", ("forget", 0)),
     ):
-        function = "graph.with_inputs" if code == "invalid_argument" else None
-        assert _refused(lambda forget=forget: graph.with_inputs(INPUTS, forget=forget)) == [
+        function = "Run" if code == "invalid_argument" else None
+        assert _refused(lambda forget=forget: Run(graph, INPUTS, forget=forget)) == [
             (code, loc, function)
         ]
 
@@ -770,9 +774,45 @@ def test_an_estimate_of_a_run_made_from_another_counts_what_is_reused() -> None:
     first = graph.run_sync({"text": "a,b"})
     _called()
 
-    unchanged = first.with_inputs().estimate_sync()
+    unchanged = Run(first.graph, first.inputs, previous=first).estimate_sync()
     assert unchanged.finished == unchanged.total and _called() == []
-    grown = first.with_inputs({"text": "a,b,c"}).resume_sync(up_to=["lines"])
+    grown = first.again_sync({"text": "a,b,c"}, up_to=["lines"])
     _called()
-    estimated = grown.with_inputs().estimate_sync().nodes["fetch"]
+    estimated = Run(grown.graph, grown.inputs, previous=grown).estimate_sync().nodes["fetch"]
     assert (estimated.finished, estimated.total) == (2, 3) and _called() == []
+
+
+@pytest.mark.parametrize("awaited", [False, True])
+def test_a_graph_estimates_the_run_it_would_make_of_the_same_arguments(awaited: bool) -> None:
+    """``graph.estimate`` counts the run that ``graph.run`` makes of the same arguments, and calls only what is free."""
+    free = _writes_down("free", Policy(costs_nothing=True))
+    given = {"text": "a,b,c"}
+
+    @node("listed", title="Listed", description="For a test.", policy=Policy(costs_nothing=True))
+    def listed(text: str) -> Series[str]:
+        CALLS.append("listed")
+        return text.split(",")
+
+    graph = _graph(listed, free, fetch)
+
+    def estimate(*args: Any, **kwargs: Any) -> RunProgress:
+        if awaited:
+            return asyncio.run(graph.estimate(*args, **kwargs))
+        return graph.estimate_sync(*args, **kwargs)
+
+    new = estimate(given)
+    assert (new.nodes["fetch"].finished, new.nodes["fetch"].total) == (0, 3)
+    assert set(_called()) == {"listed", "free"}
+    # past the item limit it stops as the run would, before any call per item
+    limited = estimate(given, max_items=2)
+    assert (limited.nodes["free"].finished, limited.nodes["free"].total) == (0, 3)
+    assert _called() == ["listed"]
+    # what an earlier run lends counts as finished, but for the nodes forgotten
+    first = graph.run_sync({"text": "a,b"})
+    _called()
+    assert estimate(given, previous=first).nodes["fetch"].finished == 2
+    assert estimate(given, previous=first, forget=["fetch"]).nodes["fetch"].finished == 0
+    _called()
+    assert estimate(up_to=[]).finished == 0 and _called() == []
+    assert _refused(lambda: estimate(given, timeout=0)) == [("invalid_limit", ("timeout",), None)]
+    assert _refused(estimate) == [("missing_input", ("inputs", "text"), None)]

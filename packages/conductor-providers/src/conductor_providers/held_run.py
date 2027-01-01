@@ -140,7 +140,7 @@ class ResumeSettings:
         state = RunState.model_validate_json(stored.state)
         if state.status != "cancelled":
             return run
-        return run.with_cancel(reason=reason_in(state.cause))
+        return run.cancel(reason=reason_in(state.cause))
 
     async def load(self, row: RunRow[Any], metadata: Any) -> Run[Any]:
         """``loaded``, on a thread."""
@@ -409,6 +409,7 @@ class HeldRun:
                 contextlib.aclosing(
                     run.stream(
                         context=context,
+                        max_items=row.state.max_items,
                         timeout=settings.timeout,
                         hand_back=_EitherOf(self._stop, settings.handing_back),
                         cancel=self._stop,

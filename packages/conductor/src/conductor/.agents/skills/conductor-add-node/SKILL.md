@@ -35,7 +35,7 @@ assert greet("Ida") == "hello Ida"    # a node is called like its function
 assert registry["greet"] is greet
 ```
 
-A registry made by `registry.with_titles(...)` holds retitled copies, so there `registry["greet"] is greet` no longer holds: compare by `.id` and `.version`.
+A registry made by `registry.reword(...)` holds retitled copies, so there `registry["greet"] is greet` no longer holds: compare by `.id` and `.version`.
 
 ## What `@node` checks
 
@@ -73,7 +73,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | A whole table in or out | `Table[Contact]` (a `TypedDict` names the columns, and the table has exactly those) or a bare `Table`. It's a `polars.DataFrame` and counts as one value. The node may return it as a list of rows. A cell has at most 20 lists and objects inside one another. A `Table` input wired to records collects them |
 | The name of a column of a table input | `def sort[R](table: Table[R], by: Column[R]) -> Table[R]`, or `list[Column[R]]` for several. It is the `Literal` of the arriving table's columns, so a wrong name doesn't compile, and a plain `str` in the function. Where the columns aren't known, as from a bare `Table`, it is text, and a wrong name fails in the node's own call. Put no limits or `choices` on it |
 | A branch | give each output the default `SKIPPED`, and return a value on at most one of them. Two independent ways to go are two nodes |
-| To take `None` | `email: str \| None`. Otherwise the node isn't called for that item, and its outputs are `None` there |
+| To take `None` | `email: str \| None`. Otherwise the call is left out: the node isn't called for that item, and its outputs are `None` there |
 | A person's answer | `raise Ask(prompt)`, and `asks=True` on the `@node`, or `@node` refuses the function. The answer becomes the node's outputs. See "Asking a person" below |
 | A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume_sync(context=HostContext(...))` |
 | To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; a run nobody streams checks it and drops it, and a direct call drops it. Emit milestones, not tokens |
@@ -102,7 +102,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 - `@registry.node` takes the same arguments as `@node`, and adds the node to the registry.
 - Plain `@node` registers nothing. Add such nodes later with `registry.add(node_a, node_b)`.
-- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `danish = registry.with_titles(nodes={"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices (`{"choices": {"upper": {"title": "Store"}}}`), instead of declaring them again; the original is left as it was. `with_titles(categories={"logic": "Logik"})` titles the nodes' categories and `with_titles(types={"str": "Tekst"})` the types, which `describe().categories` and `describe().types` show. `PROBLEMS.with_sentences({"missing_input": "'{name}' mangler."})` does the same for the messages of problems, and `danish.words(problem)` writes one.
+- A module keeps a registry of its own, and the host joins them with `registry.add_subregistry(module_registry)`. `NodeRegistry(category=, tags=, extra=)` sets defaults for its nodes. `danish = registry.reword(nodes={"text-uppercase": {"title": "Store bogstaver", "inputs": {"text": {"title": "Tekst"}}}})` returns a new registry with your own titles for the nodes already in it, their ports and their choices (`{"choices": {"upper": {"title": "Store"}}}`), instead of declaring them again; the original is left as it was. `reword(categories={"logic": "Logik"})` titles the nodes' categories and `reword(types={"str": "Tekst"})` the types, which `describe().categories` and `describe().types` show. `PROBLEMS.reword({"missing_input": "'{name}' mangler."})` does the same for the messages of problems, and `danish.words(problem)` writes one.
 - Two definitions under one id raise. `replace` and `remove` change one. `registry.filter(predicate)` gives a narrower registry.
 - `extra=` is your own JSON about a node: JSON values only, no tuple, date or `inf`. Conductor keeps it and never reads it. `registry[id].extra` is the newest version's; for a record's node or a waiting call, read `registry[id].versions[version].extra`. Every argument of `@node` is held to its signature's type where the node is declared (`invalid_declaration_argument`), so `tags=["text"]`, never `tags="text"`.
 

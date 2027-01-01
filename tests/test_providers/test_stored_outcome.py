@@ -174,7 +174,7 @@ class _ComparesEachWrite(_TellsOfCheckpoints):
         view = RunView.of_row(row)
         run: Run[Any] = Run.from_json(row.run, Graph.compile(row.graph, self._registry))
         if view.status == "cancelled":
-            run = run.with_cancel()  # a cancel leaves the row's run as it stopped
+            run = run.cancel()  # a cancel leaves the row's run as it stopped
         outputs = json.loads(run.outputs_to_json()) if view.status == "complete" else None
         shown = (view.waiting, view.progress, view.outputs)
         said = (run.waiting, run.progress, outputs)
@@ -266,7 +266,7 @@ async def _left_in_the_loop(
     registry: NodeRegistry[Any], graph: GraphRecord, gate: ThreadEvent, saved: _Saved
 ) -> StoredRun:
     """The row a worker leaves when it dies in the loop, with ``a_first`` waiting and its question in ``outcome``."""
-    run = Graph.compile(graph, registry).with_inputs({"text": "x", "n": 6})
+    run = Run(Graph.compile(graph, registry), {"text": "x", "n": 6})
     async for event in run.stream(checkpoint_every=0):
         if isinstance(event, RunCheckpoint):
             saved.take(event.run.progress)

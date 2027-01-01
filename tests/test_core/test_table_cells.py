@@ -1401,7 +1401,7 @@ def _answered_with(hint: Any, value: Any, *, queued: bool) -> Any:
     answers = {waiting.id: value}
     if queued:
         answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
-    return run.with_answers(answers).resume_sync().results["asks"]["result"]
+    return run.answer(answers).resume_sync().results["asks"]["result"]
 
 
 #: Every way a caller or a person gives a value.
@@ -2246,7 +2246,7 @@ def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
         answers = {waiting.id: _rows(*cells)}
         if queued:
             answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
-        return run.with_answers(answers).resume_sync()
+        return run.answer(answers).resume_sync()
 
     assert answered(DAY, None).results["which"]["result"]["cell"].to_list() == [DAY, None]
     with pytest.raises(InvalidCallError) as refused:
@@ -2314,7 +2314,7 @@ def test_a_column_named_by_an_empty_text_keeps_its_name_in_a_queued_answer():
     (waiting,) = run.waiting
     queued = run.graph.answers_as_json({waiting.id: UNNAMED_ROWS})
 
-    assert run.with_answers(queued).resume_sync().outputs["result"].to_dicts() == UNNAMED_ROWS
+    assert run.answer(queued).resume_sync().outputs["result"].to_dicts() == UNNAMED_ROWS
 
 
 #: The most lists and objects a table keeps inside one another in a cell.

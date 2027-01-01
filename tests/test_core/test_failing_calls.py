@@ -92,7 +92,7 @@ def test_a_call_past_its_attempt_timeout_is_made_again_beside_the_attempt_given_
         return "in time"
 
     graph = _graph(hangs_once, Policy(attempt_timeout=0.1, retries=1, retry_delay=0.0, **policy))
-    events = _stream(graph.with_inputs({"text": "a"}))
+    events = _stream(Run(graph, {"text": "a"}))
 
     run = events[-1].run
     assert (run.status, run.outputs, len(attempts)) == ("complete", {"result": "in time"}, 2)
@@ -206,7 +206,7 @@ def test_what_a_given_up_attempt_returns_and_emits_is_dropped_once_the_next_has_
         emit(Note(text="second"))
         return "second"
 
-    events = _stream(Graph.compile(make_graph(slow), registry).with_inputs({"text": "a"}))
+    events = _stream(Run(Graph.compile(make_graph(slow), registry), {"text": "a"}))
 
     assert events[-1].run.outputs == {"result": "second"}
     emitted = [event.event.text for event in events if isinstance(event, NodeEmitted)]
@@ -411,7 +411,7 @@ def test_a_stop_ends_the_wait_for_a_retry(release: ThreadEvent, stop: str):
         return text
 
     policy = Policy(attempt_timeout=0.05, retries=1, retry_delay=60.0)
-    prepared = _graph(hangs, policy).with_inputs({"text": "a"})
+    prepared = Run(_graph(hangs, policy), {"text": "a"})
 
     async def stopped() -> Any:
         event = AsyncioEvent()
@@ -440,7 +440,7 @@ def _asked_to_wait(retry_after: Any, policy: Policy) -> tuple[list[Any], list[fl
             raise ExternalError("Too many requests.", retry_after=retry_after)
         return text
 
-    return _stream(_graph(busy_once, policy).with_inputs({"text": "a"})), attempts
+    return _stream(Run(_graph(busy_once, policy), {"text": "a"})), attempts
 
 
 @pytest.mark.parametrize(
@@ -496,7 +496,7 @@ def test_a_retry_after_too_long_for_a_thread_to_wait_is_cut_to_what_it_can():
 
     ended = graph.run_sync(inputs)
     assert (ended.status, ended.cause and ended.cause.type) == ("failed", "over")
-    (retry,) = [event for event in _stream(graph.with_inputs(inputs)) if event.type == "node_retry"]
+    (retry,) = [event for event in _stream(Run(graph, inputs)) if event.type == "node_retry"]
     assert retry.delay == TIMEOUT_MAX
 
 
@@ -597,7 +597,7 @@ def _retry_delay_after(error: Callable[[], ExternalError]) -> float:
         return text
 
     policy = Policy(retries=1, retry_delay=0.01)
-    events = _stream(_graph(busy_once, policy).with_inputs({"text": "a"}))
+    events = _stream(Run(_graph(busy_once, policy), {"text": "a"}))
     assert (events[-1].status, len(attempts)) == ("complete", 2)
     (retry,) = [event for event in events if isinstance(event, NodeRetry)]
     return retry.delay

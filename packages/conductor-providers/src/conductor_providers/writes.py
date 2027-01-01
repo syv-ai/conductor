@@ -29,7 +29,7 @@ from conductor import (
     Run,
     make_graph,
 )
-from pydantic import TypeAdapter
+from pydantic import MISSING, TypeAdapter
 
 from conductor_providers.held_run import ResumeSettings, compiled_in
 from conductor_providers.state import (
@@ -63,11 +63,11 @@ def _unused(text: str) -> str:
 
 
 #: A run that is never resumed. Cancelling it checks a reason as conductor checks any, with no graph of the host's.
-_UNUSED_RUN = Graph.compile(make_graph(_unused), _NODES).with_inputs({"text": ""})
+_UNUSED_RUN = Run(Graph.compile(make_graph(_unused), _NODES), {"text": ""})
 
 #: A cancelled run, which refuses a reply for any run whose row says ``cancelled``: every id is ``not_waiting`` there,
 #: whatever the graph. So the row's own graph isn't compiled, nor its run loaded, only to refuse.
-_CANCELLED_RUN = _UNUSED_RUN.with_cancel()
+_CANCELLED_RUN = _UNUSED_RUN.cancel()
 
 
 class HostWrites(Generic[M]):
@@ -167,7 +167,16 @@ class HostWrites(Generic[M]):
             InvalidCallError: As ``Worker.again`` refuses the same call.
         """
         metadata = self._metadata.validate_python(metadata)
-        again = self._settings.loaded(stored, metadata).with_inputs(inputs, forget=forget)
+        run = self._settings.loaded(stored, metadata)
+        raised = RunState.model_validate_json(stored.state).max_items
+        again = Run(
+            run.graph,
+            {**run.inputs, **inputs},
+            # a run that was given a limit, and stopped before its next checkpoint, has it in its state alone
+            max_items=run.max_items if raised is MISSING else raised,
+            previous=run,
+            forget=forget,
+        )
         return self._stored(run_id, stored.graph, metadata, again)
 
     def answer(self, stored: StoredRun, answers: Mapping[str, object]) -> RunWrite | None:
@@ -192,7 +201,7 @@ class HostWrites(Generic[M]):
             return None
         row = RunRow.of(stored, self._metadata)
         if row.state.status == "cancelled":
-            _CANCELLED_RUN.with_answers(answers)  # it refuses every one
+            _CANCELLED_RUN.answer(answers)  # it refuses every one
         graph = self._settings.graph(stored, row.metadata)
         queued = row.state.with_queued(graph.answers_as_json(answers))
         if row.queues:
@@ -201,7 +210,7 @@ class HostWrites(Generic[M]):
         answered = _replied_to(
             stored,
             answers.keys(),
-            lambda now: run.with_answers({now.get(key, key): one for key, one in answers.items()}),
+            lambda now: run.answer({now.get(key, key): one for key, one in answers.items()}),
         )
         running = row.state.answered(answers.keys()).running().with_progress(answered.progress)
         return run_write(
@@ -234,7 +243,7 @@ class HostWrites(Generic[M]):
         waiting_id = _checked_waiting_id(waiting_id)
         row = RunRow.of(stored, self._metadata)
         if row.state.cancel_asked or row.state.status == "cancelled":
-            _CANCELLED_RUN.with_decline(waiting_id, reason=reason)  # it refuses every one
+            _CANCELLED_RUN.decline(waiting_id, reason=reason)  # it refuses every one
         reason = _checked_reason("decline", reason, waiting_id)
         if row.queues:
             return run_write(stored.rev, state=row.state.with_queued(declines={waiting_id: reason}))
@@ -242,7 +251,7 @@ class HostWrites(Generic[M]):
         declined = _replied_to(
             stored,
             [waiting_id],
-            lambda now: run.with_decline(now.get(waiting_id, waiting_id), reason=reason),
+            lambda now: run.decline(now.get(waiting_id, waiting_id), reason=reason),
         )
         stopped = row.state.ended_at_once(declined)
         return run_write(stored.rev, state=stopped.state, run=stopped.run, outcome=stopped.outcome)
@@ -269,7 +278,7 @@ class HostWrites(Generic[M]):
 
         Raises:
             InvalidCallError: ``reason`` isn't ``None`` or text JSON can write, whatever the row: conductor's
-                ``invalid_argument`` at ``("reason",)``, as ``run.with_cancel`` refuses it, but with ``ctx.function``
+                ``invalid_argument`` at ``("reason",)``, as ``run.cancel`` refuses it, but with ``ctx.function``
                 ``cancel``.
         """
         reason = _checked_reason("cancel", reason)
@@ -373,7 +382,7 @@ def _under_the_id_sent(problem: Problem, sent_as: Mapping[str, str]) -> Problem:
 
 
 def _checked_waiting_id(waiting_id: str) -> str:
-    """The id a decline was given for, as ``run.with_decline`` reads it, refused in the name of ``decline``.
+    """The id a decline was given for, as ``run.decline`` reads it, refused in the name of ``decline``.
 
     A cancelled run refuses every decline, and looks at the id first. So a refusal that says nothing waits under the id
     has the id as conductor read it, and any other is why the id was refused.
@@ -382,7 +391,7 @@ def _checked_waiting_id(waiting_id: str) -> str:
         InvalidCallError: ``invalid_argument`` at ``("waiting_id",)`` if it isn't text.
     """
     try:
-        _CANCELLED_RUN.with_decline(waiting_id)
+        _CANCELLED_RUN.decline(waiting_id)
     except InvalidCallError as refused:
         (problem,) = refused.problems
         if problem.type == _INVALID_ARGUMENT.type:
@@ -394,7 +403,7 @@ def _checked_waiting_id(waiting_id: str) -> str:
 def _checked_reason(function: str, reason: Any, waiting_id: str | None = None) -> str | None:
     """``reason`` as the text a run keeps of it, refused in the name of the method the host called.
 
-    ``run.with_cancel`` and ``run.with_decline`` check a reason by one rule, and the run's cause keeps it as text.
+    ``run.cancel`` and ``run.decline`` check a reason by one rule, and the run's cause keeps it as text.
 
     Args:
         function: The method, ``decline`` or ``cancel``.
@@ -406,7 +415,7 @@ def _checked_reason(function: str, reason: Any, waiting_id: str | None = None) -
             ``ctx.waiting_id``.
     """
     try:
-        return reason_in(_UNUSED_RUN.with_cancel(reason=reason).cause)
+        return reason_in(_UNUSED_RUN.cancel(reason=reason).cause)
     except InvalidCallError as refused:
         (problem,) = refused.problems
         raise _refused_argument("reason", function, problem, waiting_id) from None
@@ -455,8 +464,8 @@ def new_run[T](
     metadata = metadata_type.validate_python(metadata)
     nodes = settings.nodes_for(metadata)
     compiled = compiled_in("graph", graph, nodes)
-    run = compiled.with_inputs(inputs, max_items=max_items)
+    run = Run(compiled, inputs, max_items=max_items)
     if previous is None:
         return metadata, run
     lent = settings.loaded(previous, metadata, argument="previous")
-    return metadata, compiled.with_inputs(inputs, max_items=max_items, previous=lent)
+    return metadata, Run(compiled, inputs, max_items=max_items, previous=lent)

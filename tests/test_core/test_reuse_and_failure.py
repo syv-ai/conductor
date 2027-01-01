@@ -137,7 +137,7 @@ def test_a_foreign_exception_runs_once_and_is_execution_failed_and_quotes_nothin
         return {}["the secret"]  # type: ignore[no-any-return]
 
     with caplog.at_level(logging.ERROR, logger="conductor"):
-        events = _events(_alone(buggy).with_inputs())
+        events = _events(Run(_alone(buggy)))
 
     assert len(calls) == 1 and not [e for e in events if e.type == "node_retry"]
     (failed,) = [e for e in events if e.type == "node_failed"]
@@ -198,7 +198,7 @@ def test_a_foreign_exception_named_in_retry_on_is_external_and_retries():
             raise ConnectionError("socket closed")
         return "ok"
 
-    events = _events(_alone(flaky).with_inputs())
+    events = _events(Run(_alone(flaky)))
 
     retries = [e for e in events if e.type == "node_retry"]
     assert len(calls) == 3 and [(e.attempt, e.retries, e.loc[0]) for e in retries] == [
@@ -330,7 +330,7 @@ def test_a_node_error_runs_once_and_keeps_its_message_code_and_ctx():
         calls.append(1)
         raise NodeError("Dokumentet kunne ikke læses.", type="unreadable", ctx={"pages": 0})
 
-    events = _events(_alone(strict).with_inputs())
+    events = _events(Run(_alone(strict)))
 
     (failed,) = [e for e in events if e.type == "node_failed"]
     assert len(calls) == 1
@@ -415,7 +415,7 @@ def test_a_node_error_whose_ctx_has_no_json_form_is_refused_where_the_node_raise
     with pytest.raises(ValidationError):
         ExternalError("The service did not answer.", ctx=ctx)
 
-    events = _events(_alone(read).with_inputs())
+    events = _events(Run(_alone(read)))
     run = _alone(read).run_sync()
 
     assert (run.status, run.cause.type, run.cause.loc) == ("failed", "execution_failed", ("n",))
@@ -490,7 +490,7 @@ def test_an_exception_from_a_type_s_own_validator_fails_that_call_and_keeps_the_
         make_graph(lines, check, constants={"lines.text": "a,b,bad,c"}),
         registry_of(lines, check),
     )
-    events = _events(graph.with_inputs())
+    events = _events(Run(graph))
     calls.clear()
     failed = graph.run_sync()
     made_first = [line for line in calls if line != "bad"]
@@ -590,7 +590,7 @@ def test_a_retried_failure_is_logged_whether_or_not_the_run_is_streamed(listened
             raise ConnectionError("the bank is down")
         return n
 
-    prepared = Graph.compile(make_graph(bank), registry_of(bank)).with_inputs({"n": 1})
+    prepared = Run(Graph.compile(make_graph(bank), registry_of(bank)), {"n": 1})
 
     async def streamed() -> Any:
         return [event async for event in prepared.stream()][-1].run
@@ -736,7 +736,7 @@ def test_a_run_handed_back_keeps_the_calls_it_finished_and_resume_calls_none_of_
     async def hand_back_after_two() -> Any:
         hand_back = AsyncioEvent()
         last = None
-        async for event in graph.with_inputs().stream(hand_back=hand_back):
+        async for event in Run(graph).stream(hand_back=hand_back):
             if len(calls) >= 2:
                 hand_back.set()
             last = event
@@ -808,7 +808,9 @@ def test_a_run_with_changed_inputs_streams_and_a_node_entirely_reused_says_how_m
     first = graph.run_sync({"items": ["ida", "bo"]})
     sent.clear()
 
-    events = _events(first.with_inputs({"items": ["ida", "bo", "al"]}))
+    events = _events(
+        Run(first.graph, {**first.inputs, "items": ["ida", "bo", "al"]}, previous=first)
+    )
 
     completed = {e.loc[0]: e.reused for e in events if e.type == "node_complete"}
     assert sent == ["al", "confirm sent al"] and completed == {"each": 0, "mail": 2, "confirm": 2}
@@ -953,7 +955,7 @@ def test_a_value_written_by_its_own_class_is_hashed_by_it_and_reused():
 
 def test_an_answer_stays_with_its_item_when_an_item_is_inserted_first_and_an_edited_item_asks_again():
     run = _approvals().run_sync({"items": ["ida", "bo"]})
-    run = run.with_answers("a@0", True).with_answers("a@1", False).resume_sync()
+    run = run.answer("a@0", True).answer("a@1", False).resume_sync()
 
     moved = run.again_sync({"items": ["eva", "ida", "bo"]})
     edited = run.again_sync({"items": ["ida", "bob"]})
@@ -1256,7 +1258,7 @@ def test_an_input_given_again_overrides_the_first_value_and_the_previous_run_is_
     graph, sent = _mails()
     first = graph.run_sync({"items": ["ida"]})
 
-    prepared = first.with_inputs({"items": ["bo"]})
+    prepared = Run(first.graph, {**first.inputs, "items": ["bo"]}, previous=first)
     again = prepared.resume_sync()
 
     assert "items" in graph.inputs
@@ -1374,7 +1376,7 @@ def _approvals() -> Any:
 def test_each_item_still_waiting_after_again_is_announced_on_the_stream():
     run = _approvals().run_sync({"items": ["ida", "bo"]})
 
-    events = _events(run.with_inputs({"items": ["eva", "ida", "bo"]}))
+    events = _events(Run(run.graph, {**run.inputs, "items": ["eva", "ida", "bo"]}, previous=run))
 
     assert [place(e.waiting) for e in events if e.type == "node_waiting"] == ["a@0", "a@1", "a@2"]
     assert events[-1].status == "waiting"
@@ -1417,9 +1419,10 @@ def test_an_again_handed_back_before_the_node_runs_then_resumed_sends_only_the_n
     hand_back = AsyncioEvent()
     hand_back.set()
 
-    stopped = _events(first.with_inputs({"items": ["ida", "bo", "al"]}), hand_back=hand_back)[
-        -1
-    ].run
+    stopped = _events(
+        Run(first.graph, {**first.inputs, "items": ["ida", "bo", "al"]}, previous=first),
+        hand_back=hand_back,
+    )[-1].run
     assert stopped.status == "running"
     resumed = Run.from_json(stopped.to_json(), graph).resume_sync()
 
@@ -1451,15 +1454,15 @@ def test_after_an_answered_question_again_with_one_item_added_sends_one_mail():
     )
     run = (
         graph.run_sync({"items": ["ida", "bo"]})
-        .with_answers("a@0", "ida@a.dk")
-        .with_answers("a@1", "bo@a.dk")
+        .answer("a@0", "ida@a.dk")
+        .answer("a@1", "bo@a.dk")
         .resume_sync()
     )
     sent.clear()
 
     again = run.again_sync({"items": ["ida", "bo", "al"]})
     assert [place(w) for w in again.waiting] == ["a@2"]
-    done = again.with_answers("a@2", "al@a.dk").resume_sync()
+    done = again.answer("a@2", "al@a.dk").resume_sync()
 
     assert sent == ["al@a.dk"] and done.results["m"]["result"] == [
         "sent ida@a.dk",
@@ -1502,7 +1505,10 @@ def test_again_handed_back_and_resumed_reuses_what_again_run_to_the_end_reuses()
         direct = run.again_sync({"items": edited})
         direct_calls = sorted(sent)
         sent.clear()
-        stopped = _events(run.with_inputs({"items": edited}), hand_back=hand_back)[-1].run
+        stopped = _events(
+            Run(run.graph, {**run.inputs, "items": edited}, previous=run),
+            hand_back=hand_back,
+        )[-1].run
         through = Run.from_json(stopped.to_json(), graph).resume_sync()
         assert sorted(sent) == direct_calls and through.results == direct.results
         run, items = direct, edited
@@ -1537,7 +1543,7 @@ def test_a_call_that_returned_skipped_is_an_outcome_again_reuses_live_and_after_
     }
     assert calls == ["a", "abc", "b"]
 
-    events = _events(first.with_inputs())
+    events = _events(Run(first.graph, first.inputs, previous=first))
     again = events[-1].run
     read_back_again = Run.from_json(first.to_json(), graph).again_sync()
 
@@ -1547,10 +1553,8 @@ def test_a_call_that_returned_skipped_is_an_outcome_again_reuses_live_and_after_
         for e in events
         if e.type == "node_complete" and e.loc == ("o",)
     ] == [(3, 3)]
-    assert (
-        again.results == first.results == read_back_again.results and first.none_input_calls == []
-    )
-    nothing_long = _events(graph.with_inputs({"items": ["a", "b"]}))
+    assert again.results == first.results == read_back_again.results and first.left_out == []
+    nothing_long = _events(Run(graph, {"items": ["a", "b"]}))
     assert [
         (e.loc, e.count.finished, e.count.skipped)
         for e in nothing_long
@@ -1564,7 +1568,7 @@ def test_a_call_that_returned_skipped_is_an_outcome_again_reuses_live_and_after_
 def test_a_first_run_reports_no_reuse():
     graph, _ = _mails()
 
-    events = _events(graph.with_inputs({"items": ["ida", "bo"]}))
+    events = _events(Run(graph, {"items": ["ida", "bo"]}))
 
     assert {e.loc[0]: e.reused for e in events if e.type == "node_complete"} == {
         "each": 0,
@@ -1578,7 +1582,7 @@ def test_a_run_with_changed_inputs_not_yet_started_shows_no_results():
     first = graph.run_sync({"items": ["ida"]})
     sent.clear()
 
-    prepared = first.with_inputs({"items": ["ida", "bo"]})
+    prepared = Run(first.graph, {**first.inputs, "items": ["ida", "bo"]}, previous=first)
 
     assert prepared.status == "ready" and sent == []
     assert prepared.results == {
@@ -1705,7 +1709,7 @@ def _answered(names: list[str], answers: list[bool]) -> Any:
         registry_of(_each, approve),
     )
     run = graph.run_sync({"items": names})
-    return run.with_answers(
+    return run.answer(
         {w.id: answer for w, answer in zip(run.waiting, answers, strict=True)}
     ).resume_sync()
 
@@ -1775,7 +1779,7 @@ def test_a_node_that_may_ask_reuses_each_return_once_in_item_order_and_calls_aga
     first = graph.run_sync({"items": ["bo", "bo"]})
     calls.clear()
 
-    moved = first.with_inputs({"items": ["al", "bo", "bo", "bo"]})
+    moved = Run(first.graph, {**first.inputs, "items": ["al", "bo", "bo", "bo"]}, previous=first)
     moved = (Run.from_json(moved.to_json(), graph) if through_json else moved).resume_sync()
 
     assert (
@@ -1803,7 +1807,7 @@ def test_identical_lines_answered_differently_under_documents_keep_their_documen
     )
     run = graph.run_sync({"items": ["d1", "d2"]})
     answers = dict(zip([w.id for w in run.waiting], [True, False, False, True], strict=True))
-    done = run.with_answers(answers).resume_sync()
+    done = run.answer(answers).resume_sync()
 
     swapped = done.again_sync({"items": ["d2", "d1"]})
 
@@ -1846,10 +1850,11 @@ def test_each_item_keeps_its_own_outcome_through_a_run_made_and_never_resumed_as
     run = graph.run_sync({"items": ["a", "a"]})
     assert run.results["t"]["result"] == ["a first", "a second"]
 
-    edited_and_reverted = run.with_inputs({"items": ["b"]}).with_inputs({"items": ["a", "a"]})
+    edited = Run(graph, {"items": ["b"]}, previous=run)
+    edited_and_reverted = Run(graph, {"items": ["a", "a"]}, previous=edited)
 
     assert edited_and_reverted.resume_sync().results["t"]["result"] == ["a first", "a second"]
-    saved = Run.from_json(run.with_inputs({"items": ["b"]}).to_json(), graph)
+    saved = Run.from_json(edited.to_json(), graph)
     assert saved.again_sync({"items": ["a", "a"]}).results["t"]["result"] == ["a first", "a second"]
 
 
@@ -1868,9 +1873,9 @@ def test_a_saved_run_reuses_what_the_same_run_in_memory_reuses():
     run = graph.run_sync({"items": ["a", "a"]})
     assert run.results["t"]["result"] == ["a first", "a second"]
     # t gets an outcome of its own at (0,) and isn't complete, so its reusable outcomes stay
-    failed = run.with_inputs({"items": ["b", "boom"]}).resume_sync()
+    failed = run.again_sync({"items": ["b", "boom"]})
     assert failed.status == "failed"
-    edited = failed.with_inputs({"items": ["a", "a"]})
+    edited = Run(failed.graph, {**failed.inputs, "items": ["a", "a"]}, previous=failed)
     saved = edited.to_json()
 
     in_memory = edited.resume_sync().results["t"]["result"]
@@ -1903,7 +1908,7 @@ def test_an_answer_survives_an_edit_and_its_revert_while_the_edited_item_still_w
         registry_of(_each, approve, mail),
     )
     first = graph.run_sync({"items": ["ida", "bo"]})
-    a = first.with_answers({w.id: f"{w.inputs['name']}@a.dk" for w in first.waiting}).resume_sync()
+    a = first.answer({w.id: f"{w.inputs['name']}@a.dk" for w in first.waiting}).resume_sync()
     b = a.again_sync({"items": ["ida", "bob"]})
     assert [w.inputs["name"] for w in b.waiting] == ["bob"]
     sent.clear()
@@ -2010,7 +2015,10 @@ def test_a_waiting_call_moves_with_its_item_through_an_again_handed_back():
     run = graph.run_sync({"items": ["ida", "bo"]})
     hand_back = AsyncioEvent()
     hand_back.set()
-    stopped = _events(run.with_inputs({"items": ["eva", "ida", "bo"]}), hand_back=hand_back)[-1].run
+    stopped = _events(
+        Run(run.graph, {**run.inputs, "items": ["eva", "ida", "bo"]}, previous=run),
+        hand_back=hand_back,
+    )[-1].run
     asked.clear()
 
     resumed = Run.from_json(stopped.to_json(), graph).resume_sync()
@@ -2032,7 +2040,7 @@ def test_an_answer_to_a_call_whose_item_moved_is_answer_stale_naming_the_questio
     moved = first.again_sync({"items": ["ida", "al", "bo"]})
 
     with pytest.raises(InvalidCallError) as refused:
-        moved.with_answers(bo.id, True)  # bo's id names a@1, where al's question waits
+        moved.answer(bo.id, True)  # bo's id names a@1, where al's question waits
     (problem,) = refused.value.problems
     current = moved.waiting[1].id
     moved_to = moved.waiting[2].id  # bo's question waits at a@2
@@ -2041,7 +2049,7 @@ def test_an_answer_to_a_call_whose_item_moved_is_answer_stale_naming_the_questio
         ("answers", bo.id),
         {"waiting_id": bo.id, "current": current, "moved_to": moved_to},
     )
-    assert moved.with_answers("a@1", True).results["a"]["result"] == [
+    assert moved.answer("a@1", True).results["a"]["result"] == [
         None,
         True,
         None,
@@ -2075,7 +2083,7 @@ def test_an_answer_meant_for_one_page_is_never_taken_by_another_page_with_the_sa
     swapped = first.again_sync({"items": ["a,x", "a,y"]})
 
     with pytest.raises(InvalidCallError) as refused:
-        swapped.with_answers(meant.id, True)
+        swapped.answer(meant.id, True)
     (problem,) = refused.value.problems
     assert (problem.type, problem.ctx["moved_to"]) == (
         "answer_stale",
@@ -2106,7 +2114,7 @@ def test_an_answer_stays_with_its_item_when_the_node_reads_the_item_only_through
         registry_of(_each, size, approve),
     )
     first = graph.run_sync({"items": ["ab", "cd"]})
-    answered = first.with_answers(next(w.id for w in first.waiting if w.loc == ("a", 0)), True)
+    answered = first.answer(next(w.id for w in first.waiting if w.loc == ("a", 0)), True)
 
     swapped = answered.again_sync({"items": ["cd", "ab"]})
 
@@ -2148,7 +2156,7 @@ def test_a_call_that_asks_inside_a_loop_over_items_json_cant_write_waits_with_an
 
     assert run.status == "waiting"
     assert [w.id for w in run.waiting] == ["a@0@0", "a@1@0"]
-    assert run.with_answers("a@0@0", True).waiting[0].id == "a@1@0"
+    assert run.answer("a@0@0", True).waiting[0].id == "a@1@0"
 
 
 def test_an_upgraded_node_asks_again_with_its_new_prompt_under_another_waiting_id():
@@ -3002,17 +3010,15 @@ def test_a_node_redeclared_with_the_same_code_to_no_longer_ask_is_called_again_a
     may_ask = node("approve", title="Approve", description="For a test.", asks=True)(approve)
     never_asks = node("approve", title="Approve", description="For a test.")(approve)
     first = graph_of(may_ask).run_sync({"items": ["bo", "bo"]})
-    answered = first.with_answers(
+    answered = first.answer(
         {w.id: answer for w, answer in zip(first.waiting, [True, False], strict=True)}
     ).resume_sync()
     asking["on"] = False
     calls.clear()
 
-    again = (
-        graph_of(never_asks)
-        .with_inputs({"items": ["al", "bo", "bo"]}, previous=answered)
-        .resume_sync()
-    )
+    again = Run(
+        graph_of(never_asks), {"items": ["al", "bo", "bo"]}, previous=answered
+    ).resume_sync()
 
     assert again.results["a"]["result"] == [True, True, True] and calls == ["al", "bo", "bo"]
 
@@ -3108,7 +3114,7 @@ def test_identical_items_finishing_out_of_order_after_forget_both_reuse_the_prev
     first = graph.run_sync({"text": "p,q"})
     calls.clear()
 
-    again = first.with_inputs(forget=["a", "c"]).resume_sync()
+    again = first.again_sync(forget=["a", "c"])
 
     assert (
         again.status == "complete"
@@ -3145,10 +3151,10 @@ def test_forget_runs_a_node_again_though_nothing_changed_and_a_reader_that_recei
     run = graph.run_sync({"items": ["a", "b"]})
     calls.clear()
 
-    again = run.with_inputs(forget=["f"]).resume_sync()
+    again = run.again_sync(forget=["f"])
 
     assert calls == ["fetch a", "fetch b"] and again.results == run.results
-    assert run.with_inputs(forget=[]).resume_sync().results == run.results and calls == [
+    assert run.again_sync(forget=[]).results == run.results and calls == [
         "fetch a",
         "fetch b",
     ]
@@ -3157,7 +3163,7 @@ def test_forget_runs_a_node_again_though_nothing_changed_and_a_reader_that_recei
 def test_forget_is_not_started_survives_json_and_refuses_a_node_the_graph_lacks():
     graph, calls = _counted()
     run = graph.run_sync({"items": ["a"]})
-    forgotten = run.with_inputs(forget=["f"])
+    forgotten = Run(run.graph, run.inputs, previous=run, forget=["f"])
     calls.clear()
 
     assert forgotten.status == "ready" and forgotten.results["f"] == {"result": None}
@@ -3165,7 +3171,7 @@ def test_forget_is_not_started_survives_json_and_refuses_a_node_the_graph_lacks(
         forgotten.to_json(), graph
     ).resume_sync().status == "complete" and calls == ["fetch a"]
     with pytest.raises(InvalidCallError) as refused:
-        run.with_inputs(forget=["nope"])
+        Run(run.graph, run.inputs, previous=run, forget=["nope"])
     assert [(p.type, p.loc) for p in refused.value.problems] == [
         ("node_not_in_graph", ("forget", 0))
     ]
@@ -3179,7 +3185,7 @@ def test_a_forgotten_nodes_table_is_not_written_in_the_saved_run():
     graph = Graph.compile(_record({"s": split}), registry_of(split))
     run = graph.run_sync({"text": "a,b"})
 
-    written = json.loads(run.with_inputs(forget=["s"]).to_json())
+    written = json.loads(Run(run.graph, run.inputs, previous=run, forget=["s"]).to_json())
 
     assert "s" not in written["outcomes"] and "s" not in written.get("reusable", {})
 
@@ -3189,9 +3195,10 @@ def test_identical_answered_items_keep_their_answers_across_an_again_handed_back
     direct = run.again_sync({"items": ["eva", "bo", "bo", "al"]})
     hand_back = AsyncioEvent()
     hand_back.set()
-    stopped = _events(run.with_inputs({"items": ["eva", "bo", "bo", "al"]}), hand_back=hand_back)[
-        -1
-    ].run
+    stopped = _events(
+        Run(run.graph, {**run.inputs, "items": ["eva", "bo", "bo", "al"]}, previous=run),
+        hand_back=hand_back,
+    )[-1].run
 
     through = Run.from_json(stopped.to_json(), run.graph).resume_sync()
 
@@ -3272,7 +3279,7 @@ def test_identical_items_reuse_previous_answers_in_item_order_whatever_thread_fi
         registry_of(_each, fetch, approve),
     )
     first = graph.run_sync({"items": ["bo-0", "bo-1"]})
-    answered = first.with_answers({w.id: w.loc[1:] == (0,) for w in first.waiting}).resume_sync()
+    answered = first.answer({w.id: w.loc[1:] == (0,) for w in first.waiting}).resume_sync()
     assert answered.results["a"]["result"] == [True, False]
 
     for _ in range(3):
@@ -3368,18 +3375,18 @@ def test_an_identical_item_waits_for_an_earlier_one_whose_upstream_asks_a_person
         registry_of(_each, pre, approve),
     )
     first = graph.run_sync({"items": ["x", "x"]})
-    named = first.with_answers({w.id: "bo" for w in first.waiting}).resume_sync()
-    answered = named.with_answers({w.id: place(w) == "a@0" for w in named.waiting}).resume_sync()
+    named = first.answer({w.id: "bo" for w in first.waiting}).resume_sync()
+    answered = named.answer({w.id: place(w) == "a@0" for w in named.waiting}).resume_sync()
 
-    again = answered.with_inputs(forget=["p"]).resume_sync()
-    second_told = again.with_answers(again.waiting[1], "bo").resume_sync()
+    again = answered.again_sync(forget=["p"])
+    second_told = again.answer(again.waiting[1], "bo").resume_sync()
     assert (
         second_told.status == "waiting"
         and [place(w) for w in second_told.waiting] == ["p@0"]
         and second_told.results["a"]["result"] == [None, None]
     )
 
-    told = second_told.with_answers(second_told.waiting[0], name).resume_sync()
+    told = second_told.answer(second_told.waiting[0], name).resume_sync()
     assert told.results["a"]["result"] == results and [place(w) for w in told.waiting] == asked
 
 
@@ -3422,7 +3429,7 @@ def test_identical_pages_keep_their_own_answers_when_the_first_pages_lines_come_
         registry_of(_each, split, approve),
     )
     first = graph.run_sync({"items": ["p", "p"]})
-    answered = first.with_answers({w.id: place(w) == "a@0@0" for w in first.waiting}).resume_sync()
+    answered = first.answer({w.id: place(w) == "a@0@0" for w in first.waiting}).resume_sync()
     assert answered.results["a"]["result"] == [[True], [False]]
 
     for _ in range(3):
@@ -3470,7 +3477,7 @@ def test_again_with_the_same_inputs_keeps_the_waiting_questions_of_two_nodes_and
         registry_of(split, ask_a, ask_b),
     )
     first = graph.run_sync({"text": "x y z"})
-    second = first.with_answers({"a@1": "Y", "a@2": "Z"}).resume_sync()
+    second = first.answer({"a@1": "Y", "a@2": "Z"}).resume_sync()
     waiting = [w.id for w in second.waiting]
     assert [w.split("~")[0] for w in waiting] == ["a@0", "b@1", "b@2"]
     calls.clear()
@@ -3478,7 +3485,7 @@ def test_again_with_the_same_inputs_keeps_the_waiting_questions_of_two_nodes_and
     again = second.again_sync()
 
     assert [w.id for w in again.waiting] == waiting and calls == []
-    assert again.with_answers({waiting[1]: "y", waiting[2]: "z"}).results["b"]["result"] == [
+    assert again.answer({waiting[1]: "y", waiting[2]: "z"}).results["b"]["result"] == [
         None,
         "y",
         "z",
@@ -3606,8 +3613,8 @@ def test_an_edited_graph_reuses_the_previous_runs_outcomes_of_the_nodes_the_edit
     edited = drawn("Long")
     assert edited.fingerprint != first.graph.fingerprint
 
-    second = edited.with_inputs(
-        {"items": texts}, previous=Run.from_json(first.to_json(), first.graph)
+    second = Run(
+        edited, {"items": texts}, previous=Run.from_json(first.to_json(), first.graph)
     ).resume_sync()
 
     assert second.results["s"]["result"][0] == "Long: T0" and calls == [
@@ -3615,8 +3622,7 @@ def test_an_edited_graph_reuses_the_previous_runs_outcomes_of_the_nodes_the_edit
     ]
     calls.clear()
     assert (
-        edited.with_inputs({"items": texts}, previous=second).resume_sync().results
-        == second.results
+        Run(edited, {"items": texts}, previous=second).resume_sync().results == second.results
         and calls == []
     )
 
@@ -3654,7 +3660,7 @@ def test_an_edited_node_in_the_middle_is_called_again_with_the_nodes_it_feeds_an
     first = drawn("!").run_sync({"text": "a b"})
     calls.clear()
 
-    second = drawn("?").with_inputs({"text": "a b"}, previous=first).resume_sync()
+    second = Run(drawn("?"), {"text": "a b"}, previous=first).resume_sync()
 
     assert second.results["s"]["result"] == ["A?", "B?"] and calls == [
         "tag a",
@@ -3696,19 +3702,19 @@ def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_ques
 
     old_graph, edited = drawn("v1: "), drawn("v2: ")
     run = old_graph.run_sync({"items": ["ida", "bo"]})
-    run = run.with_answers(run.waiting[0].id, True).resume_sync()
+    run = run.answer(run.waiting[0].id, True).resume_sync()
     saved = run.to_json()
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(saved, edited)
     calls.clear()
     old = Run.from_json(saved, old_graph)
 
-    moved = edited.with_inputs(old.inputs, max_items=old.max_items, previous=old).resume_sync()
+    moved = Run(edited, old.inputs, max_items=old.max_items, previous=old).resume_sync()
 
     assert refused.value.problems[0].type == "saved_run_of_another_graph"
     assert calls == [] and [w.id for w in moved.waiting] == [w.id for w in old.waiting]
     assert [(a.loc, a.answer) for a in moved.asked] == [(("a", 0), {"result": True})]
-    finished = moved.with_answers(moved.waiting[0].id, False).resume_sync()
+    finished = moved.answer(moved.waiting[0].id, False).resume_sync()
     assert calls == [] and finished.results["t"]["result"] == "v2: 1 of 2"
 
 
@@ -3740,22 +3746,22 @@ def test_a_waiting_call_an_edit_moves_to_another_item_waits_there_and_its_old_id
         )
 
     old = drawn("").run_sync({"text": "ida bo"})
-    old = old.with_answers(old.waiting[0].id, True).resume_sync()
+    old = old.answer(old.waiting[0].id, True).resume_sync()
     calls.clear()
 
-    moved = drawn("al").with_inputs(old.inputs, previous=old).resume_sync()
+    moved = Run(drawn("al"), old.inputs, previous=old).resume_sync()
 
     (bo,) = old.waiting
     assert calls == ["al"] and [place(w) for w in moved.waiting] == ["a@0", "a@2"]
     assert [(a.loc, a.answer) for a in moved.asked] == [(("a", 1), {"result": True})]
     with pytest.raises(InvalidCallError) as refused:
-        moved.with_answers(bo.id, True)
+        moved.answer(bo.id, True)
     (problem,) = refused.value.problems
     assert (problem.type, problem.ctx["moved_to"]) == ("not_waiting", moved.waiting[1].id)
     assert moved.waiting[1].id.partition("~")[2] == bo.id.partition("~")[2]
 
 
-def test_again_and_with_inputs_take_inputs_by_name_in_a_mapping_as_graph_run_does():
+def test_again_takes_inputs_by_name_in_a_mapping_as_graph_run_does():
     @node("upper", title="Upper", description="For a test.")
     def upper(text: str) -> str:
         return text.upper()
@@ -3779,7 +3785,7 @@ def test_again_and_with_inputs_take_inputs_by_name_in_a_mapping_as_graph_run_doe
 
     assert first.again_sync({"text": "b"}).outputs == {"upper": "B", "joined": "xy"}
     assert first.again_sync({"first-half": "z"}).outputs == {"upper": "A", "joined": "zy"}
-    assert first.with_inputs({"second-half": "w", "text": "c"}).resume_sync().outputs == {
+    assert first.again_sync({"second-half": "w", "text": "c"}).outputs == {
         "upper": "C",
         "joined": "xw",
     }
@@ -3819,25 +3825,17 @@ def test_an_outcome_called_under_another_limit_or_other_choices_is_never_reused(
     first = loose.run_sync({"n": 3})
     assert first.status == "complete" and called == [3]
 
-    same = (
-        graph_taking(Annotated[int, Param(ge=0, title="N")])
-        .with_inputs({"n": 3}, previous=first)
-        .resume_sync()
-    )
+    same = Run(
+        graph_taking(Annotated[int, Param(ge=0, title="N")]), {"n": 3}, previous=first
+    ).resume_sync()
     assert same.status == "complete" and called == [3]  # a title changes nothing that is read
 
-    tight = (
-        graph_taking(Annotated[int, Param(ge=5)])
-        .with_inputs({"n": 3}, previous=first)
-        .resume_sync()
-    )
+    tight = Run(graph_taking(Annotated[int, Param(ge=5)]), {"n": 3}, previous=first).resume_sync()
     assert tight.status == "failed" and tight.cause.type == "invalid_edge_value"
 
-    chosen = (
-        graph_taking(Annotated[int, Param(choices=[1, 2])])
-        .with_inputs({"n": 3}, previous=first)
-        .resume_sync()
-    )
+    chosen = Run(
+        graph_taking(Annotated[int, Param(choices=[1, 2])]), {"n": 3}, previous=first
+    ).resume_sync()
     assert chosen.status == "failed" and chosen.cause.type == "invalid_edge_value"
 
 
@@ -3901,7 +3899,7 @@ def test_outputs_redeclared_as_branches_are_called_again_never_reused():
         registry_of(branched, keep),
     )
     assert graph.run_sync({"n": 1}).cause.type == "invalid_output"
-    reused = graph.with_inputs({"n": 1}, previous=first).resume_sync()
+    reused = Run(graph, {"n": 1}, previous=first).resume_sync()
     assert (reused.status, reused.cause.type) == ("failed", "invalid_output")
 
 
@@ -3929,7 +3927,7 @@ def test_a_run_moved_to_an_edited_graph_takes_its_defaults_and_keeps_what_the_ca
 
     def moved(run: Run, **changed: object) -> dict[str, object]:
         inputs = {**run.inputs, **changed}
-        return _marking("?").with_inputs(inputs, previous=run).resume_sync().outputs
+        return Run(_marking("?"), inputs, previous=run).resume_sync().outputs
 
     assert moved(old) == {"result": "a?"}
     assert moved(old, mark="!") == {"result": "a!"}
@@ -3945,7 +3943,7 @@ def test_a_run_moves_to_a_graph_that_no_longer_has_an_input_the_caller_left_out(
     constant = Graph.compile(
         make_graph(marked, constants={"marked.mark": "."}), registry_of(marked)
     )
-    assert constant.with_inputs(old.inputs, previous=old).resume_sync().outputs == {"result": "a."}
+    assert Run(constant, old.inputs, previous=old).resume_sync().outputs == {"result": "a."}
 
 
 def test_a_run_moved_to_a_graph_that_requires_an_input_the_caller_left_out_is_told_so():
@@ -3957,12 +3955,12 @@ def test_a_run_moved_to_a_graph_that_requires_an_input_the_caller_left_out_is_to
         registry_of(marked),
     )
     with pytest.raises(InvalidCallError) as refused:
-        required.with_inputs(old.inputs, previous=old)
+        Run(required, old.inputs, previous=old)
     assert [(p.type, p.loc) for p in refused.value.problems] == [
         ("missing_input", ("inputs", "mark"))
     ]
     before = {**old.inputs, "mark": old.graph.inputs["mark"].default}
-    assert required.with_inputs(before, previous=old).resume_sync(up_to=[]).outputs == old.outputs
+    assert Run(required, before, previous=old).resume_sync(up_to=[]).outputs == old.outputs
 
 
 @pytest.mark.parametrize("kept", [lambda run: run, _stored], ids=["in-memory", "stored"])
@@ -3992,7 +3990,7 @@ def test_a_default_a_node_changed_into_what_json_cannot_write_shows_in_the_runs_
         return len(values)
 
     graph = Graph.compile(make_graph(spoils, defaults={"spoils.values": [1]}), registry_of(spoils))
-    ready = graph.with_inputs()
+    ready = Run(graph)
     assert dict(ready.inputs) == {}
     assert list(ready.resume_sync().inputs) == ["values"]
 
@@ -4003,9 +4001,9 @@ def test_a_run_made_from_a_run_keeps_what_was_given_and_calls_nothing_again():
     assert dict(changed.inputs) == {"line": "b", "mark": "#"} and changed.outputs == {
         "result": "b#"
     }
-    again = _marking("!").run_sync({"line": "a"}).with_inputs()
+    again = _marking("!").run_sync({"line": "a"}).again_sync()
     assert dict(again.inputs) == {"line": "a"}
-    assert again.resume_sync(up_to=[]).outputs == {"result": "a!"}
+    assert again.outputs == {"result": "a!"}
 
 
 @pytest.mark.parametrize(

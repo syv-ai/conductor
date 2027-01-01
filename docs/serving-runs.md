@@ -285,7 +285,7 @@ import conductor_nodes
 from conductor import PROBLEMS, ProblemCatalogue
 from conductor_providers import SERVING_PROBLEMS, RunView
 
-danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).reword(
     {"run_cancelled": "Kørslen blev stoppet.", "unknown_run": "Kørslen findes ikke."}
 )
 

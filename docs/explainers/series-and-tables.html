@@ -540,10 +540,10 @@ body { margin: 0; }
       <h2 id="progress-h">Progress through a loop</h2>
       <p class="muted">How many calls <code>shout</code> will have depends on how many lines <code>lines</code> returns. The first line the sample prints is the count of <code>shout</code> before <code>lines</code> has returned, and the last is the count after it returned three lines.</p>
       <p class="muted">With no lines, <code>shout</code> is never called, and <code>join</code> is still called, with an empty list.</p>
-      <p class="muted"><a href="graph-record-and-compiling.html#compiling"><code>graph.describe()</code></a> says which series each node runs per item of, in <code>per_item_of</code>. It is <code>None</code> for a node that runs once, and a <code>Source</code> for one in a loop over a node's output, as the record writes one. An editor can show that before anything runs.</p>
+      <p class="muted"><a href="graph-record-and-compiling.html#compiling"><code>graph.describe()</code></a> says which series each node runs per item of, in <code>loops_over</code>. It is <code>None</code> for a node that runs once, and a <code>Source</code> for one in a loop over a node's output, as the record writes one. An editor can show that before anything runs.</p>
     </div>
     <div class="sample">
-      <pre data-lang="py" data-name="loop">from conductor import Graph, NodeRegistry, Series, make_graph
+      <pre data-lang="py" data-name="loop">from conductor import Graph, NodeRegistry, Run, Series, make_graph
 
 registry = NodeRegistry()
 
@@ -563,17 +563,17 @@ graph = Graph.compile(
     make_graph(lines, shout, join, edges=[("lines.result", "shout.line"), ("shout.result", "join.texts")]),
     registry,
 )
-print(graph.with_inputs({"text": "a\nb\nc"}).progress.nodes["shout"])
+print(Run(graph, {"text": "a\nb\nc"}).progress.nodes["shout"])
 run = graph.run_sync({"text": "a\nb\nc"})
 print(run.results["shout"])
 print(run.outputs)
-print({n: str(d.per_item_of) for n, d in graph.describe().nodes.items() if d.per_item_of})
+print({n: str(d.loops_over) for n, d in graph.describe().nodes.items() if d.loops_over})
 print(run.progress.nodes["shout"])</pre>
-      <pre class="out">finished=0 waiting=0 skipped=0 none_input=0 known=0 total=None
+      <pre class="out">finished=0 waiting=0 skipped=0 left_out=0 known=0 total=None
 {'result': ['A!', 'B!', 'C!']}
 {'result': 'A! B! C!'}
 {'shout': 'lines.result'}
-finished=3 waiting=0 skipped=0 none_input=0 known=3 total=3</pre>
+finished=3 waiting=0 skipped=0 left_out=0 known=3 total=3</pre>
     </div>
   </div>
 </section>
@@ -608,7 +608,7 @@ finished=3 waiting=0 skipped=0 none_input=0 known=3 total=3</pre>
       <h2 id="which-call-h">Three ways to say which call</h2>
       <ul class="plain muted">
         <li><b>Item indexes</b> are the indexes alone: <code>(0, 1)</code> is line 1 of document 0. A node inside no loop has <code>()</code>.</li>
-        <li><b>A <a href="subgraphs.html#places">loc</a></b> puts each index right after the id of the node inside that loop, in the graph where the loop is: <code>("approve", 0, 1)</code>. A <a href="problems.html">problem</a> names a call by its loc, and so does <a href="running-and-streaming.html#outcomes"><code>run.none_input_calls</code></a>.</li>
+        <li><b>A <a href="subgraphs.html#places">loc</a></b> puts each index right after the id of the node inside that loop, in the graph where the loop is: <code>("approve", 0, 1)</code>. A <a href="problems.html">problem</a> names a call by its loc, and so does <a href="running-and-streaming.html#outcomes"><code>run.left_out</code></a>.</li>
         <li><b>The text</b> joins node ids with <code>/</code> and puts <code>@</code> before each index: <code>approve@0@1</code>. A <a href="asking-a-person.html#ids">waiting call&rsquo;s id</a> is that text, then <code>~</code> and a fingerprint of the call: the node's code, the call's inputs and its item in each loop.</li>
       </ul>
       <p class="muted">Inside a <a href="subgraphs.html#open">subgraph</a>, the index goes after the subgraph node when the loop is in the outer graph. The inner node <code>shout</code> of a subgraph node <code>loud</code> that runs per line is <code>("loud", 1, "shout")</code>, written <code>loud@1/shout</code>. That is why no node id or name may contain <code>.</code>, <code>/</code>, <code>@</code> or <code>~</code>.</p>
@@ -644,11 +644,11 @@ def count(answers: Series[bool]) -> int:
         ("docs.result", "lines.doc"), ("lines.result", "approve.line"), ("approve.result", "count.answers")]),
     registry,
 )
-print({n: str(d.per_item_of) for n, d in graph.describe().nodes.items() if d.per_item_of})
+print({n: str(d.loops_over) for n, d in graph.describe().nodes.items() if d.loops_over})
 run = graph.run_sync({"text": "a,b|c"})
 print([w.id.split("~")[0] for w in run.waiting])
 print([w.prompt for w in run.waiting])
-run = run.with_answers({w.id: True for w in run.waiting}).resume_sync()
+run = run.answer({w.id: True for w in run.waiting}).resume_sync()
 print(run.results["approve"]["result"])
 print(run.results["count"]["result"])</pre>
       <pre class="out">{'lines': 'docs.result', 'approve': 'lines.result', 'count': 'docs.result'}
@@ -905,7 +905,7 @@ def keep(emails: Series[str | None]) -> list[str | None]:
         outputs={"pair": "pair.result", "keep": "keep.result"}),
     registry,
 )
-print({n: str(d.per_item_of) for n, d in graph.describe().nodes.items() if d.per_item_of})
+print({n: str(d.loops_over) for n, d in graph.describe().nodes.items() if d.loops_over})
 print(graph.run_sync({"text": "Ida,Bo,Al"}).outputs)</pre>
       <pre class="out">{'email': 'names.result'}
 {'keep': ['ida@a.dk', None, 'al@a.dk'], 'pair': ['Ida &lt;ida@a.dk&gt;', 'Al &lt;al@a.dk&gt;']}</pre>
@@ -1289,7 +1289,7 @@ for max_items in (2, 3, 4):
       <p class="eyebrow">The item limit</p>
       <h2 id="counts-h">Only what a loop runs over counts</h2>
       <p class="muted">A series that is only collected or passed whole costs no calls, so it is not counted. A <code>Series</code> of rows kept as a table counts its rows.</p>
-      <p class="muted">The run is <code>stopped</code>, not failed. <code>run.with_max_items(n)</code> is the same run under a new limit, and <a href="running-and-streaming.html#start"><code>resume()</code></a> goes on from there without calling again what was already called. The limit belongs to the run, so <code>resume()</code> and <a href="running-and-streaming.html#stream"><code>stream()</code></a> don't take it.</p>
+      <p class="muted">The run is <code>stopped</code>, not failed. <a href="running-and-streaming.html#start"><code>run.resume(max_items=n)</code></a> goes on from there under a new limit, without calling again what was already called. <a href="running-and-streaming.html#stream"><code>stream()</code></a> and <code>again()</code> take it too. The limit belongs to the run, and is saved with it: left out, it stays, and <code>None</code> removes it.</p>
       <p class="muted"><code>max_items</code> must be a whole number of at least 1; anything else is <a href="running-and-streaming.html#limits"><code>invalid_limit</code></a>. The rules of the limit are in <code>python -m conductor.about one-or-many</code>, under "The item limit".</p>
     </div>
     <div class="sample">
@@ -1310,7 +1310,7 @@ run = graph.run_sync({"text": "a b c"}, max_items=2)
 print(run.status, run.cause.type, run.cause.loc, run.cause.ctx)
 print(run.cause.msg)
 print("calls of shout:", CALLS)
-run = run.with_max_items(3).resume_sync()
+run = run.resume_sync(max_items=3)
 print(run.status, run.outputs, "calls of shout:", CALLS)</pre>
       <pre class="out">stopped item_limit ('words',) {'series': 'words.result', 'items': 3, 'max_items': 2}
 words.result has 3 items, more than this run's max_items of 2. Raise max_items and resume the run.
@@ -1456,8 +1456,8 @@ const DATA = JSON.parse(document.getElementById("widget-data").textContent);
     $("#loop-join-h").textContent = jn + ".result";
     $("#loop-join").textContent = py(d.join);
     $("#loop-cap").innerHTML = loopKind === "collect"
-      ? "<code>join(texts: Series[str])</code> collects the loop. Its <code>per_item_of</code> is <code>None</code>, and it is called once" + (n === 0 ? ", with an empty list." : ", with every shouted line in item order.")
-      : "With <code>texts: str</code>, the node (here <code>join-one</code>) is inside the loop too, and its <code>per_item_of</code> is <code>lines.result</code>. Its result is a list with one value per line" + (n === 0 ? ", empty here." : ".");
+      ? "<code>join(texts: Series[str])</code> collects the loop. Its <code>loops_over</code> is <code>None</code>, and it is called once" + (n === 0 ? ", with an empty list." : ", with every shouted line in item order.")
+      : "With <code>texts: str</code>, the node (here <code>join-one</code>) is inside the loop too, and its <code>loops_over</code> is <code>lines.result</code>. Its result is a list with one value per line" + (n === 0 ? ", empty here." : ".");
   }
   const segLoop = (k) => { loopKind = k; $("#loop-collect").setAttribute("aria-pressed", String(k === "collect")); $("#loop-per").setAttribute("aria-pressed", String(k !== "collect")); drawLoop(); };
   $("#loop-n").addEventListener("input", drawLoop);

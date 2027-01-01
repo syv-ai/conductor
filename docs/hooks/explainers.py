@@ -409,7 +409,7 @@ def _breaks() -> list[dict[str, Any]]:
             entry["nodes"] = {
                 node_id: {
                     "found": described.found,
-                    "per_item_of": described.per_item_of and str(described.per_item_of),
+                    "loops_over": described.loops_over and str(described.loops_over),
                     "inputs": {name: given.source.mode for name, given in described.inputs.items()},
                 }
                 for node_id, described in graph.describe().nodes.items()
@@ -449,8 +449,8 @@ def _loop_states() -> dict[str, Any]:
             page["registry"],
         )
         assert not graph.problems, graph.problems
-        per_item_of = {
-            node_id: node.per_item_of and str(node.per_item_of)
+        loops_over = {
+            node_id: node.loops_over and str(node.loops_over)
             for node_id, node in graph.describe().nodes.items()
         }
         for n in range(6):
@@ -462,7 +462,7 @@ def _loop_states() -> dict[str, Any]:
             }
             assert calls["shout"] == n
             states[f"{kind}/{n}"] = {
-                "per_item_of": per_item_of,
+                "loops_over": loops_over,
                 "shout": run.results["shout"]["result"],
                 "join": run.results[last.id]["result"],
                 "calls": calls,
@@ -487,7 +487,7 @@ def _collect_states() -> dict[str, Any]:
             "status": run.status,
             "keep": run.outputs["keep"],
             "pair": run.outputs["pair"],
-            "none_input_calls": [list(call.loc) for call in run.none_input_calls],
+            "left_out": [list(call.loc) for call in run.left_out],
         }
     return states
 

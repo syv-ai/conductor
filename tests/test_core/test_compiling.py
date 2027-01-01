@@ -3,7 +3,7 @@
 The tests cover what compiling checks, what the compiled graph offers a caller, and subgraphs.
 
 A record that asks for something impossible doesn't raise. It compiles into a graph whose ``problems`` say what is
-wrong and where. A graph with problems refuses to run. A caller gives the graph its inputs, and ``with_inputs``
+wrong and where. A graph with problems refuses to run. A caller gives the graph its inputs, and ``Run``
 checks them all at once.
 """
 
@@ -11,6 +11,7 @@ import asyncio
 import json
 import threading
 from dataclasses import InitVar, dataclass, field
+from functools import partial
 from io import StringIO
 from typing import Annotated, Any, Literal, TypedDict, TypeVar
 
@@ -262,7 +263,7 @@ def _problems(record: GraphRecord | dict[str, Any]) -> list[tuple[str, tuple[Any
 
 def _refused(graph: Any, inputs: dict[str, Any]) -> list[tuple[str, tuple[Any, ...]]]:
     with pytest.raises(InvalidCallError) as refused:
-        graph.with_inputs(inputs)
+        Run(graph, inputs)
     return [(p.type, p.loc) for p in refused.value.problems]
 
 
@@ -1208,7 +1209,7 @@ def test_an_edge_from_a_node_that_did_not_compile_is_not_reported_again():
 # -- what a caller gives ---------------------------------------------------------------------------
 
 
-def test_with_inputs_takes_the_inputs_as_one_mapping_and_refuses_a_name_it_does_not_offer():
+def test_a_run_takes_the_inputs_as_one_mapping_and_refuses_a_name_it_does_not_offer():
     graph = Graph.compile(
         {
             "inputs": {"a_text": {}, "b_text": {}, "mode": {}},
@@ -1225,9 +1226,7 @@ def test_with_inputs_takes_the_inputs_as_one_mapping_and_refuses_a_name_it_does_
         },
         REGISTRY,
     )
-    assert graph.with_inputs(
-        inputs={"a_text": "x", "b_text": "y", "mode": "b"}
-    ).resume_sync().outputs == {
+    assert Run(graph, inputs={"a_text": "x", "b_text": "y", "mode": "b"}).resume_sync().outputs == {
         "a_result": "X",
         "b_result": "y.",
         "s_result": "b",
@@ -1237,13 +1236,36 @@ def test_with_inputs_takes_the_inputs_as_one_mapping_and_refuses_a_name_it_does_
     ]
 
 
+def test_making_a_run_checks_its_inputs_and_calls_no_node_and_refuses_what_is_no_graph():
+    called: list[str] = []
+
+    @node("echo")
+    def echo(text: str) -> str:
+        called.append(text)
+        return text
+
+    graph = Graph.compile(make_graph(echo), registry_of(echo))
+    run = Run(graph, {"text": "a"}, max_items=3)
+    assert (run.status, run.max_items, dict(run.inputs)) == ("ready", 3, {"text": "a"})
+    assert called == [] and run.resume_sync().outputs == graph.run_sync({"text": "a"}).outputs
+
+    with pytest.raises(InvalidCallError) as swapped:
+        Run({"text": "a"}, graph)  # type: ignore[arg-type]
+    (problem,) = swapped.value.problems
+    assert (problem.type, problem.loc, problem.ctx["function"]) == (
+        "invalid_argument",
+        ("graph",),
+        "Run",
+    )
+
+
 @pytest.mark.parametrize("given", ["hi", None, ["text"]])
 def test_inputs_that_are_not_a_mapping_are_the_same_refusal_on_every_call_that_takes_them(
     given: Any,
 ):
     graph = Graph.compile(make_graph(upper), REGISTRY)
     done = graph.run_sync({"text": "a"})
-    calls = [graph.run_sync, graph.with_inputs, done.with_inputs, done.again_sync]
+    calls = [graph.run_sync, graph.estimate_sync, partial(Run, graph), done.again_sync]
     calls.append(lambda inputs: list(graph.values_of(str, inputs=inputs)))
     for call in calls[: 4 if given is None else 5]:  # values_of takes None as no inputs
         with pytest.raises(InvalidCallError) as refused:
@@ -1289,9 +1311,9 @@ def test_a_graph_input_named_like_a_setting_of_the_call_is_given_to_its_node(nam
     first = graph.run_sync({"text": "t", name: "given"})
     assert first.outputs == {"result": "t:given"}
     assert first.again_sync({name: "again"}).outputs == {"result": "t:again"}
-    assert graph.with_inputs(
-        {"text": "t", name: "given"}, previous=first
-    ).resume_sync().outputs == {"result": "t:given"}
+    assert Run(graph, {"text": "t", name: "given"}, previous=first).resume_sync().outputs == {
+        "result": "t:given"
+    }
 
 
 def test_two_inputs_naming_one_graph_input_with_different_types_is_graph_input_used_two_ways():
@@ -1535,7 +1557,7 @@ def test_two_inputs_of_one_graph_input_with_other_labels_agree_and_it_shows_only
     assert (graph.inputs["x"].title, graph.inputs["x"].description) == shown
 
 
-def test_with_inputs_refuses_every_problem_at_once():
+def test_a_run_refuses_every_problem_at_once():
     graph = Graph.compile(
         {
             "inputs": {"mode": {}},
@@ -1552,7 +1574,7 @@ def test_with_inputs_refuses_every_problem_at_once():
     )
     assert list(graph.inputs) == ["mode"]
     with pytest.raises(InvalidCallError) as refused:
-        graph.with_inputs({"mode": 5, "text": "a fixed input is not offered", "typo": "x"})
+        Run(graph, {"mode": 5, "text": "a fixed input is not offered", "typo": "x"})
     found = sorted((p.type, p.loc) for p in refused.value.problems)
     assert found == [
         ("invalid_input", ("inputs", "mode")),
@@ -1656,7 +1678,7 @@ def test_a_subgraph_node_given_nothing_keeps_its_inner_defaults_and_runs_once():
     assert (
         graph.problems == []
         and graph.inputs == {}
-        and {k: v.per_item_of for k, v in graph.describe().nodes.items()} == {"d": None}
+        and {k: v.loops_over for k, v in graph.describe().nodes.items()} == {"d": None}
     )
     assert graph.run_sync().outputs == {"result": "inside"}
 
@@ -2201,7 +2223,7 @@ def _described(
     described = graph.describe().nodes[node_id]
     return (
         described.found,
-        described.per_item_of,
+        described.loops_over,
         {i.port.name: i.source.mode for i in described.inputs.values()},
         list(described.outputs),
         [p.type for p in graph.problems if node_id in p.loc],
@@ -2961,7 +2983,7 @@ def test_a_bool_is_refused_for_a_hosts_number_type_that_accepts_int():
         Graph.compile(make_graph(half), registry).run_sync({"value": True})
     waiting = Graph.compile(make_graph(ask_number), registry).run_sync()
     with pytest.raises(InvalidCallError):
-        waiting.with_answers(waiting.waiting[0], True)
+        waiting.answer(waiting.waiting[0], True)
 
 
 def test_a_graph_is_compiled_once_and_freed_without_the_cycle_collector() -> None:
@@ -3165,7 +3187,7 @@ def test_a_subgraph_offers_the_inputs_and_outputs_its_inner_hooks_add():
         (lambda graph: Run.from_json("{}", REGISTRY), "Run.from_json", "graph", "Graph"),
         (
             lambda graph: graph.run_sync({"text": "a"}, previous=graph),
-            "graph.with_inputs",
+            "Run",
             "previous",
             "Run",
         ),

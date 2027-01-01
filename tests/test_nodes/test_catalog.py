@@ -7,7 +7,7 @@ from typing import Any
 
 import conductor_nodes
 import pytest
-from conductor import Graph, NodeRegistry, make_graph
+from conductor import Graph, NodeRegistry, Run, make_graph
 from conductor.testing import check_registry
 
 #: The package's modules, one per category, as its ``__all__`` lists them.
@@ -155,7 +155,7 @@ def test_an_estimate_counts_the_calls_after_a_split_before_any_costly_call() -> 
         ),
         registry,
     )
-    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).estimate_sync()
+    estimated = Run(graph, {"value": ["a", "b", "c"]}).estimate_sync()
 
     costly_calls = estimated.nodes["costly"]
     assert (costly_calls.finished, costly_calls.total) == (0, 3)

@@ -674,7 +674,7 @@ import json
 
 from conductor import (
     PROBLEMS, DECLARATION_PROBLEMS, Ask, ExternalError, Graph, InvalidCallError, NodeDeclarationError, NodeError,
-    NodeRegistry, Policy, ProblemCatalogue, make_graph, node,
+    NodeRegistry, Policy, ProblemCatalogue, Run, make_graph, node,
 )
 from conductor.testing import REGISTRY_CHECK_PROBLEMS, check_registry
 from pydantic import ValidationError
@@ -758,7 +758,7 @@ Problem(type='unreadable', loc=('read_pdf',), msg='The document could not be rea
 def fetch_always(url: str) -&gt; str:
     raise ExternalError("The server didn't answer.", ctx={"status": 503})
 
-started = Graph.compile(make_graph(fetch_always), registry).with_inputs({"url": "https://example.com"})
+started = Run(Graph.compile(make_graph(fetch_always), registry), {"url": "https://example.com"})
 async for event in started.stream():
     if event.type in ("node_retry", "node_failed", "run_end"):
         print(json.dumps(event.model_dump(mode="json", exclude={"at"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch_always"], "type": "node_retry", "attempt": 1, "retries": 1, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch_always"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
@@ -868,7 +868,7 @@ def unknown_shelf(room: str, shelf: str, /) -> str:
   <div class="stack">
     <p class="eyebrow">How a kind of problem is declared</p>
     <h2 id="messages-h">A host that writes its own messages</h2>
-    <p class="muted">The message is in English, for whoever builds the graph. A host that shows people another language gives its own sentences by type, with a slot for each <code>ctx</code> value it wants. <code>with_sentences</code> returns a new catalogue, so a server has one for each language, and <code>words</code> writes a problem in it. A type the host leaves out keeps conductor's own <code>sentence</code>. A problem saved by an earlier version, which may say something else than its kind does now, and a message a node wrote itself, are shown as they are.</p>
+    <p class="muted">The message is in English, for whoever builds the graph. A host that shows people another language gives its own sentences by type, with a slot for each <code>ctx</code> value it wants. <code>reword</code> returns a new catalogue, so a server has one for each language, and <code>words</code> writes a problem in it. A type the host leaves out keeps conductor's own <code>sentence</code>. A problem saved by an earlier version, which may say something else than its kind does now, and a message a node wrote itself, are shown as they are.</p>
   </div>
   <div class="stack">
     <pre data-lang="py">(problem,) = Graph.compile(record, registry).problems
@@ -877,7 +877,7 @@ kind = kinds[problem.type]
 print(kind.section)
 print(kind.sentence)
 
-danish = PROBLEMS.with_sentences(
+danish = PROBLEMS.reword(
     {"type_mismatch": "'{source}' giver {got}, men '{node_id}.{input}' tager {expected}."}
 )
 print(danish.words(problem))</pre>
@@ -1012,7 +1012,7 @@ def fetch(url: str) -&gt; str:
         raise ExternalError("The server didn't answer.", ctx={"status": 503})
     return "&lt;html&gt;"
 
-started = Graph.compile(make_graph(fetch), registry).with_inputs({"url": "https://example.com"})
+started = Run(Graph.compile(make_graph(fetch), registry), {"url": "https://example.com"})
 async for event in started.stream():
     if event.type in ("node_retry", "node_failed", "run_end"):
         print(json.dumps(event.model_dump(mode="json", exclude={"at"})))</pre><div class="said"><p class="out-label">prints</p><pre data-lang="json" class="out">{"loc": ["fetch"], "type": "node_retry", "attempt": 1, "retries": 2, "delay": 0.01, "cause": {"type": "external_failed", "loc": ["fetch"], "msg": "The server didn't answer.", "ctx": {"status": 503}}}
@@ -1357,7 +1357,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
       ] },
     { short: "a call", title: "A call is refused before anything runs",
       cap: [
-        "A call such as [graph.run](running-and-streaming.html#start) or [run.with_answers](asking-a-person.html#answering) checks what it is given before it does anything. It checks in stages, and the first stage that fails raises InvalidCallError with every fault of that stage. Nothing changes. The run the caller has stays as it was. So [max_items](series-and-tables.html#limit)=0 with a bad input gives only [invalid_limit](running-and-streaming.html#limits).",
+        "A call such as [graph.run](running-and-streaming.html#start) or [run.answer](asking-a-person.html#answering) checks what it is given before it does anything. It checks in stages, and the first stage that fails raises InvalidCallError with every fault of that stage. Nothing changes. The run the caller has stays as it was. So [max_items](series-and-tables.html#limit)=0 with a bad input gives only [invalid_limit](running-and-streaming.html#limits).",
         "InvalidCallError is pydantic's ValidationError, and so a ValueError. Its errors() gives one of pydantic's errors per problem, with the problem's type, loc and msg. A refused value says why in ctx.errors, with a type for each fault that stays the same between versions. Here the caller makes two mistakes in the inputs, which are checked together, and gets both.",
         "The loc starts with the argument that is wrong, and then goes inside it, as in (\"inputs\", \"n\"). A fault in a graph record given to Graph.compile is at its path in the record. For a [saved run](saved-runs-and-reuse.html#saved), the place is in ctx.where.",
       ] },
@@ -1366,7 +1366,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
         "A run that ends early doesn't raise. [run.resume()](running-and-streaming.html#start) returns the run, its status says how it ended, and [run.cause](running-and-streaming.html#status) is the problem it stopped on. Resuming goes on from where it stopped, unless the host [cancelled](running-and-streaming.html#stream) it, which ends it for good. Only reading what the run can't give raises: RunError. For the outputs of a run that ended early, it has that problem.",
         "For a call that failed, loc is the node's id and the call's [item indexes](series-and-tables.html#indexes), one for each [loop](series-and-tables.html#loop) the node is inside. This node is in no loop, so its loc is the id alone. A run that stopped as a whole, on a [timeout](running-and-streaming.html#limits) or a [cancel](running-and-streaming.html#stream), has an empty loc.",
         "A stream sends the same problem as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed.",
-        "A host that declines a question with [run.with_decline](asking-a-person.html#answering) ends the run for good: the new run it returns is declined, and its cause is [answer_declined](asking-a-person.html#answering).",
+        "A host that declines a question with [run.decline](asking-a-person.html#answering) ends the run for good: the new run it returns is declined, and its cause is [answer_declined](asking-a-person.html#answering).",
       ] },
   ];
   const mRail = $("#moment-rail"), mText = $("#moment-text"), mCode = $("#moment-code");
@@ -1468,7 +1468,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
   const SECTIONS = [
     { id: "compile", name: "Compiling a graph", where: "It is listed in [graph.problems](graph-record-and-compiling.html#walls). [Compiling](graph-record-and-compiling.html#compiling) doesn't raise for it." },
     { id: "call", name: "Refused calls", where: "It is raised as InvalidCallError, in error.problems." },
-    { id: "run", name: "Why a run stopped", where: "It is the run's [run.cause](running-and-streaming.html#status). A run that stops while it runs also has it as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed. [answer_declined](asking-a-person.html#answering) is set by [run.with_decline](asking-a-person.html#answering) on the run it returns, with no stream and no event. A [worker](serving-runs.html#pieces) serving runs writes it on a run_end that comes alone." },
+    { id: "run", name: "Why a run stopped", where: "It is the run's [run.cause](running-and-streaming.html#status). A run that stops while it runs also has it as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed. [answer_declined](asking-a-person.html#answering) is set by [run.decline](asking-a-person.html#answering) on the run it returns, with no stream and no event. A [worker](serving-runs.html#pieces) serving runs writes it on a run_end that comes alone." },
     { id: "read", name: "Reading a run", where: "It is raised as RunError, in error.problems, when the run is read." },
     { id: "declare", name: "Declaring a node", where: "It is raised as [NodeDeclarationError](nodes-and-types.html#faults) where the node, type or registry is declared, usually at import." },
     { id: "check", name: "check_registry", where: "It is returned by conductor.testing.check_registry, in a test." },

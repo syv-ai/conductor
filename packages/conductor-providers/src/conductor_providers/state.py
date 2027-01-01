@@ -38,7 +38,7 @@ from conductor import (
     Waiting,
 )
 from conductor.events import RunEnd
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import MISSING, BaseModel, ConfigDict, Field, JsonValue
 from pydantic_core import from_json
 
 from conductor_providers.log import log
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     # the row's module reads this one's types, so the row is named here for the type checker alone
     from conductor_providers.store import StoredRun
 
-#: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.with_cancel`` gives.
+#: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.cancel`` gives.
 _RUN_CANCELLED = {kind.type: kind for kind in PROBLEMS}["run_cancelled"]
 
 
@@ -115,7 +115,7 @@ _NOTHING_WAITING = RunOutcome(waiting=[], outputs=None)
 
 
 def _with_nothing_waiting(progress: RunProgress | None) -> RunProgress | None:
-    """A row's ``progress`` with no question counted as waiting, as ``run.with_cancel().progress`` gives it. It goes
+    """A row's ``progress`` with no question counted as waiting, as ``run.cancel().progress`` gives it. It goes
     with ``_NOTHING_WAITING``."""
     if progress is None:
         return None
@@ -161,7 +161,7 @@ class QueuedAnswer(BaseModel):
         kind: ``"answer"``, which tells it from a ``QueuedDecline`` in the row's JSON. A key it doesn't have, such
             as a ``reason``, is refused, so a row written wrong fails when it is read.
         waiting_id: The question it answers, as the run's ``waiting`` lists it.
-        answer: The answer, as the JSON data ``run.with_answers`` reads it from.
+        answer: The answer, as the JSON data ``run.answer`` reads it from.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -180,7 +180,7 @@ class QueuedDecline(BaseModel):
         kind: ``"decline"``, which tells it from a ``QueuedAnswer`` in the row's JSON. A key it doesn't have, such
             as an ``answer``, is refused, so a row written wrong fails when it is read.
         waiting_id: The question it declines, as the run's ``waiting`` lists it.
-        reason: Why the person declined, as ``run.with_decline`` keeps it; ``None`` for no reason given.
+        reason: Why the person declined, as ``run.decline`` keeps it; ``None`` for no reason given.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -220,6 +220,8 @@ class RunState(BaseModel):
         progress: ``run.progress`` of the run in the row: how many calls of each node have an outcome, and how many
             there will be. ``None`` for a row conductor 2.x saved, which has it elsewhere, until the run's next
             checkpoint, stop or answer.
+        max_items: The last item limit ``Worker.resume`` gave the run, which each resume call goes on with; ``None`` for
+            no limit. With no such key, the run keeps the limit it was saved with.
     """
 
     status: RunStatus
@@ -229,6 +231,7 @@ class RunState(BaseModel):
     cancel_asked: bool
     cancel_reason: str | None = None
     progress: RunProgress | None = None
+    max_items: int | None | MISSING = MISSING
 
     @classmethod
     def new(cls, progress: RunProgress) -> RunState:
@@ -264,6 +267,10 @@ class RunState(BaseModel):
         """This state with the run running again, for a worker to resume."""
         return self.model_copy(update={"status": "running", "cause": None})
 
+    def with_max_items(self, max_items: int | None) -> RunState:
+        """This state with a new item limit for the run to go on with."""
+        return self.model_copy(update={"max_items": max_items})
+
     def with_progress(self, progress: RunProgress) -> RunState:
         """This state beside a row's new ``run``, whose progress is ``progress``."""
         return self.model_copy(update={"progress": progress})
@@ -278,7 +285,7 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons as ``run.with_decline`` keeps them. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons as ``run.decline`` keeps them. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
@@ -480,7 +487,7 @@ class RunState(BaseModel):
         if given is None:
             outcome, progress = _NOTHING_WAITING, _with_nothing_waiting(self.progress)
         else:
-            shown = given.with_cancel() if status == "cancelled" else given
+            shown = given.cancel() if status == "cancelled" else given
             outcome, progress = outcome_of(shown, status), shown.progress
             saved = given.to_json() if taken else saved
         state = self.model_copy(
@@ -532,9 +539,9 @@ def _given_to(
     for reply in replies:
         try:
             given = (
-                given.with_decline(reply.waiting_id, reason=reply.reason)
+                given.decline(reply.waiting_id, reason=reply.reason)
                 if isinstance(reply, QueuedDecline)
-                else given.with_answers(reply.waiting_id, reply.answer)
+                else given.answer(reply.waiting_id, reply.answer)
             )
         except InvalidCallError as error:
             refused[reply.waiting_id] = error.problems

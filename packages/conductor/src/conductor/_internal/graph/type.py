@@ -15,7 +15,7 @@ its own record declares. Its record is compiled once, on its own, and none of it
 An edge reads one of its outputs, like ``loud.result``, and never a node inside it.
 
 This module and ``run/`` need each other. ``run/`` sits above this package and imports it when it loads. So this
-module imports from ``run/`` only inside the methods that need it (such as ``with_inputs``, ``_blueprint`` and
+module imports from ``run/`` only inside the methods that need it (such as ``run``, ``_blueprint`` and
 ``_codec``), and under ``TYPE_CHECKING`` for its annotations. The layer contract in ``pyproject.toml`` allows
 that. ``subgraphs.py``, which compiles a record, imports this module, so ``Graph.compile`` imports it inside its body.
 
@@ -72,13 +72,13 @@ from .node import (
 )
 from .schemas import GraphSchemas, type_written
 from .unfinished import Unfinished
-from .validator import InputsValidator, InstanceValidator, LimitsValidator
+from .validator import InputsValidator, InstanceValidator
 
 if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
     from threading import Event as ThreadEvent
 
-    from conductor._internal.run import Event, Run, RunBlueprint, RunCodec
+    from conductor._internal.run import Event, Run, RunBlueprint, RunCodec, RunProgress
 
 
 @runtime_checkable
@@ -212,7 +212,7 @@ class Graph(Generic[C]):
             graph.run_sync({name: typed[name] for name in fields if name in typed}, up_to=["answer"])
 
         They are the graph inputs that the named nodes and every node they read take, one with a default too. A value
-        for each that is ``required`` is enough for ``with_inputs(..., up_to=)``. What only a node switched off takes
+        for each that is ``required`` is enough for ``Run(graph, inputs, up_to=...)``. What only a node switched off takes
         isn't here, except for the series it runs per item of. Nor is what only a part of a subgraph takes that no
         named node reads.
 
@@ -404,7 +404,7 @@ class Graph(Generic[C]):
                 version=node_record.version,
                 deprecated=deprecated,
                 found=True,
-                per_item_of=innermost_series(compiled_node.loops, self._nodes),
+                loops_over=innermost_series(compiled_node.loops, self._nodes),
                 inputs={
                     name: NodeInputDescription(
                         port=node_input.port.description,
@@ -466,14 +466,14 @@ class Graph(Generic[C]):
 
         Args:
             cls: The class to find. A subclass counts, as with ``isinstance``.
-            inputs: The graph inputs a caller gives a run, checked as ``graph.with_inputs`` checks them. Leave it
+            inputs: The graph inputs a caller gives a run, checked as ``Run`` checks them. Leave it
                 out to read the graph's defaults alone.
 
         Returns:
             Each place, as a tuple of names, and a value found there.
 
         Raises:
-            InvalidCallError: Only with ``inputs``, as ``graph.with_inputs`` raises it: the graph's problems, or
+            InvalidCallError: Only with ``inputs``, as ``Run`` raises it: the graph's problems, or
                 every fault in the inputs.
         """
         if inputs is None:
@@ -683,16 +683,16 @@ class Graph(Generic[C]):
         """Turns the answers a host queues for a run of this graph into the JSON data the run will be given.
 
         A server can't give a running run an answer, so it queues it as JSON until the run stops. Each answer
-        becomes the JSON data ``run.with_answers`` reads it from: a ``date`` its ISO text, a dataclass or a model a
+        becomes the JSON data ``run.answer`` reads it from: a ``date`` its ISO text, a dataclass or a model a
         mapping of its fields, and a table its columns, each with the type of its cells. The node a waiting id names is looked up in
         the graph, whether its call waits yet or not, and ``SKIPPED`` is read as the run reads it: a branch not
         chosen is left out, and ``SKIPPED`` on an output that isn't a branch is refused at its question. So a
         queued answer reads back as the answer itself. What JSON can't write is refused as a whole, since the
-        call's question isn't read here (``run.with_answers`` refuses the same value at its question). What depends
+        call's question isn't read here (``run.answer`` refuses the same value at its question). What depends
         on the question, such as an answer of the wrong type, is checked when the run is given the data.
 
         Args:
-            answers: Answers by waiting id, as ``run.with_answers`` takes them.
+            answers: Answers by waiting id, as ``run.answer`` takes them.
 
         Returns:
             The answers by waiting id, as the run is to be given them. For example ``{"approve~3fa2c0d1":
@@ -702,7 +702,7 @@ class Graph(Generic[C]):
             InvalidCallError: The graph's own problems, if it has any, before any answer is read. Then
                 ``invalid_argument`` if a waiting id isn't text, with every such key in ``ctx.errors``. Else every
                 refusal at once, each at ``("answers", waiting_id)`` or a question in it: ``SKIPPED`` on an output that isn't a branch,
-                refused as ``run.with_answers`` refuses it, and ``invalid_answer`` for an answer JSON can't write,
+                refused as ``run.answer`` refuses it, and ``invalid_answer`` for an answer JSON can't write,
                 such as a ``str`` with a lone surrogate, or a table its question's type refuses. An id that names no node of the graph has its
                 answer written as JSON as it is, and the run refuses it as ``not_waiting``.
         """
@@ -731,58 +731,6 @@ class Graph(Generic[C]):
             raise InvalidCallError(problems)
         return queued
 
-    def with_inputs(
-        self,
-        inputs: Mapping[str, object] = MappingProxyType({}),
-        *,
-        max_items: int | None = None,
-        previous: Run[Any] | None = None,
-        forget: Collection[str] = (),
-        up_to: Collection[str] | None = None,
-    ) -> Run[C]:
-        """Returns a run with the caller's inputs checked, but not started. ``run.resume()`` starts it.
-
-        ``up_to=["answer"]`` says how far the run is to go now, so only what the node ``answer`` needs is asked for. The
-        graph may have problems elsewhere, and an input that only other nodes take may be missing. The run doesn't keep
-        ``up_to``: say it again where the run goes on, as in ``run.resume(up_to=["answer"])``.
-
-        Args:
-            inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
-            max_items: The most items any one ``Series`` that a node loops over may have. Past that, the run stops.
-            previous: An earlier run of this graph, or of an older version of it, to reuse work from, as
-                ``run.again`` does. Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't
-                called again where it gets the same arguments it got there, as long as its id, version, code, ports
-                and loops are the same. So after an edit, only the nodes the edit changed, and what they feed, run
-                again.
-            forget: The ids of the nodes whose outcomes in ``previous`` aren't reused, as a list, a tuple or a set.
-                They are called again though nothing changed, such as to check access again. A subgraph node's id means
-                every node inside it, and ``"round/notes"``, a path as in ``run.progress.nodes``, only the node
-                ``notes`` inside ``round``. A node downstream that then gets the same arguments as before is still
-                reused. Without ``previous`` there is nothing to forget, and only the ids are checked.
-            up_to: The ids of the nodes the run is to go up to, as ``run.resume`` takes them. ``None`` means all of the
-                graph, which must then have no problems and a value for every required input.
-
-        Returns:
-            The run, with the status ``ready``.
-
-        Raises:
-            InvalidCallError: The graph has problems, or with ``up_to``, those nodes or the ones they read do. Or
-                ``max_items`` isn't a whole number of at least 1 (``invalid_limit``). Or ``inputs`` isn't a
-                mapping, or ``forget`` or ``up_to`` a list of ids (``invalid_argument``), or names a node this graph doesn't have
-                (``node_not_in_graph``). Or an input is missing, unknown or not of its type. Every fault in the inputs
-                is listed.
-        """
-        from conductor._internal.run import HowFar, NodeIdsValidator, make_run
-
-        how_far = HowFar(self, up_to, function="graph.with_inputs")
-        how_far.check_problems()
-        limits = LimitsValidator()({"max_items": max_items})
-        forgotten = NodeIdsValidator(
-            self._blueprint.nodes, function="graph.with_inputs", argument="forget"
-        )(forget)
-        given = self._inputs_validator(inputs, needs=how_far.needs)
-        return make_run(self, given, limits["max_items"], previous, forgotten)
-
     async def run(
         self,
         inputs: Mapping[str, object] = MappingProxyType({}),
@@ -800,15 +748,13 @@ class Graph(Generic[C]):
         It is awaited: ``run = await graph.run(inputs, context=...)``. In plain code, such as a script or a test,
         ``graph.run_sync(...)`` does the same.
 
-        It is ``graph.with_inputs(...)`` and then ``await run.resume(...)``, and takes every argument of both.
+        It is ``Run(graph, inputs, ...)`` and then ``await run.resume(...)``, and takes every argument of both.
         """
-        from conductor._internal.run import HowFar
+        from conductor._internal.run import HowFar, Run
 
         # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
-        run = self.with_inputs(
-            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
-        )
+        up_to = HowFar(self, up_to, function="Run").up_to
+        run = Run(self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to)
         return await run.resume(
             context=context,
             timeout=timeout,
@@ -830,15 +776,15 @@ class Graph(Generic[C]):
     ) -> Run[C]:
         """Does what ``run`` does, called plainly: ``run = graph.run_sync(inputs, context=...)``.
 
-        It is for a script, a test or a notebook: ``graph.with_inputs(...)`` and then ``run.resume_sync(...)``, which says
+        It is for a script, a test or a notebook: ``Run(graph, inputs, ...)`` and then ``run.resume_sync(...)``, which says
         which event loop an ``async def`` node is called on then.
         """
-        from conductor._internal.run import HowFar
+        from conductor._internal.run import HowFar, Run
 
         # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
-        return self.with_inputs(
-            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
+        up_to = HowFar(self, up_to, function="Run").up_to
+        return Run(
+            self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
         ).resume_sync(
             context=context,
             timeout=timeout,
@@ -862,16 +808,16 @@ class Graph(Generic[C]):
     ) -> AsyncGenerator[Event]:
         """Runs the graph with these inputs, and yields an event for each thing that happens.
 
-        Use it as ``async for event in graph.stream({"text": "a"}): ...``. It is ``graph.with_inputs(...)`` and then
+        Use it as ``async for event in graph.stream({"text": "a"}): ...``. It is ``Run(graph, inputs, ...)`` and then
         ``run.stream(...)``, and takes every argument of both. What either refuses is raised at this call, before any
         event.
         """
-        from conductor._internal.run import HowFar
+        from conductor._internal.run import HowFar, Run
 
         # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
-        return self.with_inputs(
-            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
+        up_to = HowFar(self, up_to, function="Run").up_to
+        return Run(
+            self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
         ).stream(
             context=context,
             timeout=timeout,
@@ -880,6 +826,53 @@ class Graph(Generic[C]):
             hand_back=hand_back,
             checkpoint_every=checkpoint_every,
         )
+
+    async def estimate(
+        self,
+        inputs: Mapping[str, object] = MappingProxyType({}),
+        *,
+        max_items: int | None = None,
+        previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
+        timeout: float | None = None,
+        up_to: Collection[str] | None = None,
+    ) -> RunProgress:
+        """Says how many calls a run with these inputs would make, by calling only the nodes that cost nothing.
+
+        It is awaited: ``progress = await graph.estimate(inputs)``. In plain code, ``graph.estimate_sync(...)`` does the
+        same. Say only ``files`` costs nothing in ``files -> summarize``. Then
+        ``await graph.estimate({"names": ["a.pdf", "b.pdf"]})`` calls only ``files``, and ``nodes["summarize"].total``
+        is 2.
+
+        It is ``Run(graph, inputs, ...)`` and then ``await run.estimate(...)``, and takes every argument of both. Give it
+        what ``graph.run`` will get, and it counts that run: with ``previous``, a call the run would reuse counts as
+        finished, and past ``max_items`` it stops as the run would. It takes no context, since a node that takes one
+        can't cost nothing.
+        """
+        from conductor._internal.run import HowFar, Run
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="Run").up_to
+        run = Run(self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to)
+        return await run.estimate(timeout=timeout, up_to=up_to)
+
+    def estimate_sync(
+        self,
+        inputs: Mapping[str, object] = MappingProxyType({}),
+        *,
+        max_items: int | None = None,
+        previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
+        timeout: float | None = None,
+        up_to: Collection[str] | None = None,
+    ) -> RunProgress:
+        """Does what ``estimate`` does, called plainly: ``graph.estimate_sync(inputs).nodes["summarize"].total``."""
+        from conductor._internal.run import HowFar, Run
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="Run").up_to
+        run = Run(self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to)
+        return run.estimate_sync(timeout=timeout, up_to=up_to)
 
 
 def _found_in[V](

@@ -41,6 +41,7 @@ from conductor import (
     NodeError,
     NodeRegistry,
     Problem,
+    Run,
     RunError,
     Series,
     Table,
@@ -435,9 +436,9 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
 @pytest.mark.parametrize(
     "refuse",
     [
-        lambda run, text: run.with_decline(text),
-        lambda run, text: run.with_answers(text, True),
-        lambda run, text: run.with_answers({text: True}),
+        lambda run, text: run.decline(text),
+        lambda run, text: run.answer(text, True),
+        lambda run, text: run.answer({text: True}),
         lambda run, text: run.graph.answers_as_json({text: text}),
         lambda run, text: run.graph.run_sync({text: 1}),
         lambda run, text: run.again_sync({text: 1}),
@@ -447,9 +448,9 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
         lambda run, text: make_graph(raised, edges=[(text, "raised.text")]),
     ],
     ids=[
-        "with_decline",
-        "with_answers",
-        "with_answers-many",
+        "decline",
+        "answer",
+        "answer-many",
         "answers_as_json",
         "run",
         "again",
@@ -530,7 +531,7 @@ def test_the_union_reads_an_event_back_by_its_type():
                 "finished": 1,
                 "waiting": 0,
                 "skipped": 0,
-                "none_input": 0,
+                "left_out": 0,
                 "known": 1,
                 "total": None,
             },
@@ -539,7 +540,7 @@ def test_the_union_reads_an_event_back_by_its_type():
 
     assert progress == NodeProgress(
         loc=("a",),
-        count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=None),
+        count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=None),
     )
 
 
@@ -580,9 +581,7 @@ def _streamed_events() -> list[Any]:
     async def stream() -> list[Any]:
         return [
             event
-            async for event in graph.with_inputs({"f_x": 1.0, "s_x": 1.0}).stream(
-                checkpoint_every=1e-9
-            )
+            async for event in Run(graph, {"f_x": 1.0, "s_x": 1.0}).stream(checkpoint_every=1e-9)
         ]
 
     return asyncio.run(stream())
@@ -614,7 +613,7 @@ def _every_event() -> list[Any]:
         RunStart(waiting=(waiting,)),
         NodeProgress(
             loc=("n",),
-            count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=None),
+            count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=None),
         ),
         NodeEmitted(loc=("n",), call=("n", 0), event={"page": 1, "of": [1.5, None]}),
         NodeFailed(loc=("n",), cause=cause),
@@ -645,7 +644,7 @@ def test_a_node_complete_of_a_frame_with_floats_that_are_not_finite_is_a_small_s
             "finished": 1,
             "waiting": 0,
             "skipped": 0,
-            "none_input": 0,
+            "left_out": 0,
             "known": 1,
             "total": 1,
         },
