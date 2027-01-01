@@ -1166,17 +1166,17 @@ async for event in ticking.stream({"text": ten_lines}, checkpoint_every=0.05):
     kinds.append(event.type)
     if event.type == "run_checkpoint":
         last = event.run
-print("run_checkpoint" in kinds, kinds[-1], last.status)
+print("run_checkpoint" in kinds, kinds[-1])
 saved = last.to_json()                 # what a host stores
 print(Run.from_json(saved, ticking).resume_sync().status)</pre>
-<pre class="out">True run_end running
+<pre class="out">True run_end
 complete</pre>
       <p class="small">How many checkpoints come, and how far the last one is, depends on the machine. Whichever it is, the run read back goes on to the end.</p>
     </div>
     <div class="stack">
       <h3 id="checkpoint">What a checkpoint is</h3>
       <p class="muted">With <code>checkpoint_every</code>, the scheduler hands the host a copy of the run once an outcome was recorded since the last copy and at least that many seconds have passed since the host took it, or since the stream started, also while a long call runs; with <code>0</code>, after every outcome. The host takes a copy when it asks for the event after it, so a slow save gives fewer copies. One more copy comes when the run stops with calls still on pool threads, before those calls are back.</p>
-      <p class="muted">Read back, a running copy's status is what its outcomes say. If the process dies, a resume of the last saved copy makes only the calls that copy has no outcome for.</p>
+      <p class="muted">A copy is <code>running</code>, or <code>complete</code> once every call is done. Read back, a running copy's status is what its outcomes say. If the process dies, a resume of the last saved copy makes only the calls that copy has no outcome for.</p>
       <p class="muted"><code>max_items</code>, <code>timeout</code> and <code>checkpoint_every</code> are checked at the call, before anything runs. A wrong one is refused, and <code>True</code> isn't a number of seconds:</p>
 <pre data-lang="py">for limits in ({"max_items": 0}, {"timeout": True}):
     try:

@@ -8,7 +8,8 @@ is left to call.
 The rest comes from how the last ``resume()`` ended, which the run stores beside its outcomes. A resume can end
 early in three ways: a call failed (``failed``), a series had more items than the limit (``stopped``), or the
 timeout passed (``timed_out``). The next ``resume()`` goes on from there. A copy of the run made while a resume is
-still going is ``running``. That copy only exists in memory, and a saved run never says ``running``.
+still going is ``running``, unless every call has an outcome. That copy only exists in memory, and a saved run never
+says ``running``.
 
 The run stores in the same place that it was ended for good before it was complete: the host cancelled it
 (``cancelled``), or a person declined to answer (``declined``). Nothing more is called, and nothing waits.
@@ -226,17 +227,17 @@ def status_of(outcomes: RunOutcomes, last_resume: LastResume) -> tuple[RunStatus
 
     ``last_resume`` is how the run's last ``resume()`` left it.
 
-    The checks go in this order. A copy made while a resume is still going is ``running``. A run whose every
-    function node is complete is ``complete``, however the last resume ended, unless its graph has a problem or an input
-    is missing. Then a run the last resume ended
+    The checks go in this order. A run whose every function node is complete is ``complete``, however the last resume
+    ended, unless its graph has a problem or an input is missing. A copy made while a resume is still going, or a run
+    handed back, is ``running``. Then a run the last resume ended
     early has that status and its cause. Otherwise the run is ``waiting`` when a call waits for a person, and
     ``ready`` when none does.
     """
-    if last_resume == "running":
-        return "running", None
     counts = [call_count(outcomes, node) for node in outcomes.blueprint.function_nodes.values()]
     if all(is_complete(count) for count in counts) and not outcomes.is_unfinished:
         return "complete", None
+    if last_resume == "running":
+        return "running", None
     if last_resume is not None:
         return last_resume.status, cause_of(last_resume, outcomes)
     if any(count.waiting for count in counts):

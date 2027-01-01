@@ -189,7 +189,7 @@ class Run(Generic[C]):
         ``ready`` means a call is left to make, ``waiting`` that a call waits for a person, and ``complete`` that
         every call has an outcome. A run that a ``resume()`` ended early says how: ``failed``, ``stopped`` or
         ``timed_out``. A run ended for good before it was complete is ``cancelled``, or ``declined`` when a person ended
-        it with ``with_decline``. A copy made while a ``resume()`` is still going is ``running``. ``state.py`` has the
+        it with ``with_decline``. A copy made while a ``resume()`` is still going is ``running`` until every call is done. ``state.py`` has the
         whole rule.
         """
         return status_of(self._outcomes, self._last_resume)[0]
@@ -340,9 +340,9 @@ class Run(Generic[C]):
           it again. A ``threading.Event`` can go in the context too, so a slow node can check it from any thread.
         - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
           process. A host that shuts down does this. The calls going on are waited for and kept. The last event is
-          then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, the
-          run is handed back all the same, and the calls of ``async def`` nodes are cancelled, so it comes back sooner. Set
-          ``hand_back`` first then. The run doesn't save ``up_to``, so whoever goes on with it says it again.
+          then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``, unless every call is done by then. A
+          run that finds ``cancel`` set as well is handed back all the same, and the calls of ``async def`` nodes are
+          cancelled, so it comes back sooner. Set ``hand_back`` first then. The run doesn't save ``up_to``, so whoever goes on with it says it again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
           was recorded since the last and the seconds have passed, also while a long call runs. They count from when
           you ask for the event after the last one, so a slow save gives fewer checkpoints. Pass
@@ -602,10 +602,10 @@ class Run(Generic[C]):
             )
         # A run handed back is still running. It didn't end, and the host saves it to go on elsewhere.
         if emit is not None:
-            if stopped == "running":
+            status, cause = status_of(run._outcomes, run._last_resume)
+            if status == "running":
                 emit(with_run(RunCheckpoint(at=datetime.now(UTC)), run))
             else:
-                status, cause = status_of(run._outcomes, run._last_resume)
                 emit(with_run(RunEnd(at=datetime.now(UTC), status=status, cause=cause), run))
         return run
 

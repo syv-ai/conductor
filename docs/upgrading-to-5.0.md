@@ -200,7 +200,7 @@ A call you miss calls no node. Reading its result fails with `'coroutine' object
 
 ### A run asked to hand back and to cancel is handed back
 
-Only for a host that gives `run.stream()` both `cancel=` and `hand_back=`. **No error:** with both set, `cancel` won, and the run ended `cancelled`. Now the stream ends with a `run_checkpoint` whose run is `running`. So where a user's cancel and a shutdown can come together, look at your own `cancel` afterwards:
+Only for a host that gives `run.stream()` both `cancel=` and `hand_back=`. **No error:** with both set, `cancel` won, and the run ended `cancelled`. Now the stream ends with a `run_checkpoint` whose run is `running`, or with a `run_end` if every call was done by then. So where a user's cancel and a shutdown can come together, look at your own `cancel` afterwards:
 
 ```python
 from threading import Event as ThreadEvent
