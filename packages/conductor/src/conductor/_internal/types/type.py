@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import inspect
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
@@ -67,12 +68,15 @@ from conductor._internal.base import (
     WRITE_BY_NAME,
     JsonSchemaOfParts,
     annotated,
+    checks_named_by,
     checks_only_a_limit,
     enum_members,
+    field_checks,
     forget_built_hints,
     looked_up,
     parts_of,
     plain_json,
+    refused_by_pydantic,
     schemas_in,
     under_definitions,
     union_of,
@@ -108,7 +112,16 @@ from .hint import (
 )
 from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of
 from .json_schema import DescribedJsonSchema, takes_null
-from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
+from .param import (
+    CHOICES,
+    LIMITS,
+    SIZED,
+    Param,
+    as_written,
+    model_only_arguments,
+    not_taken,
+    split_hint,
+)
 from .rules import with_rules, with_strict_rules
 
 #: Generic classes whose arguments are each read as a ``Type`` too, so conductor's rules reach their items.
@@ -380,8 +393,7 @@ class Type:
         of rules. A ``Type`` conductor makes for itself, like ``UNTYPED``, a saved run's, or one whose type variable
         a graph filled in, is never asked.
 
-        A rule about the hint as its author wrote it, such as pydantic's ``Field(...)`` written where ``Param`` goes,
-        walks every hint inside it (``hint_parts``): a list's item, a ``TypedDict``'s field and a table's row, but not
+        A rule about the hint as its author wrote it, such as an alias in a ``Field(...)``, walks every hint inside it (``hint_parts``): a list's item, a ``TypedDict``'s field and a table's row, but not
         a field of a host's own model. The rules for a set, for bytes and for choices inside the type read the schema
         pydantic built (``_check_built``), which is what really checks and writes a value, so they reach inside a
         host's model too. The rules a type's own schema holds, its ``Param`` among them, reach as far as conductor
@@ -391,14 +403,14 @@ class Type:
         ``TypedDict``'s field (``param_limit_not_supported``).
 
         Raises:
-            NodeDeclarationError: Pydantic's ``Field(...)`` in the hint (``pydantic_field_in_hint``, or
-                ``pydantic_discriminator_in_hint`` with a discriminator), a ``Timezone`` (``timezone_in_hint``), a
-                ``Unit`` (``unit_in_hint``), a named predicate written as metadata (``predicate_alias_in_hint``),
+            NodeDeclarationError: A ``Field(...)`` in the hint with an argument for a model's field
+                (``field_argument_not_supported``), a ``Timezone`` (``timezone_in_hint``), a
+                ``Unit`` (``unit_in_hint``), a check that asks for a value to be converted (``lax_reading_in_hint``), a named predicate written as metadata (``predicate_alias_in_hint``),
                 a set anywhere (``type_not_supported_set``), a secret (``type_not_supported_secret``), an
                 ``ImportString`` (``type_not_supported_import_string``), a type that decodes its value
                 (``type_not_supported_decoding``), a ``Table`` whose row names no columns
                 (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
-                class with no ``@host_type`` (``type_not_named``), named values that don't read back
+                class that needs an ``@host_type`` (``type_not_named``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
                 ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
                 (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than
@@ -408,12 +420,17 @@ class Type:
         parts = list(hint_parts(self.hint))
         for part in parts:
             _check_written(part)
+        # Each is kept until all are checked, since a Type is built out of those inside it, and made anew once dropped.
+        inside = [Type(part) for part in parts if get_origin(part) in (*_KINDS, Annotated)]
         # a Series' or Table's own rule comes after what's written in the hint, which names the fault more closely
-        for part in parts:
-            if get_origin(part) in _KINDS:
-                Type(part)._check_own_arguments()
+        for one in inside:
+            if get_origin(one.hint) in _KINDS:
+                one._check_own_arguments()
+            # pydantic itself reads a TypedDict's field, so a check there that doesn't fit is found here
+            elif one._sets_a_check:
+                one.schema  # noqa: B018
         # each of these raises for a fault in what it builds: the schema, a Series of rows stored as a table, a
-        # part of the schema a node may not declare, the id of a class with no @host_type, named values that don't
+        # part of the schema a node may not declare, the id of a class that is no type as it is, named values that don't
         # read back, and choices that can't be read
         self.returned_schema  # noqa: B018
         _check_built(self.schema)
@@ -498,6 +515,12 @@ class Type:
         own = all(isinstance(option, type) and option in PYTHON_NAMES for option in options)
         return options if own and not self.limited else ()
 
+    @property
+    def _sets_a_check(self) -> bool:
+        """Whether the hint sets a limit or one of pydantic's own checks, which may not fit the type it is on."""
+        _, param, others = self._parts
+        return bool(param.limits) or any(map(checks_named_by, others))
+
     @functools.cached_property
     def limited(self) -> bool:
         """Whether a value of the right class may still be refused, because the hint has limits, choices or other
@@ -543,10 +566,10 @@ class Type:
 
         For example:
 
-        - a host's class has the id its ``@host_type`` declares, like ``money``.
+        - a host's class has the id its ``@host_type`` declares, like ``money``, or else its name, like ``Person``.
         - a union joins its members' ids: ``money | int``.
         - a generic has its class and arguments: ``list[int]``, or a bare ``list`` for ``list[Any]``.
-        - a ``Literal`` has the types of its values, and a ``TypedDict`` is ``row``.
+        - a ``Literal`` has the types of its values, and a ``TypedDict`` its fields, like ``{name: str}``.
         - ``Series`` and ``Table`` get their id from their own subclass, like ``Series[int]``.
         - a type alias has its own name, and a type variable the id of its bound, or ``Any``.
         """
@@ -568,7 +591,7 @@ class Type:
 
     @functools.cached_property
     def title(self) -> str:
-        """What a person sees for the type, made from the titles its classes declare."""
+        """What a person sees for the type, made from the titles of its classes."""
         return self._named[1]
 
     @functools.cached_property
@@ -652,14 +675,33 @@ class Type:
         # A model and a pydantic dataclass still write their fields by their own config, wherever they sit. A TypedDict
         # or a plain dataclass takes the config it sits in, as inside a list.
         forget_built_hints()  # pydantic builds a field of a host's class written as text
-        try:
+
+        def built(hint: Any) -> TypeAdapter[Any]:
             given: Any = (
-                TypeAliasType("Fields", read)
+                TypeAliasType("Fields", hint)
                 if len(options) == 1 and declares_fields(options[0])
-                else read
+                else hint
             )
-            adapter = TypeAdapter(given, config=JSON_CONFIG)
+            adapter: TypeAdapter[Any] = TypeAdapter(given, config=JSON_CONFIG)
             adapter.rebuild()  # raises for a name written as text that isn't defined, which pydantic waits for
+            return adapter
+
+        try:
+            # pydantic builds some checks and then refuses every value, as max_digits on an int. They are held to the
+            # type by the rule a Param's limits are, each by itself
+            for other in others:
+                checks = checks_named_by(other)
+                if checks and (
+                    unknown := not_taken(
+                        built(annotated(union_of(options), other)).core_schema, checks
+                    )
+                ):
+                    raise NodeDeclarationError(
+                        declaration_problems.param_limit_not_supported(
+                            unknown_limits=unknown, type=as_written(bare)
+                        )
+                    )
+            adapter = built(read)
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
             refused = shape_error(conductor_error("limit_value_invalid", str(error)))
@@ -685,23 +727,14 @@ class Type:
                 declaration_problems.type_not_supported(type=self.id, reason=str(missing))
             ) from None
         # a part that is no type, or a text that can't be read, may make pydantic raise anything
-        except Exception:
+        except Exception as error:
             _ = self.id  # a type that can't be named is refused for that first
             refuse_what_is_no_type(self.hint)
-            raise
-        # a StringConstraints that sets more than a pattern is pydantic's, and held to its type as a Param's limits are
-        for constraints in (other for other in others if isinstance(other, StringConstraints)):
-            given = [
-                f.name
-                for f in dataclasses.fields(constraints)
-                if getattr(constraints, f.name) is not None
-            ]
-            if unknown := not_taken(adapter.core_schema, given):
-                raise NodeDeclarationError(
-                    declaration_problems.param_limit_not_supported(
-                        unknown_limits=unknown, type=as_written(bare)
-                    )
-                )
+            if (reason := refused_by_pydantic(error)) is None:
+                raise
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(type=self.id, reason=reason)
+            ) from error
         return read, adapter
 
     @property
@@ -1114,18 +1147,24 @@ def _check_written(part: Any) -> None:
 
     ``check_declared`` calls it for every hint ``hint_parts`` finds, and an ``Annotated``'s metadata is found as a
     part of its own. Pydantic would build ``Timezone`` and ``Unit``, and a named predicate such as ``LowerCase``
-    written as metadata, and check nothing. Its ``Field(...)`` belongs on a model's field, and a ``Param`` goes in
-    a node's hint. A secret writes a mask as its JSON, an ``ImportString`` runs the code its value names, and a type
+    written as metadata, and check nothing. An alias or a default in a ``Field(...)`` means something only on a field of
+    a model. A secret writes a mask as its JSON, an ``ImportString`` runs the code its value names, and a type
     that decodes its value, such as ``Json[int]`` or ``Base64Bytes``, refuses the decoded value the next time it is
     checked.
 
     Raises:
         NodeDeclarationError: The kinds ``check_declared`` lists for each of these.
     """
-    if isinstance(part, FieldInfo):
-        if part.discriminator is not None:
-            raise NodeDeclarationError(declaration_problems.pydantic_discriminator_in_hint())
-        raise NodeDeclarationError(declaration_problems.pydantic_field_in_hint())
+    if isinstance(part, FieldInfo) and (arguments := model_only_arguments(part)):
+        raise NodeDeclarationError(
+            declaration_problems.field_argument_not_supported(arguments=arguments)
+        )
+    for check in field_checks(part) if isinstance(part, FieldInfo) else [part]:
+        for named in checks_named_by(check).items():
+            if named in _LAX:
+                raise NodeDeclarationError(
+                    declaration_problems.lax_reading_in_hint(argument=f"{named[0]}={named[1]}")
+                )
     if isinstance(part, Timezone):
         raise NodeDeclarationError(declaration_problems.timezone_in_hint())
     if isinstance(part, Unit):
@@ -1153,6 +1192,10 @@ def _check_written(part: Any) -> None:
         raise NodeDeclarationError(
             declaration_problems.type_not_supported_decoding(type=as_written(part))
         )
+
+
+#: The checks of pydantic's that ask for a value to be converted.
+_LAX = (("strict", False), ("coerce_numbers_to_str", True))
 
 
 def _marked(hint: Any, classes: tuple[type, ...]) -> bool:
@@ -1726,6 +1769,14 @@ def _check_is_type(hint: Any) -> None:
         raise NodeDeclarationError(
             declaration_problems.type_not_supported(type=repr(hint), reason="it is no type")
         )
+    # pydantic calls the hook of a type on the class, and that of metadata, such as a Param, on an instance of it
+    if inspect.isfunction(inspect.getattr_static(hint, "__get_pydantic_core_schema__", None)):
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported(
+                type=as_written(hint),
+                reason="it is metadata, which goes beside a type in Annotated, and no type",
+            )
+        )
 
 
 #: The codes of a part that is no type, and of one written as text that can't be read.
@@ -1804,13 +1855,13 @@ def _row_name(row: Any, enclosing: tuple[Any, ...]) -> str:
 
 
 def _host_name(cls: type) -> tuple[str, str]:
-    """Returns the id and title a host's class declared with ``@host_type``.
+    """Returns the id and title of a host's class (``declaration_of``).
 
-    For a generic pydantic model ``Box``, pydantic makes a class ``Box[int]``. Its id is ``box[int]``, and its
+    For a generic pydantic model ``Box``, pydantic makes a class ``Box[int]``. Its id is ``Box[int]``, and its
     title is ``Box``'s.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` if the class has no declaration.
+        NodeDeclarationError: The class is no type as it is, for a reason ``declaration_of`` lists.
     """
     generic = vars(cls).get("__pydantic_generic_metadata__")
     if generic is not None and generic["origin"] is not None:

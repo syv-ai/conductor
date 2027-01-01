@@ -18,15 +18,29 @@ from conductor import Graph, NodeRegistry, make_graph
 registry = NodeRegistry()
 
 
-@registry.node("shout", title="Shout", description="Writes a text in capitals.")
+@registry.node("shout")
 def shout(text: str) -> str:
+    """Writes a text in capitals."""
     return text.upper() + "!"
 
 
 print(shout("hello"))  # HELLO!
 ```
 
-The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id. The `title` and `description` are what a person reads in an editor, and both are required. A docstring is for developers, and a person never sees it.
+The node is still your function, so you can call it, and that is its unit test. The registry is the set of nodes that graphs may use. `"shout"` is the node's id, which a stored graph names it by.
+
+In an editor, a person reads the node's title and description. The title is the id written out, here "Shout", and the description is the first paragraph of the docstring, up to its first blank line, so a person never reads an `Args:` after that. Write `title=` and `description=` on the decorator where a person should read something else, as when the docstring is written for developers. Do so too if you run Python with `-OO`, which takes docstrings away:
+
+```python
+@registry.node("fetch-page", title="Get a web page", description="Gets the text of a web page.")
+def fetch_page(url: str) -> str:
+    """Fetches ``url`` with the shared client. A redirect is followed once."""
+    return f"the text of {url}"
+
+
+print(registry["shout"].title, "-", registry["shout"].description)            # Shout - Writes a text in capitals.
+print(registry["fetch-page"].title, "-", registry["fetch-page"].description)  # Get a web page - Gets the text of a web page.
+```
 
 To run the node, put it in a graph:
 
@@ -45,8 +59,9 @@ Nothing in the graph gives `text` a value, so `text` becomes an input of the gra
 Give `make_graph` two nodes and it wires them in a row. Each node takes its input from the output of the node before it:
 
 ```python
-@registry.node("count-letters", title="Count letters", description="Counts the letters in a text.")
+@registry.node("count-letters")
 def count_letters(text: str) -> int:
+    """Counts the letters in a text."""
     return sum(char.isalpha() for char in text)
 
 
@@ -86,8 +101,9 @@ from conductor import Param
 text_nodes = NodeRegistry(category="text", tags=["acme"])
 
 
-@text_nodes.node("repeat", title="Repeat", description="Repeats a text.", extra={"docs_url": "https://example.com/repeat"})
+@text_nodes.node("repeat", extra={"docs_url": "https://example.com/repeat"})
 def repeat(text: str, times: Annotated[int, Param(title="Times", ge=1, le=10)] = 2) -> str:
+    """Repeats a text."""
     return text * times
 
 
@@ -109,7 +125,7 @@ If the host already has a node with one of your ids, `add_subregistry` raises. `
 
 An editor shows each input with a label and a control. You describe them with `Param`, inside `Annotated`, as `times` does above:
 
-- `title` and `description` are what a person reads. Without a title, the title is `None`: conductor never makes one up from the parameter's name.
+- `title` and `description` are what a person reads. Without a title, the title is `None`, and an editor shows the parameter's name.
 - `widget` is the control to edit the value with. [Widgets](#widgets) below lists them.
 - `ge`, `le`, `max_length`, `pattern` and pydantic's other limits say which values are allowed.
 
@@ -130,7 +146,7 @@ for problem in graph.problems:
 
 Compiling doesn't raise for a fault like this. It reports it in `graph.problems`, which is where every fault in a graph is found. `make_graph(repeat, constants={"repeat.times": 20})` gives the same problem.
 
-Write limits with `Param`, not with pydantic's `Field(...)`. Conductor refuses a `Field` in a node's type hint, and tells you the `Param` to write instead. Types that carry their own limits, such as `PositiveInt`, work as they are. `Param`s can be stacked, as when you wrap an alias again, and the later one wins. The details are in `python -m conductor.about the-node-contract` and `python -m conductor.about types`.
+Pydantic's `Field` works here too: `Annotated[int, Field(title="Times", ge=1, le=10)]` is the same as the `Param` above. `Param` has what `Field` lacks: `widget`, `choices` and `constant_only`. Write either one in the hint, never as the default: `times: int = Field(ge=1)` is refused, since a call of your function without `times` would get the `Field`. An argument an input doesn't take, such as `alias` or `examples`, is refused too. Types that carry their own limits, such as `PositiveInt`, work as they are. `Param`s can be stacked, as when you wrap an alias again, and the later one wins. The details are in `python -m conductor.about the-node-contract` and `python -m conductor.about types`.
 
 ### Settings fixed when the graph is drawn
 
@@ -140,8 +156,9 @@ Some inputs are settings. The graph's author picks a value when they draw the gr
 from conductor import node
 
 
-@node("cut", title="Cut", description="Keeps the first letters of a text.")
+@node("cut")
 def cut(text: str, keep: Annotated[int, Param(title="Letters kept", constant_only=True)] = 3) -> str:
+    """Keeps the first letters of a text."""
     return text[:keep]
 
 
@@ -163,13 +180,14 @@ from conductor import Choice
 from conductor.widgets import Dropdown, Textarea
 
 
-@node("translate", title="Translate", description="Translates a text.")
+@node("translate")
 def translate(
     text: Annotated[str, Param(title="Text", widget=Textarea())],
     language: Annotated[
         str, Param(title="Language", choices=[Choice("da", "Danish"), Choice("en", "English")], widget=Dropdown())
     ] = "en",
 ) -> str:
+    """Translates a text."""
     return f"[{language}] {text}"
 
 
@@ -204,33 +222,54 @@ Its fields are sent as JSON. One pydantic can't write, such as a client object, 
 
 An input or an output can have any type pydantic can check and write as JSON: `str`, `int`, `float`, `bool`, `date`, `bytes`, a pydantic model, a dataclass. A date is given as its ISO text, `"2026-01-02"`, and never as a number: `"20260102"` is refused. JSON has no bytes, so a caller sends a file's contents as base64 text, standard or URL-safe, and a saved run keeps them URL-safe: read those with `base64.urlsafe_b64decode`, since `b64decode` silently drops `-` and `_`. A pydantic model with a `bytes` field builds its `model_config` from `conductor.JSON_CONFIG`, as `ConfigDict(**JSON_CONFIG, ...)`.
 
-A pydantic model is the usual way to pass a value with fields of your own. Declare it with `@host_type`, which gives it an id that editors know it by and a title that a person reads:
+A pydantic model is the usual way to pass a value with fields of your own. Write the class, and it is a type:
 
 ```python
-from pydantic import BaseModel, ConfigDict
-
-from conductor import host_type
+from pydantic import BaseModel
 
 
-@host_type("address", title="Address")
 class Address(BaseModel):
-    model_config = ConfigDict(frozen=True)
     street: str
     city: str
 
 
-@registry.node("city", title="City", description="Picks the city out of an address.")
+@registry.node("city")
 def city(address: Address) -> str:
+    """Picks the city out of an address."""
     return address.city
 
 
 print(city(Address(street="Nørregade 1", city="Aarhus")))  # Aarhus
-print(city.describe().inputs[0].type)                       # address
+print(city.describe().inputs[0].type)                       # Address
 ```
 
-Conductor checks the declaration as soon as the class is defined, so a mistake fails at import. If you forget `@host_type`, the node that uses the class fails with `type_not_named`, and the message gives the line to paste. A class inside a list or a dict needs the declaration too, and so does a subclass. Put `@host_type` above `@dataclass` when there is one. A model or dataclass is frozen, `model_config = ConfigDict(frozen=True)` or `@dataclass(frozen=True)`, or it is refused (`type_not_frozen`), since a node never changes a value it is given. It makes a new one with `dataclasses.replace` or `model_copy(update=...)`. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`.
+The same goes for a dataclass and an enum, and for a class from a library. An editor knows the type by the class's name, and a person reads the name written out: `DeliveryAddress` is titled "Delivery address". A node never changes a value it is given, of any type, since every node that reads it gets the same object. It makes a new one with `model_copy(update=...)` or `dataclasses.replace`.
 
-Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. A library's class, such as one from pydantic-extra-types, needs a declaration. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
+Name the class you return, or a union with a discriminator: a saved run keeps what the port's type writes as JSON, so a subclass comes back as its parent, and a private attribute or an excluded field is gone. A model must also read back its own JSON, which one with a computed field and `extra="forbid"` can't. A model or a dataclass with no fields says nothing of its values, so it needs an `@host_type`.
+
+`@host_type` gives a class another id and title. Use it when a person should read other words, when two of your classes have one name, or when stored graphs name the type and the class may be renamed later:
+
+```python
+from conductor import host_type
+
+
+@host_type("invoice", title="Invoice from a supplier")
+class SupplierInvoice(BaseModel):
+    amount: int
+
+
+@registry.node("amount-of")
+def amount_of(invoice: SupplierInvoice) -> int:
+    """Reads the amount of an invoice."""
+    return invoice.amount
+
+
+print(amount_of.describe().inputs[0].type)  # invoice
+```
+
+Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class once, before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
+
+Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 
 A host may show nodes, types and categories [in its own words](OVERVIEW.md#in-your-own-words), as in another language.
 
@@ -255,8 +294,7 @@ from dataclasses import dataclass
 storage: dict[str, bytes] = {}  # stands in for your storage
 
 
-@host_type("photo", title="Photo")
-@dataclass(frozen=True)
+@dataclass
 class Photo:
     key: str
 
@@ -267,8 +305,9 @@ def store_photo(data: bytes) -> Photo:
     return Photo(key)
 
 
-@registry.node("mirror", title="Mirror", description="Mirrors a photo.")
+@registry.node("mirror")
 def mirror(photo: Photo) -> Photo:
+    """Mirrors a photo."""
     return store_photo(storage[photo.key][::-1])
 
 
@@ -280,7 +319,7 @@ The key is made from the photo's content, so a photo that changes gets a new key
 
 ### A table
 
-A `TypedDict` names a table's columns, and needs no `@host_type`. To your function, the table is a `polars.DataFrame`:
+A `TypedDict` names a table's columns. To your function, the table is a `polars.DataFrame`:
 
 ```python
 import io
@@ -296,13 +335,15 @@ class Contact(TypedDict):
     email: str | None
 
 
-@registry.node("contacts", title="Contacts", description="Reads contacts from a CSV text.")
+@registry.node("contacts")
 def contacts(csv: str) -> Table[Contact]:
+    """Reads contacts from a CSV text."""
     return pl.read_csv(io.StringIO(csv))
 
 
-@registry.node("reachable", title="Reachable", description="Keeps the contacts that have an email.")
+@registry.node("reachable")
 def reachable(contacts: Table[Contact]) -> Table[Contact]:
+    """Keeps the contacts that have an email."""
     return contacts.filter(pl.col("email").is_not_null())
 
 
@@ -318,7 +359,7 @@ A node that passes on columns it doesn't know declares a bare `Table`. A node ma
 
 ### A text or a number of your own
 
-A subclass of `str`, `int` or another builtin needs only `@host_type`:
+A subclass of `str`, `int` or another builtin needs an `@host_type`, which also says that it is checked as the builtin:
 
 ```python
 @host_type("email", title="Email")
@@ -326,8 +367,9 @@ class Email(str):
     pass
 
 
-@node("domain", title="Domain", description="Gives the part of an email after the @.")
+@node("domain")
 def domain(email: Annotated[Email, Param(max_length=254)]) -> str:
+    """Gives the part of an email after the @."""
     return email.partition("@")[2]
 
 
@@ -345,25 +387,25 @@ An edge joins an output to an input of the same class, or of a parent class. A `
 from pydantic import ConfigDict
 
 
-@host_type("celsius", title="Celsius")
 class Celsius(BaseModel):
-    model_config = ConfigDict(frozen=True)
     degrees: float
 
 
 @host_type("temperature", title="Temperature", accepts=[Celsius])
 class Temperature(BaseModel):
-    model_config = ConfigDict(frozen=True, from_attributes=True)  # from_attributes reads a Celsius by its attributes
+    model_config = ConfigDict(from_attributes=True)  # from_attributes reads a Celsius by its attributes
     degrees: float
 
 
-@registry.node("measure", title="Measure", description="Measures the temperature.")
+@registry.node("measure")
 def measure() -> Celsius:
+    """Measures the temperature."""
     return Celsius(degrees=21.5)
 
 
-@registry.node("report", title="Report", description="Says how warm it is.")
+@registry.node("report")
 def report(temperature: Temperature) -> str:
+    """Says how warm it is."""
     return f"{temperature.degrees} degrees"
 
 
@@ -382,25 +424,28 @@ from dataclasses import dataclass
 from conductor import Series
 
 
-@dataclass(frozen=True)
+@dataclass
 class Letter:
     sender: str
     lines: Series[str]
 
 
-@registry.node("open", title="Open", description="Reads a letter: who sent it, and its lines.")
+@registry.node("open")
 def open_letter(text: str) -> Letter:
+    """Reads a letter: who sent it, and its lines."""
     sender, *lines = text.splitlines()
     return Letter(sender=sender, lines=lines)
 
 
-@registry.node("tag", title="Tag", description="Puts the sender in front of a line.")
+@registry.node("tag")
 def tag(line: str, sender: str) -> str:
+    """Puts the sender in front of a line."""
     return f"{sender}: {line}"
 
 
-@registry.node("count", title="Count", description="Counts the texts it is given.")
+@registry.node("count")
 def count(texts: Series[str]) -> int:
+    """Counts the texts it is given."""
     return len(texts)
 
 
@@ -410,7 +455,7 @@ print(run.results["tag"]["result"])  # ['Ida: hello', 'Ida: see you']
 print(run.outputs)                   # {'result': 2}
 ```
 
-`open` returns a frozen dataclass, which gives it two outputs, `sender` and `lines`. [Several outputs](#several-outputs-and-branches) says more about that. Here is what happened:
+`open` returns a dataclass, which gives it two outputs, `sender` and `lines`. [Several outputs](#several-outputs-and-branches) says more about that. Here is what happened:
 
 - `open.lines` is a `Series`, and `tag` takes one line, so `tag` ran once per line, one line at a time. To call it for several at once, give it a [`concurrency`](#several-calls-at-once). Every node after `tag` would run once per line too.
 - `count` takes a `Series`, so it collects the lines. It ran once, with all the tagged lines as a list, in order.
@@ -430,8 +475,9 @@ from conductor_nodes.series import collect
 registry.add(collect)
 
 
-@registry.node("compare", title="Compare", description="Says how many texts a line is compared with.")
+@registry.node("compare")
 def compare(line: str, others: Series[str]) -> str:
+    """Says how many texts a line is compared with."""
     return f"{line} against {len(others)}"
 
 
@@ -461,21 +507,23 @@ Return a dataclass to give a node several outputs, one per field. An output whos
 from conductor import SKIPPED
 
 
-@dataclass(frozen=True)
+@dataclass
 class Routed:
     large: int = SKIPPED
     small: int = SKIPPED
 
 
-@registry.node("route", title="Route", description="Sends an amount down one of two paths.")
+@registry.node("route")
 def route(amount: int) -> Routed:
+    """Sends an amount down one of two paths."""
     if amount >= 1000:
         return Routed(large=amount)
     return Routed(small=amount)
 
 
-@registry.node("notify", title="Notify", description="Tells the manager about an amount.")
+@registry.node("notify")
 def notify(amount: int) -> str:
+    """Tells the manager about an amount."""
     return f"told the manager about {amount}"
 
 
@@ -492,23 +540,25 @@ Since a call never gives two branches of one node a value, both may be wired int
 
 `SKIPPED` means a way not taken, and `None` means no value. So an output that may be missing beside other outputs, like a phone number an extractor didn't find, isn't a branch. Type it `str | None` and return `None`. A branch returned as `None` was still taken. Two branches that both get a value fail the call with `invalid_output`, and so does `SKIPPED` for one output that isn't a branch. A person's answer is held to the same rules. `return SKIPPED` in place of the whole return is fine on any node, and skips every output. Two independent ways to go are two nodes, since a node has one set of branches.
 
-Only a dataclass with no `@host_type` lists a node's outputs. A dataclass you declare with `@host_type` is a type, like `Address` above, so a node that returns one has one output, `result`, and passes the whole value on. An edge can still read one field of it:
+A dataclass lists a node's outputs only as the return type itself. Anywhere else, on an input or as in `-> list[Coordinate]`, a dataclass is a type, one value like `Address` above. To return one as one value too, declare it with `@host_type`, or make it a pydantic model. The node then has one output, `result`, and passes the whole value on. An edge can still read one field of it:
 
 ```python
 @host_type("coordinate", title="Coordinate")
-@dataclass(frozen=True)
+@dataclass
 class Coordinate:
     lat: float
     lon: float
 
 
-@registry.node("locate", title="Locate", description="Finds where a city is.")
+@registry.node("locate")
 def locate(city: str) -> Coordinate:
+    """Finds where a city is."""
     return Coordinate(lat=56.16, lon=10.2)
 
 
-@registry.node("hemisphere", title="Hemisphere", description="Says which half of the world a latitude is in.")
+@registry.node("hemisphere")
 def hemisphere(lat: float) -> str:
+    """Says which half of the world a latitude is in."""
     return "north" if lat >= 0 else "south"
 
 
@@ -517,15 +567,16 @@ graph = Graph.compile(make_graph(locate, hemisphere, edges=[("locate.result.lat"
 print(graph.run({"city": "Aarhus"}).outputs)  # {'result': 'north'}
 ```
 
-A declared class is one value, so its fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value_field_skipped`).
+Such a value's fields aren't branches. `SKIPPED` inside a returned value has no JSON form: the run can't be saved (`run_unwritable`), and an edge that reads that field fails the node it feeds (`invalid_edge_value_field_skipped`).
 
 ## A node for any type
 
 Some nodes don't care what type a value is. They pass it on, or take it apart. Write the type as a type variable, and the node takes whatever type arrives:
 
 ```python
-@registry.node("keep", title="Keep", description="Passes a value on as it is.")
+@registry.node("keep")
 def keep[T](value: T) -> T:
+    """Passes a value on as it is."""
     return value
 
 
@@ -542,8 +593,9 @@ A type variable can sit inside another type. This node takes a table or a list, 
 from typing import cast
 
 
-@registry.node("each", title="Each", description="Gives the rows of a table, or the items of a list, one at a time.")
+@registry.node("each")
 def each[T](value: Table[T] | list[T]) -> Series[T]:
+    """Gives the rows of a table, or the items of a list, one at a time."""
     return cast("list[T]", value)  # conductor reads a table returned for a Series as its rows; the cast is for the type checker
 
 
@@ -556,14 +608,15 @@ A `Table[Contact]` arrived, so `T` is `Contact`. That is why the edge may name o
 A dataclass of outputs can take a type variable too:
 
 ```python
-@dataclass(frozen=True)
+@dataclass
 class Checked[T]:
     passed: T = SKIPPED
     failed: T = SKIPPED
 
 
-@registry.node("check", title="Check", description="Sends a value one way if it passed and the other way if it failed.")
+@registry.node("check")
 def check[T](value: T, ok: bool) -> Checked[T]:
+    """Sends a value one way if it passed and the other way if it failed."""
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
@@ -575,8 +628,9 @@ Here no edge reaches `value`, so nothing says what `T` is, and the caller's valu
 One graph input may feed several nodes. It then has the type of the input that takes the least, and `T` becomes that type:
 
 ```python
-@registry.node("double", title="Double", description="Doubles a number.")
+@registry.node("double")
 def double(number: int) -> int:
+    """Doubles a number."""
     return number * 2
 
 
@@ -594,8 +648,9 @@ A node that sorts a table takes the table and the name of a column. The name has
 from conductor import Column
 
 
-@registry.node("sort", title="Sort", description="Sorts the rows of a table by one column.")
+@registry.node("sort")
 def sort[R](table: Table[R], by: Column[R]) -> Table[R]:
+    """Sorts the rows of a table by one column."""
     return table.sort(by)
 
 
@@ -622,8 +677,9 @@ def outputs_by_name(names: list[str]) -> dict[str, type]:
     return {name: str for name in names}
 
 
-@registry.node("cells", title="Cells", description="Gives each cell of a CSV line under a name of its own.", compute_outputs=outputs_by_name)
+@registry.node("cells", compute_outputs=outputs_by_name)
 def cells(line: str, names: list[str]) -> dict[str, str]:
+    """Gives each cell of a CSV line under a name of its own."""
     return dict(zip(names, line.split(",")))
 
 
@@ -645,14 +701,15 @@ Whether a port needs a hook or a type variable is in `python -m conductor.about 
 
 Some nodes need a person to decide. `raise Ask(prompt)` stops that call of the node and asks. `asks=True` on the `@node` says the node may ask, so a host knows before any run which graphs can pause for a person. Without it, `@node` refuses a function whose own body raises `Ask`, and an `Ask` raised from a function the node calls fails the call, both with [`ask_not_declared`](problems.md#ask_not_declared).
 
-Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members (an enum declared with `@host_type`, as any class of your own), and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices that come from the run's data, and a proposed `default`.
+Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members, and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices that come from the run's data, and a proposed `default`.
 
 ```python
 from conductor import Ask
 
 
-@registry.node("assign", title="Assign", description="Asks a person who should take a ticket.", asks=True)
+@registry.node("assign", asks=True)
 def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
+    """Asks a person who should take a ticket."""
     raise Ask(f"Who takes {ticket}?", default="ida")
 
 
@@ -664,8 +721,9 @@ print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Ch
 When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them:
 
 ```python
-@registry.node("pick", title="Pick", description="Asks a person which member of a team takes a ticket.", asks=True)
+@registry.node("pick", asks=True)
 def pick(ticket: str, team: list[str]) -> str:
+    """Asks a person which member of a team takes a ticket."""
     raise Ask(f"Who takes {ticket}?", choices=team)
 
 
@@ -679,15 +737,16 @@ A form works the same way, with `Param(choices=)` on a field. Since a form has s
 from conductor import Choice, Run
 
 
-@dataclass(frozen=True)
+@dataclass
 class Review:
     approved: bool
     owner: Annotated[str, Param(choices=[Choice("ida", "Ida B."), Choice("bo", "Bo K.")])]
     note: Annotated[str | None, Param(widget=Textarea())] = None
 
 
-@registry.node("review", title="Review", description="Asks a person to review a proposal.", asks=True)
+@registry.node("review", asks=True)
 def review(proposal: str) -> Review:
+    """Asks a person to review a proposal."""
     raise Ask(f"Review: {proposal}")
 
 
@@ -733,15 +792,17 @@ class Bill(TypedDict):
     amount: int
 
 
-@registry.node("approval", title="Approval", description="Approves a small bill, and asks a person about a large one.", asks=True)
+@registry.node("approval", asks=True)
 def approval(bill: Bill) -> bool:
+    """Approves a small bill, and asks a person about a large one."""
     if bill["amount"] <= 500:
         return True
     raise Ask(f"Pay {bill['number']}, {bill['amount']} kr.?")
 
 
-@registry.node("pay", title="Pay", description="Pays a bill that is approved, and holds the rest.")
+@registry.node("pay")
 def pay(bill: Bill, ok: bool) -> str:
+    """Pays a bill that is approved, and holds the rest."""
     return f"{'paid' if ok else 'held'} {bill['number']}"
 
 
@@ -756,7 +817,7 @@ print(run.with_answers(run.waiting[0], False).resume().outputs)  # {'result': 'h
 
 `inputs={"bill": [...]}` gives both nodes one graph input, `bill`. `pay` is called once, with `ok` a real `bool`, so `pay(bill, ok=True)` is its unit test.
 
-To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", title="Approve and pay", description="...")(approve_and_pay)`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
+To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", description="...")(approve_and_pay)`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
 
 ## When something fails
 
@@ -766,8 +827,9 @@ Raise `NodeError` for a failure you can explain to a person. The host gets your 
 from conductor import NodeError
 
 
-@registry.node("parse", title="Parse", description="Reads a text as a whole number.")
+@registry.node("parse")
 def parse(text: str) -> int:
+    """Reads a text as a whole number."""
     if not text.isdigit():
         raise NodeError("The text is not a number.", code="not_a_number")
     return int(text)
@@ -798,8 +860,9 @@ def not_a_whole_number(*, text: str) -> str:
     return f"'{text}' is not a whole number."
 
 
-@registry.node("parse-strictly", title="Parse strictly", description="Reads a text as a whole number.")
+@registry.node("parse-strictly")
 def parse_strictly(text: str) -> int:
+    """Reads a text as a whole number."""
     if not text.isdigit():
         raise NodeError.from_problem(not_a_whole_number(text=text))
     return int(text)
@@ -825,8 +888,9 @@ from conductor import ExternalError, Policy
 attempts: list[str] = []
 
 
-@registry.node("fetch", title="Fetch", description="Fetches a page from an address.", policy=Policy(retries=2, retry_delay=0.01))
+@registry.node("fetch", policy=Policy(retries=2, retry_delay=0.01))
 def fetch(url: str) -> str:
+    """Fetches a page from an address."""
     attempts.append(url)
     if len(attempts) < 3:
         raise ExternalError("The server did not answer.")
@@ -852,8 +916,9 @@ A `Policy` is fixed where the node is declared. To set one per deployment, read 
 By default, a run calls a node for one item at a time. A node that waits for something outside, such as a web service, can be called for several at once:
 
 ```python
-@registry.node("look-up", title="Look up", description="Looks a word up in a service.", policy=Policy(concurrency=4))
+@registry.node("look-up", policy=Policy(concurrency=4))
 def look_up(word: str) -> str:
+    """Looks a word up in a service."""
     return f"what {word} means"
 ```
 
@@ -893,8 +958,9 @@ def ask_bank(key: str, amount: int) -> str:
     return receipt
 
 
-@registry.node("pay-invoice", title="Pay invoice", description="Pays an invoice.", policy=Policy(retries=2, retry_delay=0.01))
+@registry.node("pay-invoice", policy=Policy(retries=2, retry_delay=0.01))
 def pay_invoice(number: str, amount: int) -> str:
+    """Pays an invoice."""
     return ask_bank(key=f"invoice-{number}", amount=amount)
 
 
@@ -916,15 +982,17 @@ One broken photo in an album of a thousand needn't stop the other 999. With `Pol
 from conductor import NodeError
 
 
-@registry.node("photo-size", title="Photo size", description="Measures a photo.", policy=Policy(on_failure="skip"))
+@registry.node("photo-size", policy=Policy(on_failure="skip"))
 def photo_size(photo: str) -> int:
+    """Measures a photo."""
     if photo.endswith(".txt"):
         raise NodeError(f"{photo} is no photo.", code="not_a_photo")
     return len(photo)
 
 
-@registry.node("album", title="Album", description="Splits an album into its photos.")
+@registry.node("album")
 def album(names: str) -> Series[str]:
+    """Splits an album into its photos."""
     return names.split()
 
 
@@ -961,8 +1029,9 @@ class Session:
 agents = NodeRegistry(context_type=Session)
 
 
-@agents.node("count_words", title="Count words", description="Counts the words in a text.")
+@agents.node("count_words")
 def count_words(text: str) -> int:
+    """Counts the words in a text."""
     return len(text.split())
 
 
@@ -977,8 +1046,9 @@ def tool_spec(name: str, graph: Graph[Session]) -> dict[str, Any]:
 ToolName = Annotated[str, Param(choices=[Choice("count_words", "Count words")])]
 
 
-@agents.node("agent", title="Agent", description="Answers a question with graphs as its tools.")
+@agents.node("agent")
 def agent(ctx: Context[Session], question: str, tools: Annotated[list[ToolName], Param(constant_only=True)]) -> str:
+    """Answers a question with graphs as its tools."""
     messages: list[dict[str, Any]] = [
         {"role": "tools", "content": [tool_spec(name, TOOLS[name]) for name in tools]},
         {"role": "user", "content": question},
@@ -1018,13 +1088,15 @@ A host often wants to tell a person what a run will cost before it starts, such 
 So mark a node whose call is free, and touches nothing outside the run, with `Policy(costs_nothing=True)`. The host can then run just those nodes first:
 
 ```python
-@registry.node("files", title="Files", description="The files a person uploaded, one item each.", policy=Policy(costs_nothing=True))
+@registry.node("files", policy=Policy(costs_nothing=True))
 def files(names: list[str]) -> Series[str]:
+    """The files a person uploaded, one item each."""
     return names
 
 
-@registry.node("summarize", title="Summarize", description="Summarizes a file.")
+@registry.node("summarize")
 def summarize(name: str) -> str:
+    """Summarizes a file."""
     return f"A summary of {name}"  # the call that costs something
 
 
@@ -1061,8 +1133,9 @@ class HostContext:
 signing = NodeRegistry(context_type=HostContext)
 
 
-@signing.node("sign", title="Sign", description="Signs a text with the name of the person running it.")
+@signing.node("sign")
 def sign(ctx: Context[HostContext], text: str) -> str:
+    """Signs a text with the name of the person running it."""
     return f"{text}, {ctx.caller.name}"
 
 
@@ -1088,8 +1161,9 @@ class HasCaller(Protocol):
     def caller(self) -> Caller: ...
 
 
-@signing.node("greet_caller", title="Greet the caller", description="Greets the person running it.")
+@signing.node("greet_caller", title="Greet the caller")
 def greet_caller(ctx: Context[HasCaller]) -> str:
+    """Greets the person running it."""
     return f"Hello {ctx.caller.name}"
 
 
@@ -1110,7 +1184,7 @@ from conductor.events import NodeEmitted, RunEnd
 from conductor.testing import emitted
 
 
-@dataclass(frozen=True)
+@dataclass
 class PageRead:
     page: int
     of: int
@@ -1119,8 +1193,9 @@ class PageRead:
 reading = NodeRegistry(event_type=PageRead)
 
 
-@reading.node("read_pages", title="Read pages", description="Reads a document, a page at a time.")
+@reading.node("read_pages")
 def read_pages(document: str) -> int:
+    """Reads a document, a page at a time."""
     pages = document.split("|")
     for number, _ in enumerate(pages, 1):
         emit(PageRead(page=number, of=len(pages)))
@@ -1164,8 +1239,9 @@ class Services:
 translating = NodeRegistry(context_type=Services, event_type=PageRead)
 
 
-@translating.node("translate_pages", title="Translate pages", description="Translates a document, a page at a time.")
+@translating.node("translate_pages")
 def translate_pages(ctx: Context[Services], document: str) -> str:
+    """Translates a document, a page at a time."""
     async def translated() -> str:
         pages = document.split("|")
         done = []
@@ -1206,13 +1282,15 @@ Each node in a graph record says which version of the node it uses. To change a 
 from conductor import Upgrade
 
 
-@node("greet", title="Greet", description="Greets a person by name.")
+@node("greet")
 def greet_v1(name: str) -> str:
+    """Greets a person by name."""
     return f"Hello {name}"
 
 
-@registry.node("greet", title="Greet", description="Greets a person by name.", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
+@registry.node("greet", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
 def greet(person: str, greeting: str = "Hello") -> str:
+    """Greets a person by name."""
     return f"{greeting} {person}"
 
 
@@ -1306,8 +1384,9 @@ released_file.write_text(json.dumps(snapshot(registry), indent=2, sort_keys=True
 print(changed_versions(registry, json.loads(released_file.read_text())))  # []
 
 
-@node("greet", title="Greet", description="Greets a person by name.", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
+@node("greet", replaces=greet_v1, upgrade=Upgrade(renamed_inputs={"name": "person"}))
 def greet_changed(person: int, greeting: str = "Hello") -> str:
+    """Greets a person by name."""
     return f"{greeting} {person}"
 
 
