@@ -54,6 +54,7 @@ from .fit import fit
 from .hint import (
     a_number,
     alias_value,
+    aliased,
     allows_extra,
     declares_fields,
     field_hints,
@@ -64,7 +65,7 @@ from .hint import (
     union_members,
 )
 from .host_type import NAMES, OWN_TYPES, TYPE_ID, NotBlank, host_type, is_declared
-from .json_schema import takes_null
+from .json_schema import MadeTitle, takes_null
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
 from .read import (
@@ -94,6 +95,7 @@ __all__ = [
     "Suggestions",
     "Column",
     "KindByKey",
+    "MadeTitle",
     "UnreadableFieldError",
     "NotBlank",
     "Param",
@@ -101,6 +103,7 @@ __all__ = [
     "TypeRefusal",
     "a_number",
     "alias_value",
+    "aliased",
     "allows_extra",
     "as_written",
     "check_one_of",

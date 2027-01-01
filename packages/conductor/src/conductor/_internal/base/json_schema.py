@@ -88,6 +88,21 @@ def _with_refs(part: Any, change: Callable[[str], str], *, by_name: bool = False
     return changed
 
 
+def part_of(whole: JsonSchemaValue, part: JsonSchemaValue) -> JsonSchemaValue:
+    """Returns ``part``, a schema inside ``whole``, as a schema of its own, with the definitions of ``whole`` it uses."""
+    definitions = whole.get("$defs", {})
+    used: dict[str, Any] = {}
+    waiting = [part]
+    while waiting:
+        met: list[str] = []
+        _with_refs(waiting.pop(), lambda ref: met.append(ref) or ref)  # type: ignore[func-returns-value]
+        for name in (ref.removeprefix(_DEFINITIONS) for ref in met):
+            if name in definitions and name not in used:
+                used[name] = definitions[name]
+                waiting.append(definitions[name])
+    return {"$defs": used, **part} if used else part
+
+
 def without_aliases(written: JsonSchemaValue) -> JsonSchemaValue:
     """Returns the JSON schema ``written`` without each definition that is only a ``$ref`` to another.
 

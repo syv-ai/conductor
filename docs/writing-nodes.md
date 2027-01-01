@@ -849,31 +849,39 @@ An `Ask` whose prompt isn't text, or whose choices, suggestions or default don't
 
 ### A follow-up
 
-To ask for a reason only when the answer is no, give each answer an output of its own that defaults to `SKIPPED`. Those are [branches](#several-outputs-and-branches), so the person answers one of them, and the graph goes that way:
+To ask for a reason only when the answer is no, write a model for each answer, and return one or the other:
 
 ```python
-@dataclass
-class Decision:
-    approve: Annotated[Literal[True], Param(title="Approve")] = SKIPPED
-    reject: Annotated[str, Param(title="Why not?", widget=Textarea())] = SKIPPED
+class Approve(BaseModel):
+    decision: Literal["approve"]
+
+
+class Reject(BaseModel):
+    decision: Literal["reject"]
+    reason: Annotated[str, Param(title="Why not?", widget=Textarea())]
 
 
 @registry.node("decide", asks=True)
-def decide(proposal: str) -> Decision:
+def decide(proposal: str) -> Annotated[Approve | Reject, Field(discriminator="decision")]:
     """Asks a person to approve a proposal, or to say why not."""
     raise Ask(f"Approve {proposal}?")
 
 
 run = Graph.compile(make_graph(decide), registry).run_sync({"proposal": "the new server"})
-for question in run.waiting[0].questions:
-    print(question.name, question.title, question.required)
-# approve Approve False
-# reject Why not? False
+for reply in run.waiting[0].questions[0].one_of or ():
+    print(reply.title, [(field.name, field.title) for field in reply.fields or ()])
+# Approve [('decision', None)]
+# Reject [('decision', None), ('reason', 'Why not?')]
 
-print(run.with_answers(run.waiting[0], {"reject": "Too dear"}).resume_sync().outputs)  # {'approve': None, 'reject': 'Too dear'}
+print(run.with_answers(run.waiting[0], {"decision": "reject", "reason": "Too dear"}).resume_sync().outputs)
+# {'result': Reject(decision='reject', reason='Too dear')}
 ```
 
-A question that has no `default` and isn't `required` is a branch, so an editor can draw the two as a pick. An answer of `{}` is taken too, and skips both. For more than one follow-up question, let a second node ask them, wired to the branch.
+The question's `one_of` describes each model, and its `fields` what to ask for, each as a question is described. So an editor draws the models as a pick, and then the fields of the one that is picked, with the code that draws any question. A required field with one choice, as `decision` here, is filled in and not shown. A rejection without a reason is refused. A field may be a union of models too, which is a follow-up inside a follow-up.
+
+An input whose type is a model has `fields` the same way. The same `Param` titles a field and gives it a widget, choices or suggestions.
+
+When each answer leads to nodes of its own, give each an output that defaults to `SKIPPED` instead. Those are [branches](#several-outputs-and-branches): the person answers one, and the graph goes that way.
 
 ### A file
 

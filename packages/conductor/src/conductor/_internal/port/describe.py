@@ -98,6 +98,15 @@ class PortDescription(ConductorModel):
         suggestions: Values to propose, from ``Param(suggestions=)`` or, on a question, from the ``Ask``, each a
             ``Choice`` as in ``choices``. They limit nothing: an editor shows them beside a box for any other value
             the type takes. ``None`` when there are none.
+        fields: What a value of the port is made of, when its type is a model, a dataclass or a ``TypedDict``: a
+            description of each field, as a port is described, so a form is drawn by the code that draws a port. For a
+            ``Series``, they are one item's. A field's ``json_schema``, ``required`` and ``default`` are those the
+            port's own ``json_schema`` gives it. A field with no ``default`` that isn't ``required`` may be left out,
+            and its type says what it is then. ``None`` for any other type, for one with ``choices``, whose values are
+            picked whole, inside itself for a type that holds itself, and for a type with a field that couldn't be an
+            input. ``json_schema`` says what a value is in every case.
+        one_of: The members of the port's type, when it is a union of such types: a description of each, named by its
+            type's id. A value is one of them. ``None`` for any other type, as for ``fields``.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least
@@ -132,6 +141,8 @@ class PortDescription(ConductorModel):
     default: JsonValue | MISSING = MISSING
     choices: tuple[Choice, ...] | None = None
     suggestions: tuple[Choice, ...] | None = None
+    fields: list[PortDescription] | None = None
+    one_of: list[PortDescription] | None = None
     widget: dict[str, object] | None = None
     constant_only: bool = False
     takes_any: bool = False

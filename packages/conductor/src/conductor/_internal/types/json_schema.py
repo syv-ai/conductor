@@ -112,6 +112,12 @@ def takes_null(written: JsonSchemaValue) -> bool:
     return taken(written, frozenset())
 
 
+class MadeTitle(str):
+    """A title pydantic made from a field's name, as ``"Due date"`` from ``due_date``, which nobody wrote."""
+
+    __slots__ = ()
+
+
 class DescribedJsonSchema(JsonSchemaOfParts):
     """The JSON schema generator of a port's type, which also writes the limits JSON Schema has no keyword for.
 
@@ -137,6 +143,10 @@ class DescribedJsonSchema(JsonSchemaOfParts):
             kind: with_limits(write) if kind in _WITHOUT_KEYWORD else write
             for kind, write in methods.items()
         }
+
+    def get_title_from_name(self, name: str) -> str:
+        """Returns the title pydantic gives a field whose author gave it none, told apart from one that is written."""
+        return MadeTitle(super().get_title_from_name(name))
 
     def generate_inner(self, schema: Any) -> JsonSchemaValue:
         """Returns the schema of one part of a type, with the limits of that part JSON Schema has no keyword for.
