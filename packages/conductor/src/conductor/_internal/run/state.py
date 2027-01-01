@@ -20,10 +20,10 @@ resume, so once a call is answered, the status comes from the outcomes again.
 
 from __future__ import annotations
 
+import math
 import sys
 import time
 from asyncio import Event as AsyncioEvent
-from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event as ThreadEvent
 from traceback import TracebackException
@@ -278,43 +278,42 @@ def kept_by_an_answer(last_resume: LastResume) -> LastResume:
     )
 
 
-def stop_check(
-    timeout: float | None,
-    *cancels: AsyncioEvent | ThreadEvent | None,
-    hand_back: AsyncioEvent | ThreadEvent | None = None,
-) -> Callable[[], LastResume] | None:
-    """Returns the check the scheduler asks before each call: whether the run must stop now, and how it ends.
+class StopCheck:
+    """Whether a run must stop now, and how it ends. The scheduler calls it before each call.
 
-    It says ``cancelled`` once any of ``cancels`` is set, then ``"running"`` once ``hand_back`` is set, so a cancel
-    set as well wins, then ``timed_out`` once ``timeout`` seconds have passed since this was called. Before that it
-    says ``None``. With no event and no timeout there is nothing to check, so it returns ``None`` itself.
+    It says ``"running"`` once ``hand_back`` is set, also when ``cancel`` is set too. Then it says ``cancelled`` once
+    ``cancel`` is set or the stream is closed, and ``timed_out`` once ``timeout`` seconds have passed since it was made.
+    Before that it says ``None``.
+
+    Attributes:
+        closed: Whether the host stopped iterating the run's stream. The stream sets it.
     """
-    events = [event for event in cancels if event is not None]
-    timed_out = _deadline(timeout)
-    if not events and hand_back is None and timed_out is None:
-        return None
 
-    def check() -> LastResume:
-        if any(event.is_set() for event in events):
-            return EndedEarly(status="cancelled", cause=run_problems.run_cancelled())
-        if hand_back is not None and hand_back.is_set():
+    def __init__(
+        self,
+        timeout: float | None,
+        cancel: AsyncioEvent | ThreadEvent | None,
+        hand_back: AsyncioEvent | ThreadEvent | None = None,
+    ) -> None:
+        self._timeout, self._cancel, self._hand_back = timeout, cancel, hand_back
+        self._timed_out_at = math.inf if timeout is None else time.monotonic() + timeout
+        self.closed = False
+
+    def __call__(self) -> LastResume:
+        # read first: a host that stops a run sets hand_back and then cancel, perhaps between these two lines
+        cancels_calls = self.cancels_calls
+        if self._hand_back is not None and self._hand_back.is_set():
             return "running"  # the scheduler stops, and another process goes on with the run
-        return timed_out() if timed_out is not None else None
-
-    return check
-
-
-def _deadline(timeout: float | None) -> Callable[[], EndedEarly | None] | None:
-    """Returns a check that says when ``timeout`` seconds have passed, or ``None`` when there is no timeout.
-
-    The clock starts when this is called. It returns ``EndedEarly(status="timed_out", ...)`` once the time is up, and
-    ``None`` before that.
-    """
-    if timeout is None:
+        if cancels_calls:
+            return EndedEarly(status="cancelled", cause=run_problems.run_cancelled())
+        if self._timeout is not None and time.monotonic() > self._timed_out_at:
+            return EndedEarly(
+                status="timed_out", cause=run_problems.run_timed_out(timeout=self._timeout)
+            )
         return None
-    end = time.monotonic() + timeout
-    return lambda: (
-        EndedEarly(status="timed_out", cause=run_problems.run_timed_out(timeout=timeout))
-        if time.monotonic() > end
-        else None
-    )
+
+    @property
+    def cancels_calls(self) -> bool:
+        """Whether the calls on the event loop are to be cancelled, however the run ends: ``cancel`` is set, or the
+        stream is closed."""
+        return self.closed or (self._cancel is not None and self._cancel.is_set())

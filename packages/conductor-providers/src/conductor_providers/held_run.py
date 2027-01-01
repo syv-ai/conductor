@@ -204,37 +204,20 @@ def compiled_in(
         return compiled
 
 
-class _HandBack(Event):
-    """A stream's ``hand_back``: set once the resume call is to stop, or the worker shuts down.
+class _EitherOf(Event):
+    """Set while either of two events is.
 
-    Attributes:
-        heard: Whether the stream has seen it set, so it hands the run back whatever comes after.
+    As a stream's ``hand_back``, it is set as soon as the resume call's stop event is, whoever sets that. A node has the
+    stop event too. So the stream never sees the stop, its ``cancel``, without the ``hand_back``, and never ends the run
+    ``cancelled``, which takes no replies any more.
     """
 
-    def __init__(self, stop: Event, shutting_down: AsyncioEvent) -> None:
+    def __init__(self, one: Event, other: AsyncioEvent) -> None:
         super().__init__()
-        self._events = (stop, shutting_down)
-        self.heard = False
+        self._one, self._other = one, other
 
     def is_set(self) -> bool:
-        self.heard = self.heard or any(event.is_set() for event in self._events)
-        return self.heard
-
-
-class _CancelCalls(Event):
-    """A stream's ``cancel``: set once the resume call is to stop and the stream has heard the ``hand_back``.
-
-    So the stream still hands the run back, going on, and cancels the calls of ``async def`` nodes it would wait for. Set
-    any sooner, it would end the run ``cancelled``, which takes no replies any more. A worker that shuts down never sets
-    it, since it keeps what the calls going on give.
-    """
-
-    def __init__(self, stop: Event, hand_back: _HandBack) -> None:
-        super().__init__()
-        self._stop, self._hand_back = stop, hand_back
-
-    def is_set(self) -> bool:
-        return self._hand_back.heard and self._stop.is_set()
+        return self._one.is_set() or self._other.is_set()
 
 
 class _HostFailedError(Exception):
@@ -390,7 +373,8 @@ class HeldRun:
 
         The worker never cancels the run. It stops the call with ``hand_back``, whatever it stops it for, so the run comes
         back going on, and can still take the replies queued for it. The row's state then says whether it was
-        cancelled. Unless the worker shuts down, the calls of ``async def`` nodes are cancelled then (``_CancelCalls``).
+        cancelled. The stop event is the stream's ``cancel`` as well, so the calls of ``async def`` nodes are cancelled
+        then. A worker that only shuts down sets no stop event, and keeps what those calls give.
 
         The host's context is entered on the event loop before the stream starts, and left once the stream has ended and
         no call on the loop uses it any more.
@@ -419,7 +403,6 @@ class HeldRun:
             graph = await asyncio.to_thread(compiled_in, "run_id", row.stored.graph, nodes)
             run = await asyncio.to_thread(settings.loaded, row.stored, row.metadata, graph=graph)
             last = run
-            hand_back = _HandBack(self._stop, settings.handing_back)
             async with (
                 self._context(row) as context,
                 # leaving the stream ends the call before its next node call
@@ -427,8 +410,8 @@ class HeldRun:
                     run.stream(
                         context=context,
                         timeout=settings.timeout,
-                        hand_back=hand_back,
-                        cancel=_CancelCalls(self._stop, hand_back),
+                        hand_back=_EitherOf(self._stop, settings.handing_back),
+                        cancel=self._stop,
                         checkpoint_every=settings.checkpoint_every,
                     )
                 ) as stream,

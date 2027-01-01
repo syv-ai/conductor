@@ -198,6 +198,27 @@ Then compile each graph on 5.0 and read its `problems`. Look for these yourself:
 
 A call you miss calls no node. Reading its result fails with `'coroutine' object has no attribute 'outputs'`. **No error** if you don't read it: Python only warns that `coroutine 'Graph.run' was never awaited`. [Step 6](#find-what-is-left) finds both.
 
+### A run asked to hand back and to cancel is handed back
+
+Only for a host that gives `run.stream()` both `cancel=` and `hand_back=`. **No error:** with both set, `cancel` won, and the run ended `cancelled`. Now the stream ends with a `run_checkpoint` whose run is `running`. So where a user's cancel and a shutdown can come together, look at your own `cancel` afterwards:
+
+```python
+from threading import Event as ThreadEvent
+
+from conductor import Run
+from conductor.events import RunCheckpoint, RunEnd
+
+
+async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: ThreadEvent) -> Run:
+    """Returns the run as it ended, or as it was handed back."""
+    async for event in run.stream(cancel=cancelled, hand_back=shutting_down):
+        if isinstance(event, (RunCheckpoint, RunEnd)):
+            run = event.run
+    return run.with_cancel() if cancelled.is_set() else run
+```
+
+`with_cancel` leaves a run that has ended for good as it is. The worker does all this itself.
+
 ### An estimate is a call of its own
 
 ```diff

@@ -3538,22 +3538,54 @@ def test_a_stream_handed_back_keeps_the_calls_in_flight_and_ends_with_a_checkpoi
     assert len(calls) == 6 - sum(v is not None for v in left.results["llm"]["result"])
 
 
-def test_a_cancel_set_with_a_hand_back_ends_the_run_cancelled():
+@pytest.mark.parametrize("first", ["cancel", "hand_back"])
+def test_a_run_asked_to_cancel_and_to_hand_back_while_a_call_goes_on_is_handed_back_with_the_call(
+    first: str,
+):
+    events = {"cancel": ThreadEvent(), "hand_back": ThreadEvent()}
+    (second,) = events.keys() - {first}
+
+    @node("ask-both")
+    def ask_both(text: str) -> str:
+        events[first].set()
+        time.sleep(0.1)
+        events[second].set()
+        return text + "!"
+
+    @node("after")
+    def after(text: str) -> str:
+        raise AssertionError("no call starts once the run is asked to stop")
+
+    graph = Graph.compile(make_graph(ask_both, after), registry_of(ask_both, after))
+
+    async def last() -> Any:
+        return [event async for event in graph.stream({"text": "a"}, **events)][-1]
+
+    handed_back = _bounded(last())
+    assert (handed_back.type, handed_back.run.status) == ("run_checkpoint", "running")
+    assert handed_back.run.results["ask-both"]["result"] == "a!"
+    assert handed_back.run.with_cancel().status == "cancelled"
+
+
+def test_a_host_that_stops_a_run_between_the_reads_of_its_events_gets_it_handed_back():
+    """The host sets ``hand_back`` and then ``cancel``. Here both are set just after the run has read the first of them,
+    so a run that read ``hand_back`` first would find ``cancel`` set alone."""
+
+    class StopsOnceRead(ThreadEvent):
+        def is_set(self) -> bool:
+            was_set = super().is_set()
+            hand_back.set()
+            cancel.set()
+            return was_set
+
+    cancel, hand_back = StopsOnceRead(), StopsOnceRead()
     graph = Graph.compile(make_graph(numbers), registry_of(numbers))
 
-    async def both() -> Any:
-        cancel, hand_back = AsyncioEvent(), AsyncioEvent()
-        cancel.set()
-        hand_back.set()
-        return [
-            event
-            async for event in graph.with_inputs({"n": [1]}).stream(
-                cancel=cancel, hand_back=hand_back
-            )
-        ][-1]
+    async def last() -> Any:
+        stream = graph.stream({"n": [1]}, cancel=cancel, hand_back=hand_back)
+        return [event async for event in stream][-1]
 
-    last = _bounded(both())
-    assert last.type == "run_end" and last.run.status == "cancelled"
+    assert _bounded(last()).run.status == "running"
 
 
 @pytest.mark.parametrize(

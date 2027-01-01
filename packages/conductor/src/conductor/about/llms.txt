@@ -1260,7 +1260,7 @@ for problem in run.failed_calls:
 - The last event is then a `run_checkpoint` whose `run` is `running`, and has the outcome of every call the stream waited for.
 - There is no `run_end`, since the run didn't end.
 - A hand back never fails a run. A call that fails once `hand_back` is set, past its `attempt_timeout` included, has no outcome, and is made again when the run goes on. One call that failed isn't: a call past its `attempt_timeout` that still returns while the stream waits for another call keeps its outcome. A `node_failed` event tells of each failure as it happens, so it can't say which it is, and the last checkpoint does. So a call that always fails ends the run `failed` the first time it fails with no hand back asked, and nothing counts the times before.
-- A `cancel` set as well wins. Set once the stream has heard the `hand_back`, it only cancels the calls of `async def` nodes, which are waited for otherwise, and the run is handed back all the same.
+- With a `cancel` set as well, the run is handed back all the same, whichever was set first. The `cancel` only cancels the calls of `async def` nodes, which are waited for otherwise. So `cancel=stop, hand_back=stop`, one event for both, stops a run soon and keeps it going on. With two events, set `hand_back` before `cancel`. A host that cancels a run for good while it hands runs back calls `run.with_cancel()` on the last checkpoint's run.
 
 **A node that runs a graph.** A node's function may run another graph inside its call, as an agent runs whole graphs as its tools. Conductor has no feature for it: the node runs the graph with the same calls a host makes.
 
