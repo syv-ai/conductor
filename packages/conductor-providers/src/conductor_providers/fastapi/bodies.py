@@ -1,66 +1,20 @@
-"""The request bodies the runs routes read, and the JSON schema they declare for them.
+"""The models of what the runs routes are sent and refuse with: a request's body, and the body of a refusal.
 
-A body that carries a graph is read as text, once, by conductor's ``read_json``. So a key written twice, such as two
-nodes with one id, is refused rather than quietly dropped, and the graph inside is checked by ``Graph.compile``, the
-one place a graph record is checked. FastAPI never parses these bodies, so their schema is only declared, through a
-route's ``openapi_extra``, with ``declared``.
+FastAPI checks each body against its model, and lists the models on the OpenAPI page by these names.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from conductor import GraphRecord, read_json
-from fastapi.exceptions import RequestValidationError
-from pydantic import (
-    MISSING,
-    BaseModel,
-    ConfigDict,
-    Field,
-    StrictInt,
-    StrictStr,
-    ValidationError,
-    WithJsonSchema,
-)
+from conductor import GraphRecord, Problem
+from pydantic import MISSING, BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 
-def declared(model: type[BaseModel]) -> dict[str, Any]:
-    """A model's JSON schema that stands on its own, for a route's ``openapi_extra``.
+class Refusal(BaseModel):
+    """The body of a refused request: everything that is wrong with it, in the shape of FastAPI's own 422."""
 
-    FastAPI adds to the document's ``components`` only the models a route's parameters or answer name, so the
-    ``$ref`` entries of a schema given through ``openapi_extra`` would point at nothing. Here every ``$defs`` entry is
-    written in where it is referred to. ``JsonValue`` refers to itself, so it is written as ``{}``: any JSON value.
-
-    Args:
-        model: The model.
-
-    Returns:
-        Its schema, with no ``$ref`` left in it.
-    """
-    schema = model.model_json_schema()
-    definitions: dict[str, Any] = {}
-
-    def lifted(value: Any) -> Any:
-        if isinstance(value, dict):
-            definitions.update(value.get("$defs", {}))
-            return {key: lifted(item) for key, item in value.items() if key != "$defs"}
-        if isinstance(value, list):
-            return [lifted(item) for item in value]
-        return value
-
-    def written_in(value: Any) -> Any:
-        if isinstance(value, dict):
-            if "$ref" in value:
-                name = value["$ref"].removeprefix("#/$defs/")
-                return {} if name == "JsonValue" else written_in(definitions[name])
-            return {key: written_in(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [written_in(item) for item in value]
-        return value
-
-    schema = lifted(schema)
-    definitions = {name: lifted(entry) for name, entry in definitions.items()}
-    return written_in(schema)
+    detail: list[Problem]
 
 
 class StartRun(BaseModel):
@@ -69,8 +23,8 @@ class StartRun(BaseModel):
     # a key it doesn't know, such as "previus", is refused, never dropped
     model_config = ConfigDict(extra="forbid")
 
-    graph: Annotated[dict[str, Any], WithJsonSchema(declared(GraphRecord))] = Field(
-        description="The graph to run, as its record. Graph.compile checks it on the request's nodes."
+    graph: GraphRecord = Field(
+        description="The graph to run, as its record. It is compiled on the request's nodes."
     )
     inputs: dict[str, Any] = Field(
         default={}, description="Values for the graph's inputs, by name."
@@ -80,31 +34,6 @@ class StartRun(BaseModel):
         description="The id of a run whose work the new run reuses: a call that gets what it got there isn't made "
         "again.",
     )
-
-    @classmethod
-    def read(cls, text: bytes) -> StartRun:
-        """Reads the body from its text.
-
-        Args:
-            text: The request's body.
-
-        Returns:
-            The body, with its graph left as plain data for ``Graph.compile``.
-
-        Raises:
-            InvalidCallError: The text isn't JSON, or writes a key twice (``json_invalid``, ``repeated_key``).
-            RequestValidationError: The body isn't an object of this shape, such as inputs that aren't an object.
-                FastAPI answers it as it answers any body it refuses.
-        """
-        # read_json's refusal is conductor's InvalidCallError, also a ValidationError, so it is read outside the try
-        data = read_json(text)
-        try:
-            return cls.model_validate(data)
-        except ValidationError as refused:
-            errors = refused.errors(include_url=False)
-            raise RequestValidationError(
-                [{**error, "loc": ("body", *error["loc"])} for error in errors]
-            ) from None
 
 
 class Answers(BaseModel):

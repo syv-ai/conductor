@@ -34,6 +34,8 @@ def mount(app: FastAPI, registry: NodeRegistry) -> None:
 
 Each run keeps its metadata, and the filter decides who sees it. For Postgres, or columns of your own beside a run's, write a store: a `RunStore` is six small methods, and `conductor_providers.testing.check_run_store` tests yours.
 
-You can call the worker from routes of your own too. `await worker.create(...)` stores a run and starts it, and `answer`, `decline`, `cancel` and `again` go on with the run in the same way. To write a run in a database transaction of your own, `worker.writes` works the write out: apply it, commit, then `await worker.resume(run_id, ...)`. With `Worker(..., hold_runs=True)`, no run starts until you `admit` it.
+The app's OpenAPI page names each body and each answer, with the graph record, the events and the problems of a refusal among them, so a client generated from it has their types.
+
+You can call the worker from routes of your own too, on `APIRouter(route_class=RefusalRoute)`, which answers a wrong call with a 422 as the router does. `await worker.create(...)` stores a run and starts it, and `answer`, `decline`, `cancel` and `again` go on with the run in the same way. To write a run in a database transaction of your own, `worker.writes` works the write out: apply it, commit, then `await worker.resume(run_id, ...)`. With `Worker(..., hold_runs=True)`, no run starts until you `admit` it.
 
 The guide is three pages: [Serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md) has the routes and who may use them, [Many workers](https://github.com/syv-ai/conductor/blob/main/docs/many-workers.md) what happens when a worker dies, and [Runs in your own database](https://github.com/syv-ai/conductor/blob/main/docs/runs-in-your-database.md) how to write a store, and how runs share one table with columns of your own.

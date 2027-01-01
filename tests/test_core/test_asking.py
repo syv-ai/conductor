@@ -731,8 +731,8 @@ def test_a_form_answered_in_part_gives_each_output_left_out_its_default_or_none_
         (
             "unknown_question",
             "colour",
-            "The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or "
-            "remove 'colour' from the answer.",
+            "The call asks no question 'colour'. Use the name of a question it asks, or remove 'colour' from "
+            "the answer.",
         ),
     ]
     assert [dict(f.ctx) for f in faults if f.type != "invalid_answer_to_question"] == [

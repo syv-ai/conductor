@@ -24,6 +24,7 @@ from typing import Generic
 
 from conductor import (
     RUN_ENDED_EARLY,
+    RUN_ENDED_FOR_GOOD,
     GraphRecord,
     InvalidCallError,
     NodeRegistry,
@@ -631,11 +632,14 @@ class Worker(Generic[M, X]):
 
     async def events(
         self, run_id: str, after: int = -1, *, allows: Callable[[M], bool]
-    ) -> AsyncIterator[tuple[int, str]]:
+    ) -> AsyncIterator[tuple[int, str]] | None:
         """A run's events as they are stored, from whichever worker resumes it, until the run isn't running.
 
         The run is read, and checked with ``allows``, when this is awaited, so a run that isn't there is refused
-        before any event is given. ``async for number, body in await worker.events(run_id)`` follows it.
+        before any event is given. ``async for number, body in events`` then follows it.
+
+        A run that waits or ended early may go on later, and a follower that asks again then gets what came since. A
+        run that ended for good never does, so once its follower has the last event there is nothing to follow.
 
         Args:
             run_id: The run's id.
@@ -643,17 +647,24 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
 
         Returns:
-            Each event numbered above ``after``, in order, as ``(number, body)``.
+            Each event numbered above ``after``, in order, as ``(number, body)``. ``None`` when there is none and
+            never will be, since the run ended for good (``RUN_ENDED_FOR_GOOD``).
 
         Raises:
             InvalidCallError: No run has the id, or ``allows`` turns it away (``unknown_run``).
             StoreFailedError: A method of the host's store raised.
         """
         row = await self._row(run_id, allows)
-        return self._events_from(row, after)
+        new = await self._store.events(run_id, after)
+        if not new and row.state.status in RUN_ENDED_FOR_GOOD:
+            return None
+        return self._events_from(row, new, after)
 
-    async def _events_from(self, row: RunRow[M], after: int) -> AsyncGenerator[tuple[int, str]]:
-        """The events of the run in ``row`` above ``after``, until the run isn't running.
+    async def _events_from(
+        self, row: RunRow[M], new: list[tuple[int, str]], after: int
+    ) -> AsyncGenerator[tuple[int, str]]:
+        """The events of the run in ``row`` above ``after``, until the run isn't running. ``new`` is the first of
+        them, read after the row.
 
         A row stops saying ``running`` in the same write that stores its ``run_end``. So once a read of the row says
         the run stopped, the events stored then are all there will be. The row is read again only when a ``run_end``
@@ -662,7 +673,6 @@ class Worker(Generic[M, X]):
         run_id, ended = row.stored.id, not row.state.is_running
         may_have_ended = True
         while True:
-            new = await self._store.events(run_id, after)
             for number, body in new:
                 after = number
                 yield number, body
@@ -670,11 +680,12 @@ class Worker(Generic[M, X]):
                 return
             if new:
                 may_have_ended = from_json(new[-1][1])["type"] == "run_end"
-                continue
-            if may_have_ended:
-                ended = not (await self._row(run_id)).state.is_running
-            if not ended:
-                await asyncio.sleep(self._poll)
+            else:
+                if may_have_ended:
+                    ended = not (await self._row(run_id)).state.is_running
+                if not ended:
+                    await asyncio.sleep(self._poll)
+            new = await self._store.events(run_id, after)
 
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or a host wrote it in its own
