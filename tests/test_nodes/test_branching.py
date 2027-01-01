@@ -784,7 +784,10 @@ def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_r
         nodes={
             "logic-compare": {
                 "inputs": {
-                    "relation": {"title": "Forhold", "choices": {"greater": "Er større end"}}
+                    "relation": {
+                        "title": "Forhold",
+                        "choices": {"greater": {"title": "Er større end"}},
+                    }
                 }
             }
         }

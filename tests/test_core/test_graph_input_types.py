@@ -259,7 +259,7 @@ def test_a_choice_keeps_the_registrys_title_beside_an_input_with_no_choices() ->
         return value
 
     titled = registry_of(join, plain).with_titles(
-        nodes={"join": {"inputs": {"value": {"choices": {", ": "Komma"}}}}}
+        nodes={"join": {"inputs": {"value": {"choices": {", ": {"title": "Komma"}}}}}}
     )
     given = {"inputs": {"value": {"graph_input": "x"}}}
     graph = Graph.compile(
