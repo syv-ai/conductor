@@ -135,6 +135,11 @@ RECORD_SENTENCES: Mapping[str, str] = MappingProxyType(
 )
 
 
+#: The message that replaces one that might quote the value, whatever the error's type. Like pydantic's own, it has no
+#: final period, since a problem's message quotes it as its reason.
+REFUSED_BY_ITS_TYPE = "The value did not pass its type's own check"
+
+
 #: The ``ctx`` keys by which some of pydantic's own messages quote the value or an exception's text: ``error`` (a
 #: validator's exception in ``value_error``, a parser's in ``uuid_parsing`` or ``date_parsing``), ``tag`` (a union's
 #: tag, read from the value), ``encoding_error`` (the byte that isn't base64) and ``tz_actual`` (a datetime's offset).
@@ -189,7 +194,8 @@ def record_fault_messages(error_type: str, ctx: Mapping[str, Any]) -> set[str]:
         return set() if sentence is None else {sentence}
     if error_type in OWN_ERRORS:
         return set(ConstantMessage)
-    return pydantic_messages(error_type, ctx)
+    # a fault in a value a record carries has a message that quotes none of it
+    return pydantic_messages(error_type, ctx) | {REFUSED_BY_ITS_TYPE}
 
 
 def is_of_a_types_own_check(error_type: str, keys: Collection[str]) -> bool:

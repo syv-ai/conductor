@@ -1728,47 +1728,34 @@ async def test_the_cause_of_a_run_that_could_not_be_resumed_is_as_a_refused_call
     assert (ended.cause.type, ended.cause.loc) == ("unknown_node", ("run_id", "nodes", "fails"))
 
 
-def _run_id_header(run_id: Annotated[str, Header()]) -> str:
-    return run_id
-
-
-async def test_a_refusal_says_which_part_of_the_request_by_the_parameters_the_route_declares() -> (
-    None
-):
-    """A mount prefix's parameter is none the route declares, so one named as a field of the body doesn't count."""
+async def test_a_refusal_says_which_part_of_the_request_has_the_argument() -> None:
+    """A name is where the request has it: in its path, a prefix's included, else in its query, else in its body."""
     worker: Worker[Any, Any] = Worker(MemoryStore(), nodes_for=lambda metadata: NodeRegistry())
     own = APIRouter(route_class=RefusalRoute)
 
-    @own.get("/by-path/{run_id}")
-    async def by_path(run_id: str) -> RunView:
-        return await worker.read(run_id, allows=lambda metadata: True)
+    async def may_see(run_id: str) -> None:
+        await worker.read(run_id, allows=lambda metadata: True)
 
-    @own.get("/by-query")
-    async def by_query(run_id: str) -> RunView:
-        return await worker.read(run_id, allows=lambda metadata: True)
+    @own.get("/notes")
+    async def notes() -> str:
+        return "none"
 
-    @own.get("/by-header-of-a-dependency")
-    async def by_header(found: Annotated[str, Depends(_run_id_header)]) -> RunView:
-        return await worker.read(found, allows=lambda metadata: True)
+    @own.get("/found")
+    async def found(run_id: str) -> RunView:
+        return await worker.read(run_id, allows=lambda metadata: True)
 
     app = _app(store=MemoryStore(), registry=lambda _: NodeRegistry())
     app.include_router(own)
-    app.include_router(
-        run_router(worker, metadata=lambda: {}, run_filter=lambda: lambda metadata: True),
-        prefix="/of/{graph}",
-    )
-    record = {"nodes": {"s": {"node": "gone"}}}
+    app.include_router(own, prefix="/runs/{run_id}", dependencies=[Depends(may_see)])
     async with _serving(app) as client:
         answers = [
-            await client.get("/by-path/gone"),
-            await client.get("/by-query", params={"run_id": "gone"}),
-            await client.get("/by-header-of-a-dependency", headers={"run-id": "gone"}),
-            await client.post("/of/mine/runs", json={"graph": record}),
+            await client.get("/runs/gone/notes"),
+            await client.get("/found", params={"run_id": "gone"}),
+            await client.post("/runs", json={"graph": {"nodes": {"s": {"node": "gone"}}}}),
         ]
 
     assert [answer.json()["detail"][0]["loc"] for answer in answers] == [
         ["path", "run_id"],
         ["query", "run_id"],
-        ["header", "run_id"],
         ["body", "graph", "nodes", "s"],
     ]

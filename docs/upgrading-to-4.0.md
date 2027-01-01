@@ -247,7 +247,7 @@ Nothing public says whether a node takes a context at all. `check_registry` can 
 
 If you show people conductor's `msg`, and compare no codes, skip this part. Two mistakes that are fixed in different ways now have two codes, and no `ctx` holds an English phrase or a list of every name that would have been right.
 
-**Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. This refuses, all at once, each sentence whose code is gone, and each with a `{key}` that is gone, such as `{inputs}` in one for `unknown_graph_input`:
+**Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. This refuses, all at once, each sentence whose code is gone, and each with a `{key}` that is gone, such as `{inputs}` in one for `unknown_input`:
 
 ```python
 import conductor_nodes
@@ -256,17 +256,17 @@ from conductor_providers import SERVING_PROBLEMS
 
 # leave out the catalogue of a package you don't use, and add your own
 danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
-    {"unknown_graph_input": "Grafen har intet input '{graph_input}'.", "invalid_input": "'{graph_input}' er forkert: {reason}."},
+    {"unknown_input": "'{node_id}' har intet input '{input}'.", "invalid_value": "'{input}' er forkert: {reason}."},
     errors={"greater_than_equal": "det skal være mindst {ge}"},  # words for a {reason}, by the code in ctx.errors
 )
 
 saved_by_3_0 = Problem(
-    type="unknown_graph_input",
-    loc=("inputs", "txet"),
-    msg="The graph has no input 'txet'. Its inputs are text.",
-    ctx={"name": "txet", "inputs": ["text"]},
+    type="unknown_input",
+    loc=("shout", "txet"),
+    msg="'shout' has no input 'txet'. Its inputs are text.",
+    ctx={"node_id": "shout", "input": "txet", "inputs": ["text"]},
 )
-print(danish.words(saved_by_3_0))  # The graph has no input 'txet'. Its inputs are text.
+print(danish.words(saved_by_3_0))  # 'shout' has no input 'txet'. Its inputs are text.
 ```
 
 [In your own words](OVERVIEW.md#in-your-own-words) shows a server with two languages.

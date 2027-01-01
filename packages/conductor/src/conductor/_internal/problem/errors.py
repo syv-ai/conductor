@@ -63,17 +63,19 @@ from pydantic_core.core_schema import ErrorType
 from conductor._internal.base import place_text, plain_json, writable_text
 from conductor._internal.utils import comma_separated
 
-from .error_types import OWN_ERRORS, QUOTING_KEYS, ConstantMessage, pydantic_messages
+from .error_types import (
+    OWN_ERRORS,
+    QUOTING_KEYS,
+    REFUSED_BY_ITS_TYPE,
+    ConstantMessage,
+    pydantic_messages,
+)
 from .run_problems import external_failed, node_error
 from .type import Problem
 
 #: The ``conductor`` logger, where conductor logs what code a developer wrote raised, and what a host may want to
 #: know about a run. Every module of conductor logs through it.
 LOGGER = logging.getLogger("conductor")
-
-#: The message that replaces one that might quote the value. Like pydantic's own, it has no final period, since a
-#: problem's message quotes it as its reason.
-_VALIDATOR_PREFIX = "The value did not pass its type's own check"
 
 
 class OwnText(str):
@@ -330,7 +332,7 @@ def _value_free(fault: ErrorDetails) -> dict[str, Any]:
         return shape_error(own)
     if _message_holds_no_value(fault):
         return _written_error(fault["type"], [], fault["msg"], _ctx_its_message_reads(fault))
-    return _written_error(fault["type"], [], _VALIDATOR_PREFIX, {})
+    return _written_error(fault["type"], [], REFUSED_BY_ITS_TYPE, {})
 
 
 def shape_error(

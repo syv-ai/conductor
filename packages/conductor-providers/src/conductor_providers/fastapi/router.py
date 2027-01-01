@@ -19,7 +19,6 @@ from conductor import (
     RunProgress,
 )
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from fastapi.dependencies.models import Dependant
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -77,24 +76,13 @@ def _body(schema: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _parts(route: Dependant) -> dict[str | int, str]:
-    """The part of a request each parameter is read from, as FastAPI names it: ``path``, ``query``, ``header`` or
-    ``cookie``, by the parameter's name.
-
-    Args:
-        route: The parameters the route declares, as FastAPI read them from its function and its dependencies.
-    """
-    parts: dict[str | int, str] = {}
-    for dependency in route.dependencies:
-        parts |= _parts(dependency)
-    for part, parameters in (
-        ("path", route.path_params),
-        ("query", route.query_params),
-        ("header", route.header_params),
-        ("cookie", route.cookie_params),
-    ):
-        parts |= {parameter.name: part for parameter in parameters}
-    return parts
+def _part_of(request: Request, loc: tuple[str | int, ...]) -> str:
+    """The part of ``request`` that has the argument ``loc`` starts with, as FastAPI names it: ``path``, else ``query``,
+    else ``body``."""
+    argument = next(iter(loc), None)
+    if argument in request.path_params:
+        return "path"
+    return "query" if argument in request.query_params else "body"
 
 
 class RefusalRoute(APIRoute):
@@ -105,9 +93,9 @@ class RefusalRoute(APIRoute):
     ``detail``. The first problem's type picks the status: 404 for ``unknown_run``, 409 for
     ``new_item_limit_not_taken``, and 422 for every other type. Each problem's ``loc`` starts with the part of the
     request, as in FastAPI's own errors: ``("body", "inputs", "text")``, or ``("path", "run_id")``. That part is
-    found by name: it is where the route, or a dependency of it, declares a parameter with the name of the argument that
-    was refused, and the body for any other. So name each parameter, and each field of the body, as the argument you
-    hand it to: ``run_id`` for the one of ``worker.read``, never ``id``.
+    where the request has the name of the argument that was refused: in its path, else in its query, else in its body.
+    So name each parameter, and each field of the body, as the argument you hand it to: ``run_id`` for the one of
+    ``worker.read``, never ``id``. And name no parameter of a prefix you mount the route under as a key of its body.
 
     A request FastAPI refuses, such as a header that isn't a number, is FastAPI's own 422, each error without the
     ``input`` pydantic keeps the refused value in: a refusal never quotes what the request sent
@@ -122,7 +110,6 @@ class RefusalRoute(APIRoute):
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
-        parts = _parts(self.dependant)
 
         async def handled(request: Request) -> Response:
             try:
@@ -137,9 +124,7 @@ class RefusalRoute(APIRoute):
                 status = STATUS.get(refused.problems[0].type, 422)
                 detail = [
                     problem.model_copy(
-                        update={
-                            "loc": (parts.get(next(iter(problem.loc), ""), "body"), *problem.loc)
-                        }
+                        update={"loc": (_part_of(request, problem.loc), *problem.loc)}
                     ).model_dump(mode="json")
                     for problem in refused.problems
                 ]

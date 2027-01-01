@@ -89,6 +89,7 @@ _SHAPE_FAULTS: dict[str, Any] = {
     "output_has_field": {"outputs": {"o": {"node": "a", "output": "r", "field": "f"}}},
     "no_json_form": {"nodes": {"a": {"node": "x\ud83d"}}},
     "finite_number": _entry(constant=float("nan")),
+    "invalid-json-value": _entry(constant={"a", "b"}),
     "blank_text": {"inputs": {"i": {"title": " "}}},
     "not_a_type": {"inputs": {"i": {"type": "int | str"}}},
     "columns_without_a_table": {
