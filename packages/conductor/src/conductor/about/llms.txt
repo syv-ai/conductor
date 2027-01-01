@@ -761,7 +761,7 @@ It never raises for a fault in the graph. Each fault is a `Problem` (`type`, `lo
 
 The `loc` goes down to the fault. An entry of no kind or of two ends at its input, `("nodes", "b", "inputs", "text")`. A fault inside an entry goes on to its place in the JSON, as `("nodes", "b", "inputs", "text", "sources")` for a source listed twice and `("nodes", "b", "inputs", "text", "default")` for a `default` beside a `graph_input`. A node id or input that is not a name ends in `"[key]"`. A fault in a record conductor wrote from Python code has the same `loc`, `ctx.where`, `ctx.reason` and `ctx.errors` under a problem type of its own, since the fix is in that code: `invalid_record_from_make_graph` for `make_graph`'s arguments, and `invalid_record_from_upgrade` for an `Upgrade`, with `ctx.node`, `ctx.version` and `ctx.target` naming the step.
 
-`read_json(text)` reads JSON text as data, with every object's keys seen. For a key written twice, or text that is not JSON, it raises `InvalidCallError` with one problem, `repeated_key` or pydantic's `json_invalid`.
+`read_json(text)` reads JSON text as data, with every object's keys seen. For a key written twice, or text that is not JSON or nests too deep for Python to read, it raises `InvalidCallError` with one problem, `repeated_key` or pydantic's `json_invalid`.
 
 **The graph.**
 
@@ -1957,7 +1957,7 @@ The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, 
 - `GET /nodes` answers the registry's `describe()`.
 - `POST /compile` takes a `GraphRecord` as its body, and answers `graph.describe()`.
 - `POST /runs` and `POST /estimate` take a body `{"graph", "inputs", "previous"}`.
-- FastAPI checks every body against its model, and needs `content-type: application/json`. So a fault in a graph record's shape has pydantic's type and is at its path in the body, such as `extra_forbidden` at `["body", "graph", "nodes", "shout", "vaules"]`, beside any fault in the rest of the body, such as `dict_type` at `["body", "inputs"]`. Every body is read with `read_json`, so one that isn't JSON is a 422 `json_invalid`, and one that writes a key twice `repeated_key`, both at `["body"]`.
+- FastAPI checks every body against its model, and needs `content-type: application/json`. So a fault in a graph record's shape has pydantic's type and is at its path in the body, such as `extra_forbidden` at `["body", "graph", "nodes", "shout", "vaules"]`, beside any fault in the rest of the body, such as `dict_type` at `["body", "inputs"]`. Every body is read with `read_json`, so one that isn't JSON is a 422 `json_invalid`, and one that writes a key twice `repeated_key`, both at `["body"]`. That comes before the host's own dependencies, so before a 401 of its login.
 - `previous`, a run id, lends that run's work, as `graph.with_inputs(previous=)` does. A `previous` that no run has, or that the filter hides, is a 404 `unknown_run` with `loc` `["body", "previous"]`; on a route's own run its `loc` is `["path", "run_id"]`.
 - `/estimate` answers `run.estimate()`, and stores nothing. With a `previous`, the calls it reuses are `finished`, and a question of it still waiting is `waiting`.
 - `GET /runs/{run_id}` answers the run.

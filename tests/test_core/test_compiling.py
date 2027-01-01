@@ -282,6 +282,7 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
         ('{"nodes": [', [((), "json_invalid")]),
         (b'{"nodes": \xff}', [((), "json_invalid")]),
         ('{"nodes": ' + "1" * 5000 + "}", [((), "json_invalid")]),
+        ('{"nodes": ' + "[" * 200_000 + "]" * 200_000 + "}", [((), "json_invalid")]),
         (
             json.dumps({"nodes": {"u": {"type": "upper"}}}),
             [
@@ -320,6 +321,7 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
         "not-json",
         "not-utf-8",
         "a-number-too-long",
+        "nested-too-deep",
         "a-node-without-its-node",
         "nodes-as-a-list",
         "a-misspelled-key",

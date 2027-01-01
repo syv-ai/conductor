@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import JsonValue
 
 from conductor_providers.fastapi.bodies import (
     Again,
@@ -37,6 +38,10 @@ from conductor_providers.problems import new_item_limit_not_taken, unknown_run
 from conductor_providers.state import RunView
 from conductor_providers.store import M
 from conductor_providers.worker import Worker, X
+
+#: The largest number a follower may give as its last event: what an ``INTEGER`` column holds in every SQL database. A
+#: larger one would be an error of the store's, a 500.
+_LAST_EVENT = 2**31 - 1
 
 #: The HTTP status a ``RefusalRoute`` answers a refused call with, by the type of the first problem. Every other type,
 #: conductor's own among them, is a 422. ``raised_outside_a_node`` refuses no call, so it has none: a run's view has it.
@@ -80,17 +85,21 @@ def _refusal(request: Request, refused: InvalidCallError) -> HTTPException:
 class _Request(Request):
     """A request whose JSON body is read by conductor's ``read_json``, so a key written twice is refused."""
 
+    _read: JsonValue
+
     async def json(self) -> Any:
-        """The body as plain data.
+        """The body as plain data, read once, as Starlette's own ``json`` reads it.
 
         Raises:
             HTTPException: It isn't JSON, or writes a key twice. FastAPI answers any other error raised here with a
                 400 that doesn't say what is wrong.
         """
-        try:
-            return read_json(await self.body())
-        except InvalidCallError as refused:
-            raise _refusal(self, refused) from None
+        if not hasattr(self, "_read"):
+            try:
+                self._read = read_json(await self.body())
+            except InvalidCallError as refused:
+                raise _refusal(self, refused) from None
+        return self._read
 
 
 class _EventStream(EventSourceResponse):
@@ -120,7 +129,10 @@ class RefusalRoute(APIRoute):
     (``python -m conductor.about errors``).
 
     A JSON body is read by conductor's ``read_json``. So a body that writes a key twice, such as a graph record with
-    two nodes of one id, is refused as ``repeated_key``, where Python's own reader drops the first.
+    two nodes of one id, is refused as ``repeated_key``, where Python's own reader drops the first. FastAPI reads the
+    body before it calls your dependencies, so text that isn't JSON, or a key written twice, is a 422 also where your
+    login would answer 401. A route that calls ``await request.json()`` itself has the same reader. What it refuses is
+    an ``HTTPException`` with the 422, not a ``JSONDecodeError``, so leave it to FastAPI.
 
     On the OpenAPI page, each route has a 422 with a list of ``Problem`` as its ``detail``.
 
@@ -198,7 +210,7 @@ def run_router(
         response: Response,
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
-        last_event_id: Annotated[int, Header()] = -1,
+        last_event_id: Annotated[int, Header(ge=-1, le=_LAST_EVENT)] = -1,
     ) -> AsyncIterator[tuple[int, str]] | None:
         """The run's events, checked before the stream starts, so a run the request may not see is a 404.
 

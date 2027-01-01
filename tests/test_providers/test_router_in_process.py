@@ -33,7 +33,7 @@ from conductor import (  # noqa: E402
     make_graph,
     subgraph,
 )
-from conductor_providers import RunView, StoredRun, Worker  # noqa: E402
+from conductor_providers import RunView, SqliteRunStore, StoredRun, Worker  # noqa: E402
 from conductor_providers.fastapi import RefusalRoute, run_router  # noqa: E402
 from fastapi import APIRouter, Depends, FastAPI, Header, Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
@@ -1376,8 +1376,9 @@ async def test_a_request_fastapi_refuses_is_answered_without_quoting_what_it_sen
         (b'{"graph": ', "json_invalid"),
         (b'{"graph": "\xff"}', "json_invalid"),
         (b'{"reason": "a", "reason": "b"}', "repeated_key"),
+        (b'{"reason": ' + b"[" * 200_000 + b"]" * 200_000 + b"}", "json_invalid"),
     ],
-    ids=["half", "not-utf-8", "a-key-twice"],
+    ids=["half", "not-utf-8", "a-key-twice", "nested-too-deep"],
 )
 async def test_every_route_reads_its_body_with_conductors_reader(body: bytes, code: str) -> None:
     """Text that isn't JSON, or that writes a key twice, is one problem at the body, on a host's own route too."""
@@ -1413,6 +1414,68 @@ class Booking:
 
     room: str
     seats: int
+
+
+async def test_a_host_route_that_reads_the_json_itself_reads_it_once_and_refuses_as_the_others() -> (
+    None
+):
+    """``request.json()`` gives the one value each time, as on any FastAPI route, and a body it can't read is the
+    422 of every route, not an error for the route to catch."""
+    own = APIRouter(route_class=RefusalRoute)
+
+    @own.post("/own")
+    async def own_route(request: Request) -> bool:
+        try:
+            return await request.json() is await request.json()
+        except ValueError:
+            return False
+
+    app = FastAPI()
+    app.include_router(own)
+    async with _serving(app) as client:
+        read = await client.post("/own", json={"a": 1})
+        refused = await client.post("/own", content=b"{nope")
+
+    assert (read.status_code, read.json()) == (200, True)
+    assert refused.status_code == 422
+    assert [(problem["type"], problem["loc"]) for problem in refused.json()["detail"]] == [
+        ("json_invalid", ["body"])
+    ]
+
+
+async def test_a_yes_or_no_for_a_nodes_version_has_the_type_it_has_in_python() -> None:
+    own = APIRouter(route_class=RefusalRoute)
+
+    @own.post("/own")
+    def own_route(record: GraphRecord) -> None:
+        raise NotImplementedError
+
+    app = _app(store=MemoryStore(), registry=lambda _: NodeRegistry())
+    app.include_router(own)
+    graph = {"nodes": {"a": {"node": "x", "version": True}}}
+    place = ["nodes", "a", "version"]
+    async with _serving(app) as client:
+        for path, body, loc in (
+            ("/compile", graph, ["body", *place]),
+            ("/runs", {"graph": graph}, ["body", "graph", *place]),
+            ("/estimate", {"graph": graph}, ["body", "graph", *place]),
+            ("/own", graph, ["body", *place]),
+        ):
+            (problem,) = (await client.post(path, json=body)).json()["detail"]
+            assert (problem["type"], problem["loc"]) == ("bool_is_not_a_number", loc), path
+
+
+@pytest.mark.parametrize("number", [2**31, 2**63, -2, -(2**64)])
+async def test_a_last_event_id_no_event_can_have_is_refused_before_the_store_is_asked(
+    number: int, tmp_path: Any
+) -> None:
+    app = _app(store=SqliteRunStore(tmp_path / "runs.db"), registry=lambda _: NodeRegistry())
+    async with _serving(app) as client:
+        refused = await client.get("/runs/r/events", headers={"Last-Event-ID": str(number)})
+
+    assert refused.status_code == 422
+    assert [problem["loc"] for problem in refused.json()["detail"]] == [["header", "last-event-id"]]
+    assert str(number) not in refused.text
 
 
 async def test_a_refused_reply_or_a_refused_change_names_nothing_of_pythons() -> None:

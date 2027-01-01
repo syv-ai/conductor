@@ -20,8 +20,7 @@ dependencies = ["syv-conductor==4.7.0", "pydantic>=2.14.2", "typing-extensions>=
 
 [project.optional-dependencies]
 # conductor_providers.fastapi, the HTTP routes. The worker and the store need no web framework.
-# 0.140.13 is the first that lists the events of an included router's stream, and that lets a stream be a 204.
-fastapi = ["fastapi>=0.140.13"]
+fastapi = ["fastapi>=0.151"]
 
 [project.urls]
 Repository = "https://github.com/syv-ai/conductor"

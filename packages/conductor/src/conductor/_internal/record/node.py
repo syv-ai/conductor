@@ -12,6 +12,7 @@ from typing import Annotated, Any
 
 from pydantic import (
     AfterValidator,
+    BeforeValidator,
     ConfigDict,
     Field,
     JsonValue,
@@ -32,7 +33,7 @@ from conductor._internal.problem import (
     no_json_form,
     value_free_errors,
 )
-from conductor._internal.types import KindByKey
+from conductor._internal.types import KindByKey, not_a_bool
 
 
 def empty(value: Mapping[str, Any]) -> bool:
@@ -160,7 +161,9 @@ class NodeRecord(ConductorModel):
     node: Annotated[str, WRITABLE]
     #: The version of the node definition, read strictly, as JSON's own number: ``true``, ``1.0`` and ``"2"`` are
     #: refused. Left out of the saved record when it is 1, like each field below when empty.
-    version: StrictInt = Field(default=1, exclude_if=lambda version: version == 1)
+    version: Annotated[StrictInt, BeforeValidator(not_a_bool)] = Field(
+        default=1, exclude_if=lambda version: version == 1
+    )
     #: What each input gets, by the input's name.
     inputs: Mapping[Name, InputEntry] = Field(default_factory=dict, exclude_if=empty)
     #: Whether the node is switched off, read strictly: ``true`` or ``false``, left out of the saved record when
