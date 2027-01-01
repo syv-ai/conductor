@@ -31,7 +31,8 @@ class NodeTitles(TypedDict, total=False):
             "outputs": {"result": {"title": "Med store bogstaver"}},
         }
 
-    They go to every version of the node, and each port to every version that declares it.
+    They go to every version of the node, and each port to every version that has it. A port one of the node's hooks
+    gives can be named too, though it exists only once a graph is compiled.
 
     Attributes:
         title: The node's title.
