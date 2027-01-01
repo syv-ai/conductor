@@ -9,7 +9,7 @@ hide:
 
 # Run graphs of typed Python functions
 
-You write the functions. Someone else wires them together in an editor, and the graph they draw reaches you as JSON. Conductor checks that graph, says what is wrong with it, and runs it.
+You write the functions. Someone else wires them together in an editor, and the [graph](glossary.md#graph) they draw reaches you as JSON. Conductor checks it, tells you what's wrong with it, and runs it.
 
 </div>
 <figure class="home-graph">
@@ -33,7 +33,7 @@ You write the functions. Someone else wires them together in an editor, and the 
 uv add syv-conductor
 ```
 
-A first graph, a question to a person, and a run you save and go on with days later.
+Make your first graph, let it ask a person, save it, and go on days later.
 
 [Getting started](getting-started.md){ .md-button .md-button--primary }
 
@@ -47,7 +47,7 @@ uv add syv-conductor
 uvx library-skills --all --yes
 ```
 
-The package brings skills for your coding agent, and a reference it can read offline.
+Your coding agent gets skills that teach it conductor, and a reference it can read offline.
 
 [Work with an agent](work-with-an-agent.md){ .md-button .md-button--primary }
 
@@ -59,9 +59,11 @@ The package brings skills for your coding agent, and a reference it can read off
 
 ## The graph above, as code
 
-A node is a function, and its type hints are its interface. They also say how often it runs: `line: str` takes one line, and `Series[str]` is many.
+A [node](glossary.md#node) is a function. Its type hints say what goes in and what comes out.
 
-A graph is plain JSON. `make_graph` writes it for you here, and an editor can write it just as well.
+They also say how often it runs. `lines` returns a [`Series`](glossary.md#series), which is many texts. `shout` takes one, so it runs once for each. You never write the loop.
+
+The graph is plain JSON. Here `make_graph` writes it for you, and an editor can write it just as well.
 
 </div>
 
@@ -99,11 +101,11 @@ print(graph.run_sync({"text": "a\nb\nc"}).outputs)  # {'result': 'A!+B!+C!'}
 
 ## What comes with it
 
-- **[A node can ask a person](getting-started.md#nodes-that-ask-a-person).** The run waits for the answer, and no work is done twice.
-- **[A run is JSON](getting-started.md#save-it-and-answer-later).** Save it, and go on in another process, after a deploy if need be.
-- **[A mistake has a place](getting-started.md#when-something-is-wrong).** An editor can mark it on the node, in your own words.
-- **[Runs over HTTP](serving-runs.md).** Routes for FastAPI that start, follow and answer runs, with many workers.
-- **[Nodes as an agent's tools](agents.md).** A Pydantic AI agent calls your nodes, and stops when one asks a person.
-- **Three dependencies.** Pydantic, Polars and typing-extensions. The web framework, the database and the login are yours.
+- **[A node can ask a person](getting-started.md#nodes-that-ask-a-person).** The run waits for the answer, for days if it has to. What is done isn't done again.
+- **[A run is JSON](getting-started.md#save-it-and-answer-later).** Save it, and go on in another process, even after a deploy.
+- **[A mistake has a place](getting-started.md#when-something-is-wrong).** An editor can show it right on the node, in your own words.
+- **[Runs over HTTP](serving-runs.md).** You get routes for FastAPI that start, follow and answer runs, on as many servers as you need.
+- **[Nodes as an agent's tools](agents.md).** A Pydantic AI agent can call your nodes, and it pauses when one asks a person.
+- **Your app stays yours.** Conductor needs Pydantic, Polars and two small typing packages. You pick the web framework, the database and the login.
 
 </div>

@@ -1,6 +1,6 @@
 # Work with an agent
 
-A coding agent writes good conductor code when it reads the rules of the version you have installed, and not what it remembers. So the package brings them along: two skills, a reference, and errors that say how to fix what is wrong.
+Your coding agent may remember an older conductor, or none at all. So the package brings what it needs to know, for the version you have installed: two skills, a reference, and errors that say how to fix what is wrong.
 
 ## Set it up
 
@@ -11,22 +11,31 @@ uv add syv-conductor
 uvx library-skills --all --yes
 ```
 
-[`library-skills`](https://library-skills.io) finds the skills inside your installed packages and links them into `.agents/skills/`. Add `--claude` to link them into `.claude/skills/` too, for Claude Code. `--all` links those of every package that has some. To take conductor's alone, name them:
+[`library-skills`](https://library-skills.io) finds the [skills](glossary.md#skill) inside your installed packages and links them into `.agents/skills/`, where your agent can find them.
+
+Do you use Claude Code? Add `--claude`, and they are linked into `.claude/skills/` too.
+
+`--all` takes the skills of every package that has some, and `--yes` takes them without asking you. Leave both out, and it asks you first. It's enough that your project lists one of conductor's packages. If you only want conductor's, name them:
 
 ```bash
 uvx library-skills --yes --skill conductor-add-node --skill conductor-create-graph
 ```
+
+You get these two:
 
 | Skill | Your agent uses it to |
 |---|---|
 | `conductor-add-node` | turn a function into a node: its types, controls, outputs, retries, versions and questions to a person |
 | `conductor-create-graph` | wire nodes into a graph, run it, read its problems and answer its questions |
 
-They are links into the installed package. So when you upgrade conductor, the skills follow. `uvx library-skills --check` says if they have come apart.
+!!! tip
+    The skills are links into the installed package. So when you upgrade conductor, they follow along. `uvx library-skills --check` tells you if something is out of step.
 
 ## Say what you want
 
-Describe what goes in, what comes out, and where a person decides. The agent works out the nodes. This is a prompt to start from:
+Tell the agent what goes in, what comes out, and where a person decides. It works out the [nodes](glossary.md#node).
+
+Here is a prompt you can start from:
 
 ```text
 Use conductor for this, with the conductor-add-node and conductor-create-graph skills.
@@ -42,15 +51,17 @@ A person decides on every invoice of 1000 or more.
 4. Run it on an example, and show me the output and any question it asks.
 ```
 
-The signatures are the design. Once they are right, each node is a small function with a test of its own, and you can review one at a time. [Getting started](getting-started.md#nodes-that-ask-a-person) builds this same example by hand.
+Take your time with step 1, because the signatures are the design. Once they are right, each node is a small function with a test of its own, and you can review one at a time.
+
+Want to see what you should get? [Getting started](getting-started.md#nodes-that-ask-a-person) builds the same example by hand.
 
 ## How the agent knows it is right
 
-Three checks say what is wrong and how to fix it, so the agent can go on without asking you.
+You don't want to be the one who finds each mistake. Conductor checks the code in three places, and each time it says what is wrong and how to fix it. So your agent can mend it and go on.
 
-**The declaration,** when the module is imported. A node conductor can't use is a `NodeDeclarationError` at once.
+**When the module is imported.** If conductor can't use a node, you get a `NodeDeclarationError` at once.
 
-**The graph,** when it is compiled. A mistake is a problem at a place, and nothing has run:
+**When the graph is compiled.** Each mistake is a [problem](glossary.md#problem) with a place, and none of your nodes have run yet. Here the graph asks for a node called `shuot`:
 
 ```python
 from conductor import Graph, NodeRegistry, make_graph
@@ -77,14 +88,16 @@ for problem in Graph.compile(record, registry).problems:
     print(problem.msg)  # The registry has no node 'shuot'. Add it to the registry, or use one that registry.describe() lists.
 ```
 
-**The registry,** in your tests. `check_registry` runs each example you give, and finds what a call can't show, such as a node that changes the value it was given:
+**When your tests run.** You give `check_registry` an example or two of each node, and it runs them. It also finds what you wouldn't see by calling the node yourself, such as a node that changes the value it was given:
 
 ```python
 from conductor.testing import check_registry
 
-examples = {"count": [{"text": "a b"}], "shout": [{"line": "a"}]}
-print(check_registry(registry, examples=examples))  # []
+found = check_registry(registry, examples={"count": [{"text": "a b"}], "shout": [{"line": "a"}]})
+print(found)  # []
 ```
+
+The list is empty, so nothing is wrong. 🎉
 
 ## Where the agent looks things up
 
@@ -95,8 +108,10 @@ print(check_registry(registry, examples=examples))  # []
 | what a problem means, with an example | `python -m conductor.about unknown_node` |
 | this site, without the package | [`llms.txt`](https://syv-ai.github.io/conductor/llms.txt), and any page as Markdown: [`agents.md`](https://syv-ai.github.io/conductor/agents.md) for `agents/` |
 
-The first three need no network, and always fit the version in the project.
+The first three work without a network, and always match the version in your project.
 
 ## Agents that use your nodes
 
-This page is about an agent that writes your code. To let an agent in your app call your nodes as its tools, see [Nodes as an agent's tools](agents.md).
+This page is about an agent that writes your code.
+
+You can also have an agent inside your app that calls your nodes as its tools. For that, see [Nodes as an agent's tools](agents.md).

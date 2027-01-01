@@ -1,8 +1,8 @@
 """Builds the docs site into ``site/``: ``uv run --group docs python scripts/docs/build.py``.
 
 Zensical makes the site from ``build/docs``, a copy of ``docs/`` with the pages written from elsewhere put in
-(``zensical.toml``). ``getting-started.md`` is the README from its first section on, ``problems.md`` is what
-``python -m conductor.about problems`` prints, and some illustrated pages get data from a run of their code.
+(``zensical.toml``). ``problems.md`` is what ``python -m conductor.about problems`` prints, and some illustrated pages
+get data from a run of their code.
 
 For agents, the site also has each page as the Markdown it is made from, such as ``agents.md`` beside ``agents/``, and
 ``llms.txt``, which lists them.
@@ -22,14 +22,12 @@ from problems import write_problems
 
 ROOT = Path(__file__).parents[2]
 DOCS, SITE = ROOT / "build" / "docs", ROOT / "site"
-_ON_GITHUB = "https://github.com/syv-ai/conductor/blob/main/docs/"
 
 
 def main() -> None:
     """Gathers the pages, builds the site, and puts the Markdown for agents beside it."""
     shutil.rmtree(DOCS, ignore_errors=True)
     shutil.copytree(ROOT / "docs", DOCS)
-    (DOCS / "getting-started.md").write_text(_getting_started((ROOT / "README.md").read_text()))
     write_problems(DOCS)
     write_explainers(DOCS)
     subprocess.run(["zensical", "build", "--clean", "--strict"], cwd=ROOT, check=True)
@@ -37,12 +35,6 @@ def main() -> None:
     for page in DOCS.glob("*.md"):
         shutil.copy(page, SITE / page.name)
     (SITE / "llms.txt").write_text(_llms_txt(config))
-
-
-def _getting_started(readme: str) -> str:
-    """Returns the README as a page of the site: without its logo, and with its links to the docs made the site's own."""
-    _, _, text = readme.partition("</p>\n\nYou write")
-    return "# Getting started\n\nYou write" + text.replace(_ON_GITHUB, "")
 
 
 def _llms_txt(config: dict[str, Any]) -> str:

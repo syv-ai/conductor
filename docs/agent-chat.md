@@ -1,36 +1,33 @@
 # A chat with an agent over HTTP
 
-This is a whole chat with a [Pydantic AI agent whose tools are nodes](agents.md), on two routes. One has the agent go on, from a prompt or from the answers it waited for. The other takes a person's answer to what a node asks. Everything between two requests is JSON, so any process can take the next one. A scripted model stands in for a real one.
+Let's put an [agent](agents.md) behind a web API, so a person can chat with it from a browser.
 
-`refund` pays once a person has approved, and no answer may pay twice. The host sees to that in this way:
+The agent can pay money back for an order. But a person has to approve it first, and nobody wants to pay twice. 💸
 
-- **It checks first, and then takes the chat.** A request that is refused has done nothing. Of two clicks at once, one takes the chat and the other is refused.
-- **Once a chat is taken, only a save gives it back.** An error never does, whatever raised it.
-- **One request answers one call, and its run is saved as soon as it has gone on.** Conductor refuses an answer to a question that is no longer open. So what is saved is never done again.
-- **An answer only runs its call.** It doesn't wait for the model. Once no question is open, the client sends a prompt without `text`, and the agent is told of every call.
+This is how it goes:
+
+1. The person writes "Refund A1."
+2. The agent calls the [tool](glossary.md#tool) `refund`, and it asks: "Pay 50 back for A1?"
+3. The person says yes, and the money is paid.
+4. The agent goes on, and tells how it went.
+
+There can be days between two of those steps. So everything you keep between two requests is JSON, and any process can take the next one.
+
+You need two routes: one for what the person writes, and one for an answer to a question.
+
+!!! tip
+    Put the blocks on this page after one another in a file, and you have the whole app. It runs as it is, since a scripted model stands in for a real one.
+
+    The comments that start with `yours:` are where your own code goes.
+
+## The nodes
+
+First, the [nodes](glossary.md#node). One asks a person, and one pays:
 
 ```python
 from dataclasses import dataclass
-from typing import Annotated, Any
 
-from conductor import Ask, Context, Graph, NodeRegistry, Run, Waiting, make_graph
-from conductor_providers.fastapi import RefusalRoute
-from conductor_ai import NodeToolset, tool_result
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
-from fastapi.testclient import TestClient
-from pydantic import BaseModel, TypeAdapter
-from pydantic_ai import Agent, DeferredToolRequests, RunContext
-from pydantic_ai.messages import (
-    ModelMessage,
-    ModelMessagesTypeAdapter,
-    ModelResponse,
-    TextPart,
-    ToolCallPart,
-    ToolReturnPart,
-)
-from pydantic_ai.models.function import AgentInfo, FunctionModel
-
-# The nodes.
+from conductor import Ask, Context, NodeRegistry, make_graph
 
 
 @dataclass(frozen=True)
@@ -68,9 +65,17 @@ registry.subgraph("refund", refund, description="Pays an order back, once a pers
 
 def nodes_of(user: str) -> NodeRegistry[Services]:
     return registry  # yours: the nodes this user has
+```
 
+`refund` is a [subgraph](subgraphs.md) with both of them: first `approve`, and then `pay`.
 
-# The agent. It is offered the refund, and not the node that pays.
+## The agent
+
+```python
+from conductor_ai import NodeToolset
+from pydantic_ai import Agent, DeferredToolRequests, RunContext
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 
 def scripted(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -91,9 +96,17 @@ agent = Agent(
 @agent.toolset(per_run_step=False)
 def offered(ctx: RunContext[Services]) -> NodeToolset[Services]:
     return NodeToolset(nodes_of(ctx.deps.user), ["refund"])
+```
 
+The agent gets `refund`, and not `pay`. If it had `pay`, the model could call it with nobody asked.
 
-# What you keep of a chat, and what you send a client.
+`scripted` is the model. It asks for a refund, and then it says what came of it. Put a real one in its place.
+
+## What you keep
+
+```python
+from conductor import Waiting
+from pydantic import BaseModel, TypeAdapter
 
 REQUESTS = TypeAdapter(DeferredToolRequests)
 
@@ -108,7 +121,20 @@ class Chat(BaseModel):
 class Reply(BaseModel):
     text: str | None = None
     questions: dict[str, list[Waiting]] = {}  # by tool call; never the saved run
+```
 
+`Chat` is what you save. It has the messages, and the calls that wait, each with its [run](glossary.md#run).
+
+`Reply` is what the client gets. It has the questions, but never the saved run, since [that has every input and result](agents.md#a-waiting-call-holds-the-whole-run).
+
+## Take the chat, and give it back
+
+What if the person clicks twice? Then you get two requests at once, and only one of them may pay.
+
+So a request *takes* the chat before it does anything:
+
+```python
+from fastapi import HTTPException
 
 chats: dict[str, str] = {}  # yours: a table in your database, with who may see and answer each chat
 
@@ -127,6 +153,18 @@ def take(chat_id: str, chat: Chat) -> None:
 
 def save(chat_id: str, chat: Chat, *, taken: bool) -> None:
     chats[chat_id] = chat.model_copy(update={"taken": taken}).model_dump_json()
+```
+
+Here `chats` is a dict. Yours is a table in your database, and `take` is a single `UPDATE`, so only one request can win. The other gets a 409.
+
+Only `save` gives the chat back. If something goes wrong, the chat stays taken. You'll see why [below](#when-something-goes-wrong).
+
+## Read the runs back
+
+Each call that waits has a saved run. These two read them, and find the questions that are still open:
+
+```python
+from conductor import Graph, Run
 
 
 def runs_of(chat: Chat) -> dict[str, Run[Services]]:
@@ -141,6 +179,19 @@ def runs_of(chat: Chat) -> dict[str, Run[Services]]:
 
 def open_questions(chat: Chat) -> dict[str, list[Waiting]]:
     return {call_id: run.waiting for call_id, run in runs_of(chat).items() if run.waiting}
+```
+
+The runs are read with the nodes of the user who has the chat, no matter who answers.
+
+## Let the agent go on
+
+This calls the agent, tells it the result of each call that asked, and saves the chat:
+
+```python
+from typing import Any
+
+from conductor_ai import tool_result
+from pydantic_ai.messages import ModelMessagesTypeAdapter
 
 
 async def go_on(chat_id: str, chat: Chat, prompt: str | None) -> Reply:
@@ -160,9 +211,19 @@ async def go_on(chat_id: str, chat: Chat, prompt: str | None) -> Reply:
     after.requests = REQUESTS.dump_json(result.output).decode()
     save(chat_id, after, taken=False)
     return Reply(questions=open_questions(after))
+```
 
+If the agent is done, there's a text. If a node asked something, there are questions.
 
-# The routes. RefusalRoute makes a wrong answer a 422 that says what is wrong.
+## The routes
+
+Now the web part. `RefusalRoute` makes a wrong answer a 422 that says what is wrong:
+
+```python
+from typing import Annotated
+
+from conductor_providers.fastapi import RefusalRoute
+from fastapi import APIRouter, Depends, FastAPI
 
 router = APIRouter(route_class=RefusalRoute)
 
@@ -177,8 +238,11 @@ class Prompt(BaseModel):
 
 class Answers(BaseModel):
     answers: dict[str, Any]  # by the question's waiting id
+```
 
+### What the person writes
 
+```python
 @router.post("/chats/{chat_id}")
 async def say(chat_id: str, prompt: Prompt, user: Annotated[str, Depends(caller)]) -> Reply:
     chat = read(chat_id) or Chat(user=user)
@@ -188,8 +252,13 @@ async def say(chat_id: str, prompt: Prompt, user: Annotated[str, Depends(caller)
         raise HTTPException(409, "There is nothing to go on with.")
     take(chat_id, chat)
     return await go_on(chat_id, chat, prompt.text)
+```
 
+It checks first, and takes the chat after. So a request that is refused has done nothing.
 
+### What the person answers
+
+```python
 @router.post("/chats/{chat_id}/calls/{call_id}")
 async def answer(chat_id: str, call_id: str, body: Answers) -> Reply:
     chat = read(chat_id)
@@ -207,17 +276,35 @@ async def answer(chat_id: str, call_id: str, body: Answers) -> Reply:
 
 app = FastAPI()
 app.include_router(router)
+```
 
-# A person's side of it.
+One request answers one call. As soon as its run has gone on, it's saved. And conductor refuses an answer to a question that is no longer open. So what is saved is never done again.
+
+This route doesn't call the model. When no questions are left, the client sends a prompt without `text` to the first route, and the agent is told about every call.
+
+## Try it
+
+The person asks for a refund, and gets a question back:
+
+```python
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 first = client.post("/chats/c1", json={"text": "Refund A1."}).json()
 [question] = first["questions"]["call-1"]
 print(question["prompt"])  # Pay 50 back for A1?
+```
 
+The question wants a `bool`. So what if the client sends `"yes"`?
+
+```python
 wrong = client.post("/chats/c1/calls/call-1", json={"answers": {question["id"]: "yes"}})
 print(wrong.status_code)  # 422
+```
 
+It's refused, and nothing has happened. Now let's send a real answer, and send it twice:
+
+```python
 right = {"answers": {question["id"]: True}}
 print(client.post("/chats/c1/calls/call-1", json=right).json()["questions"])  # {}
 print(client.post("/chats/c1/calls/call-1", json=right).status_code)  # 422
@@ -225,11 +312,36 @@ print(client.post("/chats/c1", json={}).json()["text"])  # {'outputs': {'result'
 print(payments)  # ['50 for A1, by ida']
 ```
 
-**If the model can't be reached, or the process dies, the chat stays taken.** What was done since the last save isn't known, so look before you set `taken` back to false:
+The second answer was refused, and the money was paid once. 🎉
 
-- **While the agent went on,** nothing of it is saved. The client sends the same prompt again, and the agent may call again what it had called. What an answer ran is saved, and isn't run again.
-- **While a run went on,** it may have paid without being saved. Its question is still open, and the same answer pays again. So look in the bank first, or have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once).
+## When something goes wrong
 
-**A chat that is busy refuses an answer too,** with a 409 and nothing done: when two people answer two calls at once, or while the agent writes. The client then sends the same answer again.
+If the model can't be reached, or your process dies, the chat stays taken.
 
-**This chat answers the questions of nodes alone.** An agent with other calls that wait, such as one for [approval](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) or the `AskUser` of pydantic-ai-harness, can't go on here. Show those to a person too, and give `build_results` an answer to each, as [the guide](agents.md#a-node-that-asks-a-person) does.
+That's on purpose. You don't know what was done since the last save. So look before you set `taken` back to false.
+
+**Did it happen while the agent went on?** Then nothing of that is saved. The client sends the same prompt again, and the agent may make the same calls again. But what an answer ran is saved, so that isn't run again.
+
+**Did it happen while a run went on, after an answer?** Then look in the bank first.
+
+!!! warning
+    The run may have paid without being saved. Its question is still open, so the same answer pays again.
+
+    You can also have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once).
+
+### When the chat is busy
+
+Two people can answer two different calls at once, or somebody can answer while the agent is writing. Then the one who comes last gets a 409, and nothing has been done for it. The client sends the same answer again.
+
+### When other tools wait too
+
+This chat can only answer the questions of nodes.
+
+Does your agent have other calls that wait, such as one for [approval](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval), or the `AskUser` of pydantic-ai-harness? Then it can't go on here. Show those to a person too, and give `build_results` an answer to each, as in [approvals and questions together](agents.md#approvals-and-questions-together).
+
+## Recap
+
+- Everything between two requests is JSON, so a person can take days to answer.
+- Check first, then take the chat. Only a save gives it back.
+- Save a run as soon as it has gone on.
+- Send the client the questions, and never the saved run.

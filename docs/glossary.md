@@ -34,7 +34,7 @@ See [Writing nodes for others](writing-nodes.md).
 
 A node's **inputs** are the function's parameters. Its **outputs** are what it returns. In `shout`, `line` is an input.
 
-When a function returns one value, that output is called `result`.
+When a function returns one value, that output is called `result`. When it returns a dataclass, each field is an output.
 
 A graph has inputs and outputs of its own too: what you give it, and what you get back.
 
@@ -46,23 +46,29 @@ An input or an output, when it doesn't matter which one.
 
 The set of nodes your graphs can use. It's a `NodeRegistry`, and you add a node to it with `@registry.node(...)`.
 
-A graph can only use what is in the registry. So that's also how you decide what other people can do.
+A graph can only use what is in the registry. So that's also how you decide which nodes other people get.
 
 ### Widget
 
-The control a person sees for an input in an editor, such as a dropdown or a large text field. You pick one with `Param(widget=...)`, and often you don't need to, because the type is enough.
+The control a person sees for an input in an editor, such as a dropdown or a large text field. You pick one with `Param(widget=...)`. Often you don't need to, because the editor can choose one from the type.
 
 ### Choice
 
-One of the values an input can have, with a title and a description for people to read.
+One of the values an input or an answer can have. You can give it a title and a description for people to read, with `Choice("s", "Small")`.
+
+The input takes nothing else. To only propose some values, use `Param(suggestions=...)`.
 
 ### Policy
 
-How conductor calls a node: how many times to retry, how long to wait, how many calls at once. For example, `Policy(retries=3)`.
+How conductor calls a node: how many times to try again, how long a try may take, how many calls at once. For example, `Policy(retries=3)`.
+
+You set it on the node: `@registry.node("fetch", policy=Policy(retries=3))`.
 
 ### Context
 
-Things your nodes need that don't belong in the graph, such as a database client or the current user. You pass it when you run the graph, and a node asks for it with `ctx: Context[...]`. It's never saved.
+Things your nodes need that don't belong in the graph, such as a database client or the current user. You pass it when you run the graph, with `context=...`. A node asks for it with its first parameter, `ctx: Context[...]`.
+
+It's never saved with the run, so you pass it again when you go on.
 
 ### Host
 
@@ -72,25 +78,29 @@ The app that uses conductor. Most likely, yours.
 
 ### Graph
 
-Nodes, and how they are connected. You can run it.
+Nodes, and how they are connected. You get one from `Graph.compile(...)`, and then you can run it.
 
 ### Graph record
 
-The graph as JSON. An editor saves it, you store it, and `Graph.compile(...)` turns it into a graph you can run.
+What you save of a graph: its nodes, their edges and its inputs and outputs, as JSON. An editor makes it, you store it, and `Graph.compile(...)` turns it into a graph you can run.
 
 `make_graph(...)` writes one for you from Python.
 
 ### Edge
 
-A connection from one node's output to another node's input.
+A connection from one node's output to another node's input. In the graph record, an input lists its edges under `sources`.
+
+An edge can also take one field of a value, such as the `name` of an invoice.
 
 ### Constant
 
-A fixed value for an input, stored in the graph itself. It's the same on every run.
+A fixed value for a node's input, stored in the graph itself. It's the same on every call, in every run.
 
 ### Compile
 
 To check a graph record against your registry, and get a graph back. It happens in `Graph.compile(...)`. None of your nodes are called.
+
+It works for a half-finished graph too. What is wrong with it becomes problems.
 
 ### Problem
 
@@ -100,17 +110,21 @@ A graph with a mistake in it gives you a list of them in `graph.problems`. See [
 
 ### Subgraph
 
-A whole graph used as one node inside another graph. See [A graph inside a graph](subgraphs.md).
+A whole graph used as one node inside another graph. You make one with `subgraph(...)`. See [A graph inside a graph](subgraphs.md).
 
 ### Branch
 
-One of several ways a graph can go. A node with branches gives a value to one of them, and the nodes after the others are skipped.
+One of several ways a graph can go. In the code, it's an output with the default `SKIPPED`.
+
+A node with branches gives a value to one of them at most. The others are **skipped**, and so are the nodes that need a value from them.
 
 ## One or many
 
 ### Series
 
 A list where conductor handles each item on its own. If a node returns `Series[str]`, the next node that takes a `str` runs once for each text.
+
+Inside your function, it's a normal list.
 
 A plain `list` is different. It's one value, and it's passed along whole.
 
@@ -126,59 +140,78 @@ What you get when a node returns a series: the nodes after it run once per item.
 
 To take all the items of a loop in one call. A node does it by asking for a `Series` as its input. That ends the loop.
 
+Items that are `None` are left out, unless you ask for them with `Series[str | None]`.
+
 ### Table
 
-Rows and columns, as a Polars `DataFrame`. It counts as one value.
+Rows and columns. You write the type as `Table`, or `Table[Invoice]` to say which columns it has, and your function gets a Polars `DataFrame`.
+
+It counts as one value. To handle each row on its own, return the rows as a `Series`.
 
 ## Running it
 
 ### Run
 
-One time through a graph, with its inputs and everything that has happened so far. You get one from `graph.run(...)`.
+One time through a graph, with its inputs and everything that has happened so far. You get one from `await graph.run(...)`, or from `graph.run_sync(...)` in code that isn't async.
 
 A run never changes. When you answer a question or go on, you get a new run back. And you can save it as JSON with `run.to_json()`.
 
 ### Call
 
-One time a node's function is called. In a loop over three items, a node has three calls.
+One time a node is called. In a loop over three items, a node has three calls.
+
+If a call fails and is tried again, it's still the same call.
 
 ### Status
 
-Where a run is: for example `waiting`, `complete` or `failed`. It's in `run.status`.
+How far a run has got, or how it ended. It's in `run.status`, and it's one of these:
+
+- `ready`: there are calls left to make, and it can go on.
+- `running`: it was saved while it was going.
+- `waiting`: it needs an answer from a person.
+- `complete`: everything is done.
+- `failed`, `timed_out` or `stopped`: it ended early, and you can resume it.
+- `cancelled` or `declined`: somebody ended it, and it's over for good.
+
+When a run ended early or for good, `run.cause` is the problem that says why.
 
 ### Question
 
-What a node asks a person. The node does it with `raise Ask("Approve 5000 kr.?")`, and the run waits.
+What a node asks a person. The node says it may ask, with `asks=True`, and does it with `raise Ask("Approve 5000 kr.?")`.
+
+The nodes that need the answer wait. The rest of the graph goes on. You find the questions in `run.waiting`.
 
 ### Answer and decline
 
-A person can **answer** a question with `run.answer(...)`, and the run can go on. Or they can **decline** with `run.decline(...)`, and the run ends there.
+When a person **answers** a question, you give it to the run with `run.answer(...)`, and then you can resume it. When they **decline**, you call `run.decline(...)`, and the run ends there for good.
+
+Saying no to one invoice in a loop is an answer, `False`. The run goes on with the others.
 
 ### Resume
 
-To go on with a run: after an answer, after a restart, or in another process. Calls that are done aren't made again.
+To go on with a run, with `run.resume(...)`: after an answer, after a restart, or in another process. Calls that are done aren't made again.
 
 ### Reuse
 
-To take the result of an earlier call instead of making it again, because its arguments and its code are the same. That's what makes `run.again(...)` fast.
+To take the result of a call from the run before, instead of making it again, because its arguments and its code are the same. It happens when you run again with `run.again(...)`, and that's why only what changed is called.
 
 ### Left out
 
-A call that wasn't made because an input got `None`, and its type doesn't accept `None`. You find them in `run.left_out`.
+A call that wasn't made because an input got `None`, and its type doesn't accept `None`. The node gives `None` for that item, and the run goes on. You find these calls in `run.left_out`.
 
 ### Event
 
-Something that just happened in a run, such as a node that finished. You get them one by one with `run.stream()`.
+Something that just happened in a run, such as a node that finished. You get them one by one with `async for event in run.stream()`.
 
 ## Running it on a server
 
 ### Store
 
-Where your runs are kept, normally a table in your database. See [Serving runs over HTTP](serving-runs.md).
+Where a server keeps its runs, normally a table in your database. See [Serving runs over HTTP](serving-runs.md).
 
 ### Worker
 
-The part of your server that takes runs from the store and runs them. You can have [many](many-workers.md).
+The part of your server that takes runs from the store, runs them, and saves how far they got. You can have [many](many-workers.md) that share one store.
 
 ## Agents
 

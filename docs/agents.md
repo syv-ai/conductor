@@ -1,14 +1,22 @@
 # Nodes as an agent's tools
 
-An agent is a language model that calls tools until it has an answer. `syv-conductor-ai` is built on [Pydantic AI](https://pydantic.dev/docs/ai/), and makes your nodes the tools of its agents. The model fills in a node's inputs, conductor checks them and runs the node, and the model is told what came of it.
+With `syv-conductor-ai` you can give your [nodes](glossary.md#node) to an [agent](glossary.md#agent), as the [tools](glossary.md#tool) it can call.
+
+An agent is a language model that calls tools until it has an answer. And your nodes make good tools, since they already have types, checks, descriptions and retries.
+
+The package is built on [Pydantic AI](https://pydantic.dev/docs/ai/).
+
+## Install it
 
 ```bash
 uv add syv-conductor-ai "pydantic-ai-slim[anthropic]"
 ```
 
-The package brings Pydantic AI without a model provider. You choose yours, as `anthropic` here.
+Pydantic AI comes with the package, but without a model provider. You choose yours. Here it's `anthropic`.
 
 ## A first agent
+
+Let's make an agent that can look up what an order cost, and pay money back:
 
 ```python
 from dataclasses import dataclass
@@ -50,16 +58,42 @@ result = agent.run_sync("What did A1 cost?", deps=Services("ida"))
 print(result.output)  # {"price":{"outputs":{"result":250},"failed_calls":[]},"refund":{"outputs":{"result":"ida paid 1 back for a"},"failed_calls":[]}}
 ```
 
-`TestModel` is Pydantic AI's model for tests. It calls every tool once, with arguments made up from the schema, and no request is sent.
+The two functions are normal nodes. `NodeToolset(registry, ["price", "refund"])` makes tools of them, and the agent gets them as a [toolset](glossary.md#toolset).
 
-- **The model can call every node you name, by itself and with any arguments the node takes.** Say a subgraph has a person approve before it pays. Name the subgraph and not the node that pays, or the model can pay with nobody asked. The subgraph finds its own nodes in the registry, and they are no tools.
-- To offer every node, write `NodeToolset(registry, registry)`, since a registry gives its ids. A node added later is then offered too. Every node must then be one that [can be a tool](#what-the-model-reads): the registry of `conductor_nodes` has some that can't, such as `control-switch`.
-- A subgraph is a tool as a node is. To make a whole graph one, add it as a subgraph: `registry.subgraph("refund-order", record)`.
-- The agent's `deps` is the run's context. A registry with no `context_type` goes with any `deps`.
-- A node runs as in any graph: its `Policy` holds, also across calls the model makes at once, and a `def` node never blocks the event loop.
-- The toolset has the nodes as they were in the registry when it was made.
+For each call the model makes, conductor will:
+
+- Check what the model filled in against your types.
+- Run the node, as in any [graph](glossary.md#graph). Its `Policy` holds, also when the model makes many calls at once.
+- Tell the model what came of it.
+
+The agent's `deps` is the run's [context](glossary.md#context). That's how `refund` knows that the user is Ida. If your registry has no `context_type`, you can use any `deps` you like.
+
+!!! tip
+    `TestModel` is Pydantic AI's model for tests. It calls every tool once, with arguments it makes up, and sends nothing over the network. So you can run this without an API key.
+
+!!! note "`def` or `async def`?"
+    Both work. A `def` node never blocks the event loop.
+
+### Choose what the model can do
+
+!!! warning
+    The model can call every node you name, by itself, and with any arguments the node takes.
+
+Say you have a [subgraph](subgraphs.md) where a person approves, and then a node pays. Name the subgraph, and not the node that pays. If you name them both, the model can pay without asking anybody.
+
+The subgraph still finds its own nodes in the registry. They don't become tools.
+
+So to make a whole graph a tool, add it as a subgraph with `registry.subgraph("refund-order", record)`, and name that.
+
+Do you want to offer every node? Write `NodeToolset(registry, registry)`. Then each of them has to be one that [can be a tool](#a-node-that-cant-be-a-tool). Some in `conductor_nodes` can't, such as `control-switch`.
+
+A toolset has the nodes that were in the registry when you made it. If you add a node and make the toolset again, `NodeToolset(registry, registry)` offers the new one too.
 
 ## What the model reads
+
+A model picks a tool by its description, and fills it in by the descriptions of its inputs. So it pays to write good ones.
+
+You can see what it gets:
 
 ```python
 tool = NodeToolset(registry, ["price"]).tools["price"].tool_def
@@ -68,9 +102,22 @@ print(repr(tool.description))  # 'Price\nFinds what an order cost.'
 print(tool.parameters_json_schema["properties"])  # {'order': {'type': 'string', 'description': "The order's number, such as A1."}}
 ```
 
-A model chooses a tool by its description and fills it in by those of its inputs. It is given what a person is shown in an editor: a node's title and description, and for each input its title, its description and its choices with their titles and descriptions, also those of a model's fields. The suggestions of an input aren't sent, so write in its description what the model should know of them. The texts come from the docstring or from `Param`, as [Writing nodes for others](writing-nodes.md) says. For other words, or another language, give the toolset `registry.reword(...)`.
+It's the same as a person sees in an editor:
 
-**Names.** Model providers take fewer names than conductor does. A tool is named by its node's id, and each character that isn't an ASCII letter, a digit, `_` or `-` is written `_`. A name that would start with a digit or `-` gets a `_` in front, and the whole is cut at 64 characters. The inputs are named the same way:
+- The node's title and description.
+- The title and description of each input, and of the fields, when an input is a model.
+- The choices, with their titles and descriptions.
+
+They come from the docstring or from `Param`, as you can read in [writing nodes for others](writing-nodes.md).
+
+!!! tip
+    The suggestions of an input aren't sent. If the model should know about them, write it in the description.
+
+Do you want other words for the model, or another language? Give the toolset `registry.reword(...)`.
+
+### The names
+
+Model providers allow fewer characters in a name than conductor does. So some names change a little:
 
 ```python
 greeting = NodeRegistry()
@@ -88,39 +135,76 @@ print(tool.parameters_json_schema["properties"])  # {'full_name': {'type': 'stri
 print(tool.metadata and tool.metadata["id"])  # greet:v2
 ```
 
-The name is made from the id alone, so a saved conversation finds its tool again in any process. Two of the nodes you name, or two inputs of one, that would have one name are refused where the toolset is made. The names inside a value, such as a table's columns, are sent as they are. Pydantic AI's `prefixed` makes a name longer and doesn't cut it, so keep prefix and name within 64. And an agent with a typed output has a tool of its own, `final_result`, so a node can't go by that name there.
+The tool has the name of its node, but:
 
-**A node that can't be a tool** is refused where the toolset is made. An input that is `constant_only` is never offered to a model: whoever builds the graph sets it. So a node with such an input and no default can't run on what a model gives it. Set the input in a subgraph, and name the subgraph.
+- Each character that isn't an ASCII letter, a digit, `_` or `-` becomes `_`.
+- If it would start with a digit or `-`, it gets a `_` in front.
+- It's cut at 64 characters.
+
+The inputs are named in the same way. Names inside a value, such as the columns of a table, are sent as they are.
+
+The name comes only from the id. So when you load a saved conversation in another process, it finds its tools again.
+
+!!! note "When two names clash"
+    If two nodes, or two inputs of one node, get the same name, you get an error when you make the toolset.
+
+    An agent with a typed output has a tool of its own called `final_result`. So a node can't have that name there.
+
+### A node that can't be a tool
+
+Some inputs take only a constant. They are `constant_only`, and it's the person who builds the graph who sets them. A model never sees them.
+
+So if a node has one of those, and it has no default, the model can't run it. You get an error when you make the toolset.
+
+What to do? Put the node in a subgraph, set the input there, and name the subgraph.
 
 ## What the model is told
 
-| The run | The model is told |
-|---|---|
-| a wrong argument | what is wrong with each, so it can try again; it counts against the agent's `retries`, which is 1 unless you set it |
-| complete | the outputs by name: `{"outputs": {"result": 250}, "failed_calls": []}` |
-| complete, and a call failed under `Policy(on_failure="skip")` | the same, with the message of each failed call: `{"outputs": {"result": null}, "failed_calls": ["..."]}` |
-| waiting for a person | nothing yet: the agent stops ("A node that asks a person") |
-| declined | that the call failed, since a person was asked and said no, with the reason they gave |
-| failed, or ended early in another way | that the call failed, with the message of `run.cause` |
+After a call, the model gets one of these:
 
-- A tool has a schema of what it returns, as its `return_schema`. To send it to the model too, write `toolset.include_return_schemas()`.
-- Conductor makes its own retries first, as the node's `Policy` says. A failure the model is told of is final, and isn't counted as one of its retries.
-- To give a node a time limit, use `Policy(attempt_timeout=)`. A `timeout` you set on the tool itself, as Pydantic AI lets you, tells the model to try again, while a `def` node runs on to its end on its thread. So a node that pays could pay twice.
-- A large table goes to the model whole. Return what it needs.
-- An output with no JSON form, such as an open connection, ends the agent's run with a `RunError`. Keep such a node inside a subgraph.
+| What happened | What the model is told |
+|---|---|
+| An argument was wrong | What is wrong with each one, so it can try again |
+| The node is done | The outputs by name: `{"outputs": {"result": 250}, "failed_calls": []}` |
+| It's done, but a call failed under `Policy(on_failure="skip")` | The same, with the message of each failed call: `{"outputs": {"result": null}, "failed_calls": ["..."]}` |
+| It waits for a person | Nothing yet. The agent stops, and [you ask the person](#a-node-that-asks-a-person). |
+| The person declined | That the call failed, since a person was asked and said no, with their reason |
+| It failed, or ended early in another way | That the call failed, with the message of `run.cause` |
+
+**How many tries does the model get?** A wrong argument counts against the agent's `retries`. That's 1, unless you set it.
+
+A node that fails is different. Conductor makes the retries in the node's `Policy` first. When the model hears about the failure, it's final, and it doesn't count as one of the model's retries.
+
+**What if the result is big?** A large table goes to the model whole. So return only what it needs.
+
+**What if the result isn't JSON?** An output such as an open connection ends the agent's run with a `RunError`. Keep that node inside a subgraph.
+
+!!! warning "Set time limits on the node, not on the tool"
+    Use `Policy(attempt_timeout=)`.
+
+    Pydantic AI also has a `timeout` for a tool, but don't use it here. It tells the model to try again, while a `def` node is still running on its thread. So a node that pays could pay twice.
+
+!!! tip
+    The model can also be told beforehand what a tool returns. Write `toolset.include_return_schemas()`.
 
 ## Which tools, and when
 
-**Pick by the node.** `registry.filter` takes a predicate on the node and gives a registry, and a registry gives its ids:
+### Pick them by the node
+
+With `registry.filter` you choose by anything on the node, such as its tags:
 
 ```python
 readers = NodeToolset(registry, registry.filter(lambda node: "read" in node.tags))
 print(list(readers.tools))  # ['price']
 ```
 
-The first argument is the whole registry, so a subgraph you pick still finds the nodes it is made of.
+The first argument is still the whole registry. So if you pick a subgraph, it can find the nodes it's made of.
 
-**Pick by the user, at each step.** The rest are Pydantic AI's own, and work on a `NodeToolset` as on any toolset. `filtered` is asked before each request to the model. `tool.metadata` has the node's `id`, `version`, `category`, `tags`, `extra` and `asks`:
+### Pick them by the user
+
+A `NodeToolset` is a Pydantic AI toolset, so everything you can do with those works here.
+
+`filtered` is asked before each request to the model. Here Ida can use every tool, and others only those that read:
 
 ```python
 from pydantic_ai import RunContext, ToolDefinition
@@ -133,7 +217,11 @@ def allowed(ctx: RunContext[Services], tool: ToolDefinition) -> bool:
 toolset = NodeToolset(registry, ["price", "refund"]).filtered(allowed)
 ```
 
-**Ask for approval.** A person approves each call of these tools before it runs:
+`tool.metadata` has the node's `id`, `version`, `category`, `tags`, `extra` and `asks`.
+
+### Ask before a call
+
+Should somebody approve each refund first? Add `approval_required()`:
 
 ```python
 writers = NodeToolset(registry, registry.filter(lambda node: "write" in node.tags))
@@ -147,21 +235,42 @@ last = careful.run_sync(message_history=stopped.all_messages(), deferred_tool_re
 print(isinstance(last.output, str))  # True
 ```
 
-A wrong argument is refused before a person is asked. A call that waits for approval has no run yet. When it is approved, a node in it may still ask its own question.
+The agent stopped before it called `refund`. Then a person approved, and it went on.
 
-**Change the names.** `prefixed` keeps two toolsets apart, and `renamed` gives a tool another name, by the name it has:
+If an argument is wrong, the model hears about it first, so nobody has to approve a call that can't be made.
+
+!!! info
+    A call that waits for approval has no run yet. When it's approved, a node in it can still ask a question of its own.
+
+### Change the names
+
+`prefixed` keeps two toolsets apart. `renamed` gives a tool another name:
 
 ```python
 shop = NodeToolset(registry, ["price", "refund"]).renamed({"pay_back": "refund"}).prefixed("shop")  # shop_price, shop_pay_back
 ```
 
-**Hundreds of nodes.** With `toolset.defer_loading()` the model searches for the tools it needs.
+!!! note
+    `prefixed` makes the name longer, and doesn't cut it. So keep the prefix and the name within 64 characters.
 
-`prepared` changes a tool's definition at each step, and `with_metadata` adds to its metadata. [Pydantic AI's page on toolsets](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) has them all.
+### And more
 
-**With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/),** `CodeMode()` has the model write Python that calls your nodes, typed by their schemas. A question or an approval inside that code would be an error. So a node that may ask stays a tool the model calls by itself. Keep the tools a person approves out of the code too, with `writers.approval_required().with_metadata(native_in_code_mode=True)`.
+- **You have hundreds of nodes?** With `toolset.defer_loading()` the model searches for the tools it needs.
+- **You want to change a tool at each step?** `prepared` does that, and `with_metadata` adds to its metadata.
 
-**Nodes that differ from one run to the next,** such as those a user wrote, go in a function that makes the toolset. With `per_run_step=False` it is made once for a run, and not again for each request to the model:
+[Pydantic AI's page on toolsets](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) has them all.
+
+### Let the model write code
+
+With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/) and its `CodeMode()`, the model writes Python that calls your nodes.
+
+A question to a person, or an approval, would be an error inside that code. So a node that may ask isn't offered there. The model calls it as a normal tool.
+
+You have to do the same yourself for the tools a person approves: `writers.approval_required().with_metadata(native_in_code_mode=True)`.
+
+### Each user has their own nodes
+
+Maybe your users write nodes themselves. Then make the toolset in a function:
 
 ```python
 def nodes_of(user: str) -> NodeRegistry[Services]:
@@ -183,11 +292,20 @@ def nodes_of_the_user(ctx: RunContext[Services]) -> NodeToolset[Services]:
 print(helper.run_sync("What did A1 cost?", deps=Services("ida")).output)  # {"price":{"outputs":{"result":250},"failed_calls":[]}}
 ```
 
-Offer only ids the user's registry has. Any other is a `KeyError`, which ends the agent's run.
+With `per_run_step=False`, the toolset is made once per run, and not again for each request to the model.
+
+!!! warning
+    Offer only ids that the user's registry has. Any other is a `KeyError`, and it ends the agent's run.
 
 ## A node that asks a person
 
-When a node raises `Ask`, the agent stops, and its output is Pydantic AI's `DeferredToolRequests`. The call's metadata has the run that waits, in two parts: `graph`, the record of the tool's graph, and `run`, the saved run. Read the run back, answer it, let it go on, and give the agent what `tool_result` makes of it:
+A node can ask a [question](glossary.md#question) with `raise Ask(...)`. What does the agent do then?
+
+It stops. Its output is Pydantic AI's `DeferredToolRequests`, and you get the [run](glossary.md#run) that waits. Then you:
+
+1. Read the run back.
+2. Answer it, and let it go on.
+3. Give the agent what `tool_result` makes of it.
 
 ```python
 from conductor import Graph
@@ -215,13 +333,22 @@ last = clerk.run_sync(message_history=stopped.all_messages(), deferred_tool_resu
 print(last.output)  # {"approve":{"outputs":{"result":true},"failed_calls":[]}}
 ```
 
-- The question is a `Waiting`, as in any run, so the form you draw for a graph's questions works here. [A chat with an agent over HTTP](agent-chat.md) has the whole of it.
-- After an answer, the run may ask again. Then `run.waiting` has the next question, and the agent goes on waiting.
-- `run.decline(waiting, reason="Offer 100 instead")` is a failed call to the model. It is told that a person said no, and the reason.
-- Pydantic AI takes no new prompt while a call is open. If an answer may take days, hold the conversation until it comes, or answer the call yourself at once, with a text that says a person has it.
-- The stored graph names the version of the node that asked. So a question lives through a deploy where the new version says `replaces=` the old one, as any waiting run does.
+The run that waits is in the call's metadata. It has two parts: `graph` is the [record](glossary.md#graph-record) of the tool's graph, and `run` is the saved run.
 
-**Approvals and questions in one response** are answered together, each by its call's id:
+The question is a `Waiting`, as in any run. So if you already have a form for the questions of your graphs, it works here too. 🎉
+
+To see all of it in a web app, go to [a chat with an agent over HTTP](agent-chat.md).
+
+What if...
+
+- **...the node asks again?** After an answer, look at `run.waiting`. If there's a new question there, the agent goes on waiting.
+- **...the person says no?** With `run.decline(waiting, reason="Offer 100 instead")`, the model is told that a person said no, and why.
+- **...the answer takes days?** Pydantic AI takes no new prompt while a call is open. So hold the conversation until the answer comes. Or answer the call yourself at once, with a text that says a person has it.
+- **...you deploy in the meantime?** The saved graph names the version of the node that asked. If you have a new version, let it say `replaces=` the old one, and the question still works.
+
+### Approvals and questions together
+
+One response from the model can have both calls to approve and calls that ask. You answer them together, each by its call's id:
 
 ```python
 from typing import Any
@@ -243,8 +370,21 @@ print(isinstance(last.output, str))  # True
 
 ## What a model and a client may see
 
-- **A node's error message goes to the model's provider.** That is the text of a `NodeError` or an `ExternalError`, as its author wrote it. Write nothing in it that may not leave your servers. The `ctx` of a `NodeError` isn't sent, and for any other exception conductor sends the class's name and not its text. The reason a person gives for a decline is sent.
-- **A tool's description is read as your own words.** If your users write nodes, they write descriptions, and a description can tell the model what to do. Unless you say who wrote it, Pydantic AI gives it to the model as the application's own. Say so by lowering each tool's `description_authority`, which needs the toolset to have an `id`. The model then gets the tools as data, behind one tool that calls them:
+Before you go live, think about who reads what.
+
+### Your error messages go to the model's provider
+
+The text of a `NodeError` or an `ExternalError` is sent as you wrote it. So don't put anything in it that may not leave your servers.
+
+The `ctx` of a `NodeError` isn't sent. For any other exception, only the name of its class is sent, and not its text.
+
+The reason a person gives when they decline is sent too.
+
+### A description can tell the model what to do
+
+If your users write nodes, they also write the descriptions. And a model reads a description as your own words, unless you say who wrote it.
+
+So lower the tool's `description_authority`:
 
 ```python
 from dataclasses import replace
@@ -257,12 +397,24 @@ def written_by_a_user(ctx: RunContext[Services], tools: list[ToolDefinition]) ->
 theirs = NodeToolset(registry, ["price"], id="theirs").prepared(written_by_a_user)
 ```
 
-- **A waiting call's metadata has the whole saved run,** with every input and every result so far. Store the `DeferredToolRequests` on your side, and send a client `run.waiting` alone. Pydantic AI's adapters for a frontend may send a call's metadata on, so check what yours sends. Pydantic AI's instrumentation writes the agent's output into your traces, and so the saved run too.
-- **`run.waiting` has the inputs of the node that asks.** In a subgraph they may come from another node, and the model never saw them. So give a node that asks only what the person may see.
+Now the model gets these tools as data, behind one tool that calls them. The toolset needs an `id` for that.
+
+### A waiting call holds the whole run
+
+The metadata of a waiting call has the saved run, with every input and every result so far. So:
+
+- Store the `DeferredToolRequests` on your side, and send a client only `run.waiting`.
+- Do you use one of Pydantic AI's adapters for a frontend? It may send the metadata on. Check what yours sends.
+- Do you use Pydantic AI's instrumentation? It writes the agent's output to your traces, and the saved run is in it.
+
+!!! warning
+    `run.waiting` has the inputs of the node that asks. In a subgraph they can come from another node, and the model never saw them. So give a node that asks only what the person may see.
 
 ## Progress from inside a node
 
-A value a node gives `emit` goes into the agent's event stream when it is a Pydantic AI `CustomEvent`. Name the class as the registry's `event_type`:
+A slow node can tell how far it is. Hand a Pydantic AI `CustomEvent` to `emit`, and it comes out in the agent's event stream.
+
+Give your class to the registry as `event_type`:
 
 <!-- the Python from here runs by itself -->
 
@@ -300,4 +452,13 @@ async def pages_read() -> list[int]:
 print(asyncio.run(pages_read()))  # [1]
 ```
 
-Pydantic AI adds the tool's name and the call's id to the event. Its adapters for a frontend send such an event on to the client, unless the class says `ui=False`: `class PageRead(CustomEvent, ui=False)`.
+Pydantic AI adds the tool's name and the call's id to the event.
+
+Its adapters for a frontend send it on to the client. If you don't want that, write `class PageRead(CustomEvent, ui=False)`.
+
+## Recap
+
+- `NodeToolset(registry, [...])` makes tools of the nodes you name. The model can call them by itself, so choose with care.
+- The model reads your titles and descriptions, and conductor checks what it fills in.
+- Use Pydantic AI's own `filtered` and `approval_required` to decide who can do what.
+- When a node asks a person, the agent stops. Answer the run, and give the agent `tool_result(run)`.
