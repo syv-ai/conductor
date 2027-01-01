@@ -18,6 +18,7 @@ from conductor import (
     InvalidCallError,
     NodeRegistry,
     Param,
+    Policy,
     Run,
     Series,
     Table,
@@ -439,27 +440,80 @@ def test_a_choices_words_are_there_behind_a_type_alias() -> None:
     assert schema["$defs"]["_AliasedKind"]["description"] == _WORDS
 
 
-def test_an_own_choices_words_are_the_registrys_whatever_its_type() -> None:
+def _gives(value_type: Any) -> Callable[..., Any]:
+    """Returns a node function with an input and an output of the type."""
+
+    def give(own: Any) -> Any:
+        return own
+
+    give.__annotations__ = {"own": value_type, "return": value_type}
+    return give
+
+
+@pytest.mark.parametrize(
+    "value_type",
+    [
+        _Kind,
+        _Kind | None,
+        _AliasedKind,
+        _AliasedKind | None,
+        Annotated[_AliasedKind, Param(title="Kind")],
+        Series[_Kind],
+        Series[_AliasedKind],
+        Series[_AliasedKind] | None,
+        Annotated[Series[str], Param(choices=_KINDS)],
+    ],
+    ids=[
+        "plain",
+        "or none",
+        "alias",
+        "alias or none",
+        "titled alias",
+        "series",
+        "series of alias",
+        "series of alias or none",
+        "series with choices",
+    ],
+)
+@pytest.mark.parametrize("on_failure", ["fail", "skip"])
+def test_a_ports_own_choices_are_said_once_in_its_description_in_the_registrys_words(
+    value_type: Any, on_failure: Literal["fail", "skip"]
+) -> None:
+    registry = NodeRegistry()
+    registry.node("give", policy=Policy(on_failure=on_failure))(_gives(value_type))
+    new = {"choices": {"pg": {"title": "Ny", "description": "En server"}}}
+    reworded = registry.reword(nodes={"give": {"inputs": {"own": new}, "outputs": {"result": new}}})
+
+    for nodes, words in ((registry, _WORDS), (reworded, "pg: Ny - En server")):
+        schemas = Graph.compile(make_graph(nodes["give"]), nodes).schemas
+        for schema, name in (
+            (schemas.inputs_schema(), "own"),
+            (schemas.outputs_schema(), "result"),
+        ):
+            assert schema["properties"][name]["description"] == words
+            assert json.dumps(schema).count("pg: ") == 1
+
+
+def test_an_output_in_a_loop_says_its_choices_once_in_its_description() -> None:
     registry = NodeRegistry()
 
-    @registry.node("save")
-    def save(colour: _Colour, kind: _AliasedKind, kinds: Series[_AliasedKind]) -> _Colour:
-        return colour
+    @registry.node("lines")
+    def lines(text: str) -> Series[str]:
+        return text.splitlines()
 
-    def words(choice: str) -> dict[str, Any]:
-        return {"choices": {choice: {"title": "Ny"}}}
+    @registry.node("kind", policy=Policy(on_failure="skip"))
+    def kind(line: str) -> _AliasedKind:
+        return "pg"
 
-    reworded = registry.reword(
-        nodes={
-            "save": {
-                "inputs": {"colour": words("red"), "kind": words("pg"), "kinds": words("pg")},
-                "outputs": {"result": words("red")},
-            }
-        }
-    )
-    schemas = Graph.compile(make_graph(save), reworded).schemas
-    given = schemas.inputs_schema()["properties"]
-    assert given["colour"]["description"] == "red: Ny"
-    assert given["kind"]["description"] == "pg: Ny - One server, SQL"
-    assert given["kinds"]["items"]["description"] == "pg: Ny - One server, SQL"
-    assert schemas.outputs_schema()["properties"]["result"]["description"] == "red: Ny"
+    schema = Graph.compile(make_graph(lines, kind), registry).schemas.outputs_schema()
+    assert schema["properties"]["result"]["description"] == _WORDS
+    assert json.dumps(schema).count("pg: ") == 1
+
+
+def test_an_enums_choices_are_said_in_the_registrys_words() -> None:
+    registry = NodeRegistry()
+    registry.node("give")(_gives(_Colour))
+    new = {"choices": {"red": {"title": "Ny"}}}
+    reworded = registry.reword(nodes={"give": {"inputs": {"own": new}}})
+    schema = Graph.compile(make_graph(reworded["give"]), reworded).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == "red: Ny"
