@@ -72,6 +72,7 @@ from .read import (
     read_as_output,
     written_as_json,
 )
+from .rules import not_a_bool
 from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class, made_key
 
 __all__ = [
@@ -112,6 +113,7 @@ __all__ = [
     "is_typed_dict",
     "json_by_its_class",
     "made_key",
+    "not_a_bool",
     "not_finite",
     "output_as_json",
     "pick_texts",
