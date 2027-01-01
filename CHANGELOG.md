@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+[Upgrading from 4.x to 5.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-5.0.md) says what to do in a host, step by step, with a function that rewrites stored graphs and a check that finds the stored runs it concerns. The entries below have the details.
+
 - **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
   - The `Args:` section of the docstring, in Google's style, describes the inputs.
   - A node's descriptions have one source. With `description=` on the decorator, or a `Param`'s or `Field`'s on any input, all are from the code and the docstring isn't read. An output is described in its own `Param` either way.

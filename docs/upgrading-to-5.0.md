@@ -4,21 +4,27 @@ This page is for a host on conductor 4.7. On 3.0, [upgrade to 4.0](upgrading-to-
 
 ## The steps
 
-| | Do this | Skip it if |
+"The four nodes" are `control-decide`, `control-choose`, `control-switch` and `text-join`.
+
+| | While 4.7 still runs | Skip it if |
 |---|---|---|
-| 1 | On 4.7, [finish or cancel the runs](#finish-or-cancel-the-runs) of each graph you will rewrite | no stored graph uses `control-decide`, `control-choose`, `control-switch` or `text-join`, not in a subgraph either |
-| 2 | [Rewrite those graphs](#rewrite-the-graphs) and compile every stored graph on 5.0 | never: always compile them |
-| 3 | Change your Python: [the calls](#calls-in-python), [the nodes and registries](#nodes-and-registries) and [your words for problems](#your-own-words-for-problems) | you have no such code |
+| 1 | [Find the graphs and the runs](#find-the-graphs-and-the-runs) it concerns | you have none of the four nodes |
+| | **In the code, on a branch** | |
+| 2 | Set the three packages, `syv-conductor`, `syv-conductor-nodes` and `syv-conductor-providers`, to `==5.0.0`, all at once, and FastAPI to 0.151 or later if you use its routes | |
+| 3 | Change your Python: [the calls](#calls-in-python), [the nodes and registries](#nodes-and-registries), [your words for problems](#your-own-words-for-problems), and [the worker and the routes](#the-worker-the-routes-and-fastapi) | |
 | 4 | Change [what reads conductor's JSON](#an-editor-or-another-client), such as an editor | nothing does |
-| 5 | Change [the worker and the routes](#the-worker-the-routes-and-fastapi) | you don't use `syv-conductor-providers` |
-| 6 | [Run a type checker and your tests](#find-what-is-left) | never |
-| 7 | [Stop every 4.x worker](#stop-the-4x-workers-first). Then put the code, the graphs and the clients out together. Keep a copy of the old graphs, in case you go back | never, if you have workers |
+| 5 | [Rewrite the graphs](#rewrite-the-graphs), on a copy. Those your code registers as subgraphs are rewritten in the code | you have none of the four nodes |
+| 6 | Compile every stored graph, read its `problems`, and [run a type checker and your tests](#find-what-is-left) | |
+| | **On the day of the deploy** | |
+| 7 | [Stop new runs, and finish or cancel the old ones](#stop-new-runs-and-finish-the-old-ones) of the graphs you rewrite | you have none of the four nodes |
+| 8 | [Stop every 4.x worker](#stop-the-4x-workers-first) | you have no worker |
+| 9 | Rewrite the stored graphs, and keep a copy of the old ones, in case you go back. Put the code and the clients out | |
 
 **No error** marks a change that nothing tells you about. Search your code for those.
 
 ### Find what is left
 
-A type checker, such as `mypy`, lists the calls and arguments that are gone, and each missing `await` whose result you read. So run it as soon as 5.0 is installed, and again after each step. Your tests find a missing `await` whose result nobody reads, if you run them like this:
+A type checker, such as `mypy`, lists the calls and arguments that are gone, and each missing `await` whose result you read. So run it as soon as 5.0 is installed. Your tests find a missing `await` whose result nobody reads, if you run them like this:
 
 ```bash
 pytest -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning
@@ -26,15 +32,79 @@ pytest -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarnin
 
 ## Stored graphs and saved runs
 
-### Finish or cancel the runs
+### Find the graphs and the runs
 
-Do it on 4.7, for each graph with one of the four nodes, and each graph that uses one as a subgraph. It is about the runs that wait or run, and those you may resume or make a new run from. In 5.0:
+This runs on 4.7. `changes` says whether a stored graph has one of the four nodes that 5.0 reads in another way, or uses a registered subgraph that has one. `runs_to_end` lists the runs of such graphs in the worker's table, but for those that ended for good:
 
-- **A run you saved yourself**, a complete one too, no longer loads: `saved_run_of_another_graph`. Keep `run.outputs_to_json()` of those you still show.
-- **A run in the worker's store** has a graph of its own, which your rewrite doesn't reach. With one of the three `control-` nodes it can't be answered, declined, resumed or run again, and the refusal names the nodes, such as `unknown_node`. You can still read it with `worker.read`, and end it with `worker.cancel`.
-- **No error:** one in the worker's store with a `text-join` that has no `separator` goes on, and joins by a blank line.
+```python
+import json
+from collections.abc import Iterator
+from typing import Any
 
-The runs of every other graph carry on, and the database needs no change.
+from conductor import NodeRegistry, SubgraphDefinition
+
+SEPARATORS = ["\n\n", "\n", " ", ", ", ""]
+RUNS = "SELECT id, status, graph FROM runs WHERE status NOT IN ('complete', 'cancelled', 'declined')"
+
+
+def changes(record: dict[str, Any], registry: NodeRegistry[Any]) -> bool:
+    """Whether 5.0 needs this graph of 4.7 rewritten, or a subgraph it uses."""
+    for node in record.get("nodes", {}).values():
+        if node["node"] in ("control-decide", "control-choose", "control-switch"):
+            return True
+        if node["node"] == "text-join":
+            separator = node.get("inputs", {}).get("separator", {})
+            if separator.get("constant") not in SEPARATORS:  # left out, another text, or not a constant
+                return True
+        elif node["node"] in registry:
+            used = registry[node["node"]].versions.get(node.get("version", 1))
+            if isinstance(used, SubgraphDefinition) and changes(used.graph.model_dump(mode="json"), registry):
+                return True
+    return False
+
+
+def runs_to_end(connection: Any, registry: NodeRegistry[Any]) -> Iterator[tuple[str, str]]:
+    """The id and the status of each run to finish or cancel before the deploy."""
+    for run_id, status, graph in connection.execute(RUNS):
+        record = json.loads(graph) if isinstance(graph, str) else graph  # a jsonb column is a dict already
+        if changes(record, registry):
+            yield run_id, status
+```
+
+Give it `sqlite3.connect("runs.db")`, or `psycopg.connect(...)` for Postgres, and a registry with all your nodes, as they are in 4.7. Put your table's name in `RUNS`, if it has another.
+
+### Stop new runs, and finish the old ones
+
+Users go on starting runs until 4.7 stops. So first put this on the router in 4.7, and on each route of your own that starts a run. Questions can still be answered:
+
+```python
+from fastapi import HTTPException, Request
+
+
+def no_new_runs(request: Request) -> None:
+    if request.method == "POST" and request.url.path.endswith(("/runs", "/again")):
+        raise HTTPException(503, "New runs can be started again after the upgrade.")
+
+
+# app.include_router(run_router(...), dependencies=[Depends(no_new_runs)])
+```
+
+Then finish the runs `runs_to_end` lists, or cancel them with `worker.cancel(run_id, allows=lambda metadata: True)`, until it lists none. Start a cancelled one again on 5.0, as a new run of the rewritten graph.
+
+This is what 5.0 does with a run you leave:
+
+| The run is | In the worker's store, with the node in the graph itself | With the node in a subgraph you rewrote |
+|---|---|---|
+| `waiting` | An answer or a decline is a 422 that names the node's problem, such as `unknown_node`. A resume is a 202 that changes nothing | The same, as `saved_run_of_another_graph` |
+| `running` | It ends `failed`, with that problem as its cause | The same |
+| `failed`, `stopped` or `timed_out` | A resume is a 202, and the run then ends `failed`, with that problem as its cause | The same |
+| `complete`, `cancelled` or `declined` | It is shown as before. `again`, and `previous` in a new run, are a 422 | The same |
+
+- You can read each of them with `worker.read` and `GET /runs/{id}`, and cancel one that hasn't ended for good.
+- **No error:** a `text-join` in the graph itself that has no `separator` is not refused. Its run goes on, and joins by a blank line if it hadn't joined yet. So does a run made from it with `again`.
+- A run you saved yourself, with `run.to_json()`, no longer loads, a complete one too: it is `saved_run_of_another_graph`, wherever the node is. Keep `run.outputs_to_json()` of those you still show.
+
+The runs of every other graph carry on, also those that use a subgraph you didn't rewrite. The database needs no change.
 
 ### Rewrite the graphs
 
@@ -103,8 +173,8 @@ Then compile each graph on 5.0 and read its `problems`. Look for these yourself:
 
 - **A `separator` that isn't one of the five** is `invalid_value`. Pick one of them, or write a node of your own. One that comes from a graph input or an edge is refused first when the graph runs.
 - **An empty `cases`** is `invalid_value`. Every value went to `other`, so wire what gives `value` past the node.
-- **No error: a yes or no that may be `None`.** `control-decide` took neither way, and `control-choose` gave `None`. Now `control-if` takes `else`, and `control-choose` gives `otherwise`. To keep neither way, give the `control-if` a first case `missing`, wired from a `logic-compare` of the same answer with the `relation` `is_empty`. After a `control-choose`, add a `control-if` with that one case, and read its `else`.
-- **No error until it runs: an edge from a `datetime` into a `date`** fails the call with `invalid_edge_value` when the time isn't midnight. So does a `tuple` whose items don't fit the list it is wired to.
+- **No error: a yes or no that may be `None`.** `control-decide` took neither way, and `control-choose` gave `None`. Now `control-if` takes `else`, and `control-choose` gives `otherwise`. To keep neither way, give the `control-if` the `cases` `[{"name": "missing"}, {"name": "then"}]`, with `missing` wired from a `logic-compare` of the same answer with the `relation` `is_empty`. After a `control-choose`, add a `control-if` with the one case `missing`, and read its `else`.
+- **No error until it runs: an edge from a `datetime` into a `date`** fails the call with `invalid_edge_value` when the time isn't midnight. So does an edge from a `tuple[int, str]` into a `Sequence[int]`, whose `"a"` is no `int`.
 
 ## Calls in Python
 
@@ -198,11 +268,12 @@ Inputs a graph refuses are an `InvalidCallError`, as before.
 | 4.7 | 5.0 |
 |---|---|
 | `control.decision`, and places such as `"control-decide.if_true"` in `make_graph` | `control.if_` and `"control-if.then"`. `control.Decided` is gone |
-| titles for `control-decide` in `with_titles` | `control-if`, with the names of [the table above](#rewrite-the-graphs). **No error** for an input still called `when`: it titles nothing |
+| titles for `control-decide` in `with_titles` | `control-if`, with the names of [the table above](#rewrite-the-graphs). **No error** for an input still called `when`: it titles nothing. The palette doesn't show the titles of `then` and `else`, so a test reads them in [the compiled graph](#the-ports-of-control-if) |
 | titles for `if_true` and `if_false` of `control-choose` | `then` and `otherwise` |
 | `definition.outputs`, `.return_shape`, `.compute_added_inputs` and `.compute_outputs` | `definition.describe()`: its `outputs`, `takes_added_inputs` and `computes_outputs` |
 | a node that gives `emit` a value its registry's `event_type` refuses | fails in every run with `invalid_event`, where it failed only in a stream |
 | `@host_type` on a class after a node has used it, or twice with two meanings | `type_declared_too_late`. Declare it once, above the nodes |
+| `type_not_supported`, where a node is declared with a type that names what isn't defined | `type_not_supported_name_not_defined`, with the name in `ctx.name` |
 | `@host_type("row", ...)` or `@host_type("Literal", ...)` | Another id |
 | `Annotated[float \| str, AllowInfNan(False)]` | Put the check on its own type: `Annotated[float, AllowInfNan(False)] \| str` |
 | `type Size = Annotated[str, Param(constant_only=True)]` | It now counts, so an edge into such an input is refused. Its `title` and `choices` count too |
@@ -223,8 +294,7 @@ Nothing else in a node has to change. New, if you want it: a node may be an [`as
 | `graph_input_not_declared` | `unknown_graph_input`, with `{graph_input}` |
 | `case_named_other` | `case_name_taken`, with `{case}` |
 | `invalid_value`, of a graph input's default | `graph_input_default_invalid`, with `{graph_input}` and `{reason}` |
-| `type_not_supported`, of a name that isn't defined | `type_not_supported_name_not_defined`, with `ctx.name` |
-| `invalid_record` | gone. Each fault is a problem of its own type, such as `extra_forbidden` or `missing`. Your words under `errors=` are used for it |
+| `invalid_record` | gone. Each fault is a problem of its own type, such as `extra_forbidden`. Give its words under `errors=`: `with_sentences({}, errors={"extra_forbidden": "..."})` |
 | `run_not_complete_ended` | gone. The problem is the run's own `cause` |
 | `{name}` in `invalid_input`, `invalid_input_list_for_one_value`, `missing_input`, `unknown_graph_input`, `graph_inputs_share_a_name` and `graph_input_given_two_defaults` | `{graph_input}` |
 | `{name}` in `graph_outputs_share_a_name` | `{graph_output}` |
@@ -268,6 +338,8 @@ The palette no longer lists them, since its `cases` decide them: `takes_added_in
 |---|---|---|
 | `json_schema`, where `is_series` is true | the schema of one item | of the whole list: read `json_schema.items` for one, and take away an array you put around it. **No error** |
 | `json_schema` of a `Table` input or question | the `columns` form | `anyOf`: a list of rows, then the `columns` form. The columns are in `anyOf[0].items.properties` |
+| `json_schema` of a yes or no that may now be `None`: `when` of `control-choose`, the cases of `control-if`, and a graph input that feeds only those | `{"type": "boolean"}` | `{"anyOf": [{"type": "boolean"}, {"type": "null"}]}`. **No error:** an editor that picks a checkbox by `json_schema.type` finds none |
+| `json_schema` of `separator` of `text-join` | `{"type": "string"}` | has an `enum` of the five, and the port has `choices` |
 | `json_schema` of a `Decimal` output | a number or a text | a text |
 | `json_schema` of a graph output that may be skipped | never `null` | takes `null` too |
 | `per_item_of`, `source.series` and each of `loops` | `"lines.result"` | `{"node": "lines", "output": "result"}` |
@@ -347,7 +419,7 @@ Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can
 It is called on your event loop, where it was called on a thread. So:
 
 - Read a database that blocks with `await asyncio.to_thread(...)`.
-- If the context held your event loop, so that a node could call an async client, make that node an [`async def`](writing-nodes.md#calling-an-async-client) and take the loop out:
+- If the context held your event loop, so that a node could call an async client, make that node an [`async def`](writing-nodes.md#calling-an-async-client) and take the loop out. A script or a test that kept a loop on a thread for such a node can drop both, since `run_sync` calls an `async def` node by itself:
 
 ```diff
 -def rate(ctx: Context[Services], currency: str) -> float:
@@ -366,6 +438,5 @@ It is called on your event loop, where it was called on a thread. So:
 | `except ValueError` around `await request.json()` on `RefusalRoute` | Take it out. A body that can't be read is answered as a 422 |
 | an `InvalidCallError` you read on the way, by its `loc` | See [where a problem is](#where-a-problem-is) |
 
-- `syv-conductor-providers[fastapi]` needs FastAPI 0.151 or later.
 - A JSON body with a key written twice is a 422, on your own routes on `RefusalRoute` too.
 - A run whose `nodes_for` or `context` raised one of conductor's errors has the cause `raised_outside_a_node`. The log has the error.
