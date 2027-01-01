@@ -680,6 +680,7 @@ print(run.results)</pre><pre class="out">waiting
       },
       "required": true,
       "choices": null,
+      "suggestions": null,
       "widget": null,
       "constant_only": false,
       "takes_any": false,
@@ -715,11 +716,11 @@ print(run.with_answers("approve@1", True).resume_sync().outputs)</pre><pre class
     <p class="muted">The answer fills the node's outputs, so each output is one question. The <code>Ask</code> adds only what is known as the node runs.</p>
   </div>
   <p class="d-key-line"><span><i></i>a solid box is public</span><span><i class="int"></i>a dashed box is internal</span></p>
-  <p class="caption" id="q-caption">One internal function, <code class="int" title="Internal">as_asked</code>, builds the question. The host is shown that question, and <code class="int" title="Internal">AnswerValidator</code> checks the answer against it. The <code>Ask</code>'s choices replace the output's own. Its default is filled in, and the question is then not required. On a node of one output, the question is always required, even when its output is a <a href="nodes-and-types.html#outputs">branch</a>. A default there is only what a host fills the answer in with.</p>
+  <p class="caption" id="q-caption">One internal function, <code class="int" title="Internal">as_asked</code>, builds the question. The host is shown that question, and <code class="int" title="Internal">AnswerValidator</code> checks the answer against it. The <code>Ask</code>'s choices replace the output's own, and an <code>Ask</code> that gives choices or suggestions takes the output's suggestions away. Its default is filled in, and the question is then not required. On a node of one output, the question is always required, even when its output is a <a href="nodes-and-types.html#outputs">branch</a>. A default there is only what a host fills the answer in with.</p>
   </div>
   <div>
     <figure class="diagram" aria-describedby="q-caption">
-      <svg class="wide-dia" viewBox="0 0 760 200" role="img" aria-label="as_asked, inside conductor, builds each question from the output's own description plus the Ask's choices and default. The same question is shown to the host and is what the answer is checked against.">
+      <svg class="wide-dia" viewBox="0 0 760 200" role="img" aria-label="as_asked, inside conductor, builds each question from the output's own description plus the Ask's choices, suggestions and default. The same question is shown to the host and is what the answer is checked against.">
         <defs>
           <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--ink-3)"/></marker>
         </defs>
@@ -727,7 +728,7 @@ print(run.with_answers("approve@1", True).resume_sync().outputs)</pre><pre class
         <text class="d-label" x="24" y="48">the output's description</text>
         <text class="d-sub" x="24" y="68">what describe() shows for it</text>
         <g class="d-warn"><rect x="10" y="116" width="210" height="58" rx="8"/></g>
-        <text class="d-label" x="24" y="140">the Ask's choices, default</text>
+        <text class="d-label" x="24" y="140">what the Ask adds to it</text>
         <text class="d-sub" x="24" y="160">checked first, when it is raised</text>
         <path class="d-edge" d="M220 53 C 260 53, 260 99, 296 99" marker-end="url(#arr2)"/>
         <path class="d-edge" d="M220 145 C 260 145, 260 99, 296 99" marker-end="url(#arr2)"/>
@@ -785,11 +786,13 @@ def confirm(ticket: str) -&gt; bool:
     "type": "boolean"
   },
   "required": true,
-  "choices": null
+  "choices": null,
+  "suggestions": null
 }</pre></template>
   <template id="q-1"><pre data-lang="py" data-slot="code">@node("urgency", asks=True)
 def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
-        Choice("low", "Low"), Choice("high", "High")])]:
+        Choice("low", "Low"),
+        Choice("high", "High", "Someone starts today")])]:
     raise Ask(f"How urgent is {ticket}?")</pre><script type="text/x-python">print(dumps(questions(urgency, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
   "name": "result",
   "is_series": false,
@@ -799,7 +802,19 @@ def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
     "type": "string"
   },
   "required": true,
-  "choices": [{"id": "low", "title": "Low"}, {"id": "high", "title": "High"}]
+  "choices": [
+    {
+      "id": "low",
+      "title": "Low",
+      "description": null
+    },
+    {
+      "id": "high",
+      "title": "High",
+      "description": "Someone starts today"
+    }
+  ],
+  "suggestions": null
 }</pre></template>
   <template id="q-2"><pre data-lang="py" data-slot="code">@node("assign", asks=True)
 def assign(ticket: str) -&gt; str:
@@ -815,7 +830,19 @@ def assign(ticket: str) -&gt; str:
   },
   "required": true,
   "default": "bo",
-  "choices": [{"id": "ida", "title": "Ida B."}, {"id": "bo", "title": "Bo K."}]
+  "choices": [
+    {
+      "id": "ida",
+      "title": "Ida B.",
+      "description": null
+    },
+    {
+      "id": "bo",
+      "title": "Bo K.",
+      "description": null
+    }
+  ],
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">assigning = run_alone(assign, ticket="T1")
 refused(lambda: assigning.with_answers("assign", None))
 refused(lambda: assigning.with_answers("assign", {}))</pre><pre class="out" data-slot="code">invalid_answer ('answers', 'assign')
@@ -842,24 +869,55 @@ def people(ticket: str) -&gt; Series[str]:
   "choices": [
     {
       "id": "ida",
-      "title": "Ida B."
+      "title": "Ida B.",
+      "description": null
     },
     {
       "id": "bo",
-      "title": "Bo K."
+      "title": "Bo K.",
+      "description": null
     },
     {
       "id": "eva",
-      "title": "Eva L."
+      "title": "Eva L.",
+      "description": null
     }
-  ]
+  ],
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">picking = run_alone(people, ticket="T1")
 print(picking.with_answers("people", ["eva", "ida"]).resume_sync().outputs)
 refused(lambda: picking.with_answers("people", ["ida", "ida"]))</pre><pre class="out" data-slot="code">{'result': ['eva', 'ida']}
 invalid_answer ('answers', 'people')
   That isn't a valid answer: a choice is picked twice.
   ctx: {'waiting_id': 'people', 'reason': 'a choice is picked twice', 'errors': [{'type': 'picked_twice', 'loc': [], 'msg': 'a choice is picked twice'}]}</pre></template>
-  <template id="q-4"><pre data-lang="py" data-slot="code">@node("note", asks=True)
+  <template id="q-4"><pre data-lang="py" data-slot="code">@node("topic", asks=True)
+def topic(ticket: str, ideas: list[str]) -&gt; str:
+    raise Ask(f"What is {ticket} about?", suggestions=ideas)</pre><script type="text/x-python">print(dumps(questions(topic, ticket="T1", ideas=["billing", "login"])))</script><pre data-lang="json" class="out" data-slot="json">{
+  "name": "result",
+  "is_series": false,
+  "type": "str",
+  "json_schema": {
+    "type": "string"
+  },
+  "required": true,
+  "choices": null,
+  "suggestions": [
+    {
+      "id": "billing",
+      "title": "billing",
+      "description": null
+    },
+    {
+      "id": "login",
+      "title": "login",
+      "description": null
+    }
+  ]
+}</pre><pre data-lang="py" data-slot="code">naming = run_alone(topic, ticket="T1", ideas=["billing", "login"])
+print(naming.with_answers("topic", "login").resume_sync().outputs)
+print(naming.with_answers("topic", "a slow page").resume_sync().outputs)</pre><pre class="out" data-slot="code">{'result': 'login'}
+{'result': 'a slow page'}</pre></template>
+  <template id="q-5"><pre data-lang="py" data-slot="code">@node("note", asks=True)
 def note(ticket: str) -&gt; str | None:
     raise Ask(f"A note on {ticket}?")</pre><script type="text/x-python">print(dumps(questions(note, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
   "name": "result",
@@ -870,14 +928,15 @@ def note(ticket: str) -&gt; str | None:
   },
   "required": true,
   "default": null,
-  "choices": null
+  "choices": null,
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">noting = run_alone(note, ticket="T1")
 print(noting.with_answers("note", None).resume_sync().outputs)
 refused(lambda: noting.with_answers("note", {}))</pre><pre class="out" data-slot="code">{'result': None}
 invalid_answer ('answers', 'note')
   That isn't a valid answer: Input should be a valid string.
   ctx: {'waiting_id': 'note', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}]}</pre></template>
-  <template id="q-5"><pre data-lang="py" data-slot="code">@dataclass
+  <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass
 class Closing:
     reason: str
     hours: float = 1.0
@@ -890,27 +949,42 @@ def close(ticket: str) -&gt; Closing:
   {
     "name": "reason",
     "required": true,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "hours",
     "required": false,
     "default": 1.0,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "comment",
     "required": false,
     "default": null,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "escalate_to",
     "required": false,
-    "choices": [{"id": "ida", "title": "ida"}, {"id": "bo", "title": "bo"}]
+    "choices": [
+      {
+        "id": "ida",
+        "title": "ida",
+        "description": null
+      },
+      {
+        "id": "bo",
+        "title": "bo",
+        "description": null
+      }
+    ],
+    "suggestions": null
   }
 ]</pre></template>
-  <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass
+  <template id="q-7"><pre data-lang="py" data-slot="code">@dataclass
 class Route:
     keep: str = SKIPPED
     drop: str = SKIPPED
@@ -926,7 +1000,8 @@ def route(ticket: str) -&gt; Route:
       "type": "string"
     },
     "required": false,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "drop",
@@ -936,7 +1011,8 @@ def route(ticket: str) -&gt; Route:
       "type": "string"
     },
     "required": false,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   }
 ]</pre><pre data-lang="py" data-slot="code">routing = run_alone(route, ticket="T1")
 print(routing.with_answers("route", {"keep": "yes"}).resume_sync().outputs)
@@ -946,7 +1022,7 @@ refused(lambda: routing.with_answers("route", {"keep": "yes", "drop": "no"}))</p
 invalid_answer ('answers', 'route')
   That isn't a valid answer: 'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node.
   ctx: {'waiting_id': 'route', 'reason': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'errors': [{'type': 'several_branches_given', 'loc': [], 'msg': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'ctx': {'given': ['keep', 'drop']}}]}</pre></template>
-  <template id="q-7"><pre data-lang="py" data-slot="code">@node("ack", asks=True)
+  <template id="q-8"><pre data-lang="py" data-slot="code">@node("ack", asks=True)
 def ack(text: str) -&gt; None:
     raise Ask(f"Seen {text}?")</pre><script type="text/x-python">print(dumps(questions(ack, text="x")))</script><pre data-lang="json" class="out" data-slot="json">[]</pre><pre data-lang="py" data-slot="code">print(run_alone(ack, text="x").with_answers("ack", None).resume_sync().status)</pre><pre class="out" data-slot="code">complete</pre></template>
 </section>
@@ -1476,10 +1552,12 @@ print(waiting.id, waiting.loc, waiting.prompt, waiting.inputs)</pre>
       note: "Choices only the run knows, such as who is on the team today, go on the Ask. On a node of one output the question stays required, even with a default: the default is what a host fills the answer in with, and an answer still gives a value." },
     { tab: "-> Series[str]",
       note: "A [Series](series-and-tables.html#loop) is a pick of several, and an answer picks each choice once." },
+    { tab: "Ask(suggestions=)",
+      note: "Choices limit the answer. Suggestions don't: a host draws them with a box for an answer of the person's own. The json_schema has no enum, since any text is taken. Suggestions you know when you write the node go on the return type, in Param(suggestions=)." },
     { tab: "-> str | None",
       note: "A question whose type takes None and that has no choices has the default None. With choices, from the type or the Ask, it has no default. In JSON, a default of null means None, and no default key means none at all." },
     { tab: "a dataclass",
-      note: "It asks one question per field. A field's own default is proposed. A field whose default is SKIPPED proposes nothing. Left out, it is [a branch not chosen](nodes-and-types.html#outputs). On several outputs, the Ask's choices and default go by output name. To save room, this tab also leaves out is_series, type and json_schema." },
+      note: "It asks one question per field. A field's own default is proposed. A field whose default is SKIPPED proposes nothing. Left out, it is [a branch not chosen](nodes-and-types.html#outputs). On several outputs, the Ask's choices, suggestions and default go by output name. To save room, this tab also leaves out is_series, type and json_schema." },
     { tab: "branches",
       note: "keep and drop default to SKIPPED, so they are branches. Both questions are not required and have no default. At most one of them is answered, and the other is SKIPPED. An answer that gives neither skips both." },
     { tab: "-> None",

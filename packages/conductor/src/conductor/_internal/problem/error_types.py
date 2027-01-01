@@ -96,7 +96,7 @@ class ConstantMessage(StrEnum):
     A_BOOL_IS_NOT_A_NUMBER = "a yes or no is not a number"
     A_NUMBER_IS_NOT_A_DATE = "a number written as text is not a date"
     BLANK_TEXT = "the text is empty or only whitespace, so a person reads nothing"
-    CHOICE_TWICE = "a choice is given twice"
+    CHOICE_TWICE = "a value is given twice"
     COLUMNS_MAKE_NO_TABLE = "the columns don't make a table: a name may be used twice, or the columns may differ in length"
     COLUMNS_WITHOUT_A_TABLE = "columns are those of a Table, and the graph input's type names none"
     FRAME_NOT_TAKEN_HERE = (
