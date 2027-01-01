@@ -205,7 +205,7 @@ def class_without_a_schema(error: PydanticSchemaGenerationError) -> type | None:
     *_, (frame, _) = traceback.walk_tb(error.__traceback__)
     if frame.f_code.co_name != "_unknown_type_schema":
         return None
-    unknown = frame.f_locals["obj"]
+    unknown = frame.f_locals.get("obj")
     cls = get_origin(unknown) or unknown
     return cls if isinstance(cls, type) else None
 
