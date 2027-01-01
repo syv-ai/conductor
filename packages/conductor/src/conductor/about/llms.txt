@@ -1866,7 +1866,7 @@ A node may raise `NodeError(type=...)` under a type that is also in the catalogu
 
 A node package that declares the problems its nodes fail with raises each from its kind, so the type, the message and the `ctx` are written once: `raise NodeError.from_problem(kind(...))`, or `ExternalError.from_problem(...)` for one that is retried. A problem with a `loc` is refused with a `TypeError`, since conductor fills in the call's: such a kind takes keyword-only parameters alone. `syv-conductor-nodes` does this, with a catalogue per module. `ProblemCatalogue.joined(text.PROBLEMS, math.PROBLEMS)` gives a package with several one new catalogue with the kinds of them all, in that order, and `conductor_nodes.PROBLEMS` is made so.
 
-`python -m conductor.about <type>` prints one kind, with the type written with hyphens: `python -m conductor.about context-missing`.
+`python -m conductor.about <type>` prints one kind, by its type as a problem has it: `python -m conductor.about context_missing`.
 
 ### conductor.widgets
 
@@ -2096,5 +2096,5 @@ packages/
 ```bash
 python -m conductor.about                 # full text
 python -m conductor.about sections        # section slugs
-python -m conductor.about one-or-many     # one section (prefix or substring)
+python -m conductor.about one-or-many     # one section, by its slug or a problem's type, or a part of it
 ```

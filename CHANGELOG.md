@@ -196,6 +196,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - **What a host changes:** it reads the keys, and no longer splits a text.
 - **A problem is in `graph.describe()` once (breaking).** It is in the description's `problems`, and a node has no `problems` of its own. Those of a node are the ones whose `loc` starts with `["nodes", id]`.
 - **The log names a failed call as its problem does (fix).** A call in no loop was logged as `node 'fetch' failed for item ()`, and is `node 'fetch' failed`. One in a loop is `node 'fetch@2' failed`. **What a host changes:** nothing, unless it searches its log for the old text.
+- **`python -m conductor.about` takes a problem's type as an error prints it (fix).** `python -m conductor.about unknown_graph_input` found nothing, and wanted `unknown-graph-input`. Both are taken, and so is a section's heading. `conductor.about.get_section` does the same.
 
 ## [4.7.0]
 
