@@ -375,8 +375,8 @@ def test_a_relation_that_isnt_one_of_the_choices_is_refused_when_the_graph_is_co
 
 
 def test_each_relation_is_a_titled_choice_so_a_host_can_show_and_translate_it() -> None:
-    (described,) = [d for d in conductor_nodes.registry.describe().nodes if d.id == "logic-compare"]
-    (relation,) = [port for port in described.inputs if port.name == "relation"]
+    described = conductor_nodes.registry.describe().nodes["logic-compare"]
+    relation = described.inputs["relation"]
 
     assert relation.choices is not None
     assert [(choice.id, choice.title) for choice in relation.choices] == [
@@ -414,7 +414,7 @@ def test_other_takes_the_type_wired_to_value() -> None:
 
     assert {
         each.port.name: each.port.type
-        for each in graph.describe().nodes["compare"].inputs
+        for each in graph.describe().nodes["compare"].inputs.values()
         if each.port.name != "relation"
     } == {
         "value": "int",
@@ -471,7 +471,7 @@ def test_count_gives_the_node_one_input_per_value_and_each_must_get_one(node_id:
     }
     graph = Graph.compile(record, REGISTRY)
 
-    assert [each.port.name for each in graph.describe().nodes["join"].inputs] == [
+    assert list(graph.describe().nodes["join"].inputs) == [
         "count",
         "value_1",
         "value_2",
@@ -790,16 +790,16 @@ def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_r
         }
     )
 
-    compare = next(n for n in titled.describe().nodes if n.id == "logic-compare")
-    relation = next(port for port in compare.inputs if port.name == "relation")
+    compare = titled.describe().nodes["logic-compare"]
+    relation = compare.inputs["relation"]
     titles = {choice.id: choice.title for choice in relation.choices}
     assert (relation.title, titles["greater"], titles["equals"]) == (
         "Forhold",
         "Er større end",
         "Equals",
     )
-    untitled = next(n for n in conductor_nodes.registry.describe().nodes if n.id == "logic-compare")
-    assert next(port for port in untitled.inputs if port.name == "relation").title == "Relation"
+    untitled = conductor_nodes.registry.describe().nodes["logic-compare"]
+    assert untitled.inputs["relation"].title == "Relation"
 
 
 def test_a_host_titles_the_ways_of_an_if_and_the_values_of_all():
@@ -836,8 +836,8 @@ def test_a_host_titles_the_ways_of_an_if_and_the_values_of_all():
         assert graph.problems == []
         nodes = graph.describe().nodes
         ports = [
-            *(each.port for name in ("both", "if") for each in nodes[name].inputs),
-            *nodes["if"].outputs,
+            *(each.port for name in ("both", "if") for each in nodes[name].inputs.values()),
+            *nodes["if"].outputs.values(),
         ]
         return [
             (p.name, p.title) for p in ports if p.name in ("value_1", "value_2", "then", "else")

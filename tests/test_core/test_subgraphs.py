@@ -47,7 +47,9 @@ from conductor import (
     Run,
     RunError,
     Series,
+    Source,
     SubgraphDefinition,
+    SubgraphSource,
     Table,
     make_graph,
     node,
@@ -534,9 +536,9 @@ def test_a_subgraph_node_offers_the_inputs_and_outputs_its_record_declares():
     graph = compile_graph({"e": "shout-inner"})
     assert list(graph.inputs) == ["text"]
     described = graph.describe().nodes["e"]
-    assert [i.port.name for i in described.inputs] == ["text"] and [
-        o.name for o in described.outputs
-    ] == ["result"]
+    assert list(described.inputs) == ["text"] and [o.name for o in described.outputs.values()] == [
+        "result"
+    ]
     two = compile_graph({"a": "shout-inner", "b": "shout-inner"}, [("a.result", "b.text")])
     assert two.is_runnable
 
@@ -574,8 +576,8 @@ def test_a_node_that_uses_a_broken_subgraph_has_one_problem_and_no_ports():
     graph = inside_a_loop_with_problems("broken-inner")
     assert problems(graph) == [("subgraph_has_problems", ("nodes", "e"))]
     described = graph.describe().nodes["e"]
-    assert not described.found and described.problems == graph.problems
-    assert described.inputs == [] and described.outputs == []
+    assert not described.found
+    assert described.inputs == {} and described.outputs == {}
 
 
 def inside_a_loop_with_problems(inner: str):
@@ -702,7 +704,6 @@ def test_a_broken_subgraphs_problems_are_in_its_own_graph_and_one_is_on_each_nod
         ("both", 1, 2),
         ("broken", 1, 2),
     ]
-    assert [p.loc for p in graph.describe().nodes["b"].problems] == [("nodes", "b")]
     assert {name: problems(_own_graph(registry, name)) for name in ("both", "left", "broken")} == {
         "both": [
             ("subgraph_has_problems", ("nodes", "l")),
@@ -832,7 +833,7 @@ def test_a_subgraph_left_out_of_the_palette_is_warned_about_with_the_line_that_l
     uses = subgraph("uses", make_graph(wrong), title="Uses", description="For a test.")
     registry = registry_of(upper, fixed, uses)
 
-    assert "uses" not in [described.id for described in registry.describe().nodes]
+    assert "uses" not in list(registry.describe().nodes)
     (warning,) = caplog.messages
     (inside,) = _run_the_line_in(warning, registry)
     assert [p.type for p in _run_the_line_in(inside.msg, registry)] == ["unknown_node"]
@@ -1093,9 +1094,12 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
     assert deep.is_runnable and (
         deep.describe().nodes["n"].per_item_of,
         deep.describe().nodes["x"].per_item_of,
-    ) == ("e/w.result", "e/c.result")  # each loop is named by its series inside
+    ) == (
+        SubgraphSource(node="e", inside=Source("w", "result")),
+        SubgraphSource(node="e", inside=Source("c", "result")),
+    )  # each loop is named by its series inside
     described = {
-        inner: compile_graph({"e": inner}).describe().nodes["e"].outputs[0]
+        inner: compile_graph({"e": inner}).describe().nodes["e"].outputs["result"]
         for inner in ("lines-inner", "deep-inner", "series-per-item-inner")
     }
     assert [(output.is_series, output.type) for output in described.values()] == [
@@ -1104,10 +1108,82 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
         (True, "str"),
     ]  # the value inside; loops says how deep
     assert [output.loops for output in described.values()] == [
-        ["w.result"],
-        ["w.result", "c.result"],
-        ["w.result", "c.result"],
+        [Source("w", "result")],
+        [Source("w", "result"), Source("c", "result")],
+        [Source("w", "result"), Source("c", "result")],
     ]
+
+
+def test_a_place_inside_subgraph_nodes_is_named_as_each_of_their_graphs_names_it():
+    """The node is always one of the graph's own, and ``inside`` is what the ``loops`` of the subgraph's output say."""
+
+    @node("split")
+    def split(text: str) -> Series[str]:
+        return text.split()
+
+    @node("loud")
+    def loud(word: str) -> str:
+        return word.upper()
+
+    @node("total")
+    def total(words: Series[str]) -> int:
+        return len(words)
+
+    each = subgraph(
+        "each",
+        make_graph(
+            *(loud, total),
+            edges=[],
+            inputs={"words": ["loud.word", "total.words"]},
+            outputs={"result": "loud.result", "total": "total.result"},
+        ),
+    )
+    each_split = subgraph(
+        "each-split", make_graph(split, loud, edges=[("split.result", "loud.word")])
+    )
+    both = subgraph(
+        "both",
+        make_graph(
+            *(each, each_split),
+            edges=[],
+            inputs={"words": "each.words", "text": "each-split.text"},
+            outputs={"given": "each.result", "split": "each-split.result"},
+        ),
+    )
+    registry = registry_of(split, loud, total, each, each_split, both)
+    graph = Graph.compile(
+        make_graph(
+            *(both, loud, loud),
+            edges=[("both.given", "loud-1.word"), ("both.split", "loud-2.word")],
+            outputs={"given": "both.given", "one": "loud-1.result", "two": "loud-2.result"},
+        ),
+        registry,
+    )
+    nodes = graph.describe().nodes
+    given = {"node": "each", "inside": {"graph_input": "words"}}
+    split_inside = {"node": "each-split", "inside": {"node": "split", "output": "result"}}
+    assert nodes["loud-1"].model_dump(mode="json")["per_item_of"] == {
+        "node": "both",
+        "inside": given,
+    }
+    assert nodes["loud-2"].model_dump(mode="json")["per_item_of"] == {
+        "node": "both",
+        "inside": split_inside,
+    }
+    outputs = nodes["both"].model_dump(mode="json")["outputs"]
+    assert [outputs[name]["loops"] for name in ("given", "split")] == [[given], [split_inside]]
+    place = nodes["loud-1"].per_item_of
+    assert isinstance(place, SubgraphSource)
+    assert place.node in nodes and nodes["both"].outputs["given"].loops == [place.inside]
+    assert nodes["loud-1"].inputs["word"].source.series == place
+    assert graph.outputs["given"].loops == [place]
+    saved = graph.describe().model_dump_json()
+    assert type(graph.describe()).model_validate_json(saved) == graph.describe()
+    assert graph.run_sync({"words": ["a"], "text": "b c"}).outputs == {
+        "given": ["A"],
+        "one": ["A"],
+        "two": ["B", "C"],
+    }
 
 
 def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_item_as_in_one_graph():
@@ -1126,7 +1202,10 @@ def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_ite
     assert (
         inside.describe().nodes["g"].per_item_of,
         one_graph.describe().nodes["g"].per_item_of,
-    ) == ("e/c.result", "c.result")  # one loop, named by its series inside
+    ) == (
+        SubgraphSource(node="e", inside=Source("c", "result")),
+        Source("c", "result"),
+    )  # one loop, named by its series inside
     assert (
         inside.run_sync({"text": "ab"}).outputs
         == one_graph.run_sync({"text": "ab"}).outputs
@@ -1136,11 +1215,11 @@ def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_ite
 
 def test_a_table_returned_per_item_inside_a_subgraph_is_offered_as_a_series_of_tables():
     graph = compile_graph({"e": "table-per-item-inner"})
-    tables = graph.describe().nodes["e"].outputs[0]
+    tables = graph.describe().nodes["e"].outputs["result"]
     assert graph.problems == [] and (tables.is_series, tables.type, tables.loops) == (
         True,
         "Table",
-        ["w.result"],
+        [Source("w", "result")],
     )
 
 
@@ -1154,15 +1233,15 @@ def test_a_branch_inside_a_subgraph_is_not_a_branch_of_the_subgraph_node():
     last = compile_graph({"e": subgraph_of("decide")})
     assert {
         output.name: (output.required, output.default)
-        for output in last.describe().nodes["e"].outputs
+        for output in last.describe().nodes["e"].outputs.values()
     } == {"long": (False, MISSING), "short": (False, MISSING)}
-    downstream = compile_graph({"e": "deciding-inner"}).describe().nodes["e"].outputs
+    downstream = compile_graph({"e": "deciding-inner"}).describe().nodes["e"].outputs.values()
     # read from nodes after the branches inside, so they may be skipped too
     assert {output.name: output.required for output in downstream} == {
         "short": False,
         "long": False,
     }
-    plain = compile_graph({"e": "shout-inner"}).describe().nodes["e"].outputs
+    plain = compile_graph({"e": "shout-inner"}).describe().nodes["e"].outputs.values()
     assert [(output.name, output.required) for output in plain] == [("result", True)]
     joined = compile_graph(
         {"e": subgraph_of("decide"), "j": "exclaim"}, [("e.short", "j.text"), ("e.long", "j.text")]
@@ -1266,7 +1345,7 @@ def test_a_subgraph_runs_once_or_per_item_as_its_nodes_do_in_one_graph():
     run = compile_graph({"e": "shout-inner"}).run_sync({"text": "ab"})
     assert run.status == "complete" and run.outputs == {"result": "AB!"}
     graph = inside_a_loop("shout-inner")
-    assert graph.describe().nodes["e"].per_item_of == "w.result"
+    assert graph.describe().nodes["e"].per_item_of == Source("w", "result")
     run = graph.run_sync({"text": "ab cd"})
     assert run.status == "complete" and run.results["e"] == {"result": ["AB!", "CD!"]}
     assert (
@@ -2065,17 +2144,23 @@ def test_a_previous_run_of_another_graph_is_reused_inside_a_subgraph_whose_nodes
             {"w": "words", "t": "letters", "h": "height"},
             [("w.result", "t.text"), ("t.result", "h.table")],
             "ab c",
-            "w.result",
+            Source("w", "result"),
             [2, 1],
         ),
         (
             {"e": "letters-per-word-inner", "h": "height"},
             [("e.result", "h.table")],
             "ab c",
-            "e/w.result",
+            SubgraphSource(node="e", inside=Source("w", "result")),
             [2, 1],
         ),
-        ({"s": "sheets", "h": "height"}, [("s.result", "h.table")], "ab c", "s.result", [2, 1]),
+        (
+            {"s": "sheets", "h": "height"},
+            [("s.result", "h.table")],
+            "ab c",
+            Source("s", "result"),
+            [2, 1],
+        ),
         (
             {"w": "words", "r": "record", "h": "height"},
             [("w.result", "r.text"), ("r.result", "h.table")],
@@ -2455,14 +2540,14 @@ def test_a_subgraph_nodes_ports_show_the_labels_its_record_gives_its_graph_ports
     )
     outer = Graph.compile(make_graph(registry["loud"]), registry)
     described = outer.describe().nodes["loud"]
-    (palette,) = [node for node in registry.describe().nodes if node.id == "loud"]
+    palette = registry.describe().nodes["loud"]
 
-    assert [_labels(port) for port in palette.inputs] == [("Text", "One line.", {"y": 2})]
-    assert [_labels(port) for port in palette.outputs] == [("Loud text", None, {"x": 1})]
-    assert [_labels(node_input.port) for node_input in described.inputs] == [
+    assert [_labels(port) for port in palette.inputs.values()] == [("Text", "One line.", {"y": 2})]
+    assert [_labels(port) for port in palette.outputs.values()] == [("Loud text", None, {"x": 1})]
+    assert [_labels(node_input.port) for node_input in described.inputs.values()] == [
         ("Text", "One line.", {"y": 2})
     ]
-    assert [_labels(port) for port in described.outputs] == [("Loud text", None, {"x": 1})]
+    assert [_labels(port) for port in described.outputs.values()] == [("Loud text", None, {"x": 1})]
     assert _labels(outer.inputs["text"]) == ("Text", "One line.", {})
 
 

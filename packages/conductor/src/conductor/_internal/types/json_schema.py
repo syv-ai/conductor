@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from re import ASCII, DOTALL, IGNORECASE, MULTILINE, VERBOSE, Pattern
 from typing import Any
 
-from pydantic.json_schema import JsonRef, JsonSchemaValue
+from pydantic.json_schema import JsonRef, JsonSchemaMode, JsonSchemaValue
 from pydantic_core import to_jsonable_python
 from pydantic_core.core_schema import (
     BytesSchema,
@@ -59,6 +59,12 @@ _WITHOUT_KEYWORD: Mapping[str, Mapping[str, str]] = {
     },
     "url": _URL_LIMITS,
     "multi-host-url": _URL_LIMITS,
+}
+
+#: The limits that have a keyword where a value is given and none where it is written: a decimal may be given as a
+#: number, and is written as text, which has no keyword for a bound.
+_WITHOUT_KEYWORD_WRITTEN: Mapping[str, Mapping[str, str]] = {
+    "decimal": {**_BOUNDS, "multiple_of": "multiple_of"}
 }
 
 #: The letter Python writes each flag of a pattern with that changes what the pattern matches, as in ``(?i)``.
@@ -124,7 +130,7 @@ class DescribedJsonSchema(JsonSchemaOfParts):
         def with_limits(
             write: Callable[[Any], JsonSchemaValue],
         ) -> Callable[[Any], JsonSchemaValue]:
-            return lambda schema: _with_limits(write(schema), _limits(schema))
+            return lambda schema: _with_limits(write(schema), _limits(schema, self.mode))
 
         methods = super().build_schema_type_to_method()
         return {
@@ -140,7 +146,7 @@ class DescribedJsonSchema(JsonSchemaOfParts):
         there.
         """
         written = super().generate_inner(without_guessed_key(schema))
-        limits = _limits(schema)
+        limits = _limits(schema, self.mode)
         if "ref" not in schema:
             return _with_limits(written, limits)
         if limits:
@@ -175,15 +181,21 @@ def _flags(pattern: str | Pattern[str] | None) -> str:
     return "".join(letter for flag, letter in _FLAG_LETTERS.items() if pattern.flags & flag)
 
 
-def _limits(schema: Mapping[str, Any]) -> dict[str, Any]:
+def _limits(schema: Mapping[str, Any], mode: JsonSchemaMode) -> dict[str, Any]:
     """Returns the limits of ``schema`` that JSON Schema has no keyword for, each as JSON, by its name.
 
     A field, a validator and the like have those of the schema they are described by (``_described_by``), unless it is
-    a definition, which has its own.
+    a definition, which has its own. A type that is written as another has none of its own where it is written: a date
+    with a ``pydantic.PlainSerializer`` that gives a number is described as a number, which no date bounds.
     """
-    kind, inner = schema["type"], _described_by(schema)
-    limits = {} if inner is None or "ref" in inner else _limits(inner)
-    for key, name in _WITHOUT_KEYWORD.get(kind, {}).items():
+    if mode == "serialization" and _written_as_another(schema):
+        return {}
+    kind, inner = schema["type"], _described_by(schema, mode)
+    limits = {} if inner is None or "ref" in inner else _limits(inner, mode)
+    without_keyword = dict(_WITHOUT_KEYWORD.get(kind, {}))
+    if mode == "serialization":
+        without_keyword |= _WITHOUT_KEYWORD_WRITTEN.get(kind, {})
+    for key, name in without_keyword.items():
         if schema.get(key) is not None:
             limits[name] = plain_json(_in_utc(schema[key]))
     if kind == "str" and (flags := _flags(schema.get("pattern"))):
@@ -193,12 +205,20 @@ def _limits(schema: Mapping[str, Any]) -> dict[str, Any]:
     return limits
 
 
-def _described_by(schema: Mapping[str, Any]) -> Mapping[str, Any] | None:
+def _written_as_another(schema: Mapping[str, Any]) -> bool:
+    """Whether a value of ``schema`` is written by a serializer that names the type it writes."""
+    serializer = schema.get("serialization", {})
+    return serializer.get("type") in ("format", "to-string", "model") or (
+        serializer.get("return_schema") is not None
+    )
+
+
+def _described_by(schema: Mapping[str, Any], mode: JsonSchemaMode) -> Mapping[str, Any] | None:
     """Returns the schema inside ``schema`` whose JSON schema pydantic writes for the whole, or ``None``.
 
-    That is what a field, a default or a validator wraps, but the input type a validator names for its JSON schema
-    where it names one. Of a schema with two sides it is the one pydantic's generator picks, and of a chain the
-    first step.
+    That is what a field, a default or a validator wraps, but for a value someone gives the input type a validator
+    names for its JSON schema, where it names one. Of a schema with two sides it is the one pydantic's generator picks.
+    Of a chain it is the first step for a value someone gives, and the last for one that is written.
     """
     kind = schema["type"]
     if kind == "json-or-python":
@@ -208,10 +228,11 @@ def _described_by(schema: Mapping[str, Any]) -> Mapping[str, Any] | None:
         side = schema["strict_schema" if schema.get("strict") else "lax_schema"]
         return side
     if kind == "chain":
-        side = schema["steps"][0]
+        side = schema["steps"][0 if mode == "validation" else -1]
         return side
     if kind == "default" or kind.endswith("-field") or kind.startswith("function-"):
-        return schema.get("json_schema_input_schema") or schema.get("schema")
+        given = schema.get("json_schema_input_schema") if mode == "validation" else None
+        return given or schema.get("schema")
     return None
 
 

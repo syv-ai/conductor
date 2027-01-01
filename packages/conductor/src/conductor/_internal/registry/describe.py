@@ -29,13 +29,13 @@ class RegistryDescription(ConductorModel):
     """A registry as an editor's palette is shown it: every node, every category and every type.
 
     Attributes:
-        nodes: Every node in the registry.
-        types: Every type the nodes use, and every type the host named.
+        nodes: Every node in the registry, by id, in the order they were added.
+        types: Every type the nodes use, and every type the host named, by id.
         categories: The title of each category a node has, by the category's id, in the order the nodes were
             added, as ``{"logic": "Logik"}``. The title is the one ``registry.with_titles`` gives, or else the id.
             A node with no category adds none.
     """
 
-    nodes: list[NodeDescription]
-    types: list[TypeDescription]
+    nodes: dict[str, NodeDescription]
+    types: dict[str, TypeDescription]
     categories: dict[str, str] = {}

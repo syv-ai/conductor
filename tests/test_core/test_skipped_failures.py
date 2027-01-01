@@ -511,10 +511,11 @@ def test_outputs_that_a_skipped_failure_leaves_out_are_described_as_ones_a_branc
     described = Graph.compile(make_graph(*nodes, outputs=outputs), letters.registry).outputs
 
     assert (described["each"].required, described["joined"].required) == (True, True)
-    assert described["each"].json_schema == {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    text_or_null = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    assert described["each"].json_schema == {"type": "array", "items": text_or_null}
 
     alone = Graph.compile(make_graph(letters.registry["work"]), letters.registry).outputs["result"]
-    assert (alone.required, alone.json_schema) == (False, {"type": "string"})
+    assert (alone.required, alone.json_schema) == (False, text_or_null)
 
 
 def test_every_branch_of_a_node_that_may_fail_may_be_left_out_and_so_may_what_joins_them():

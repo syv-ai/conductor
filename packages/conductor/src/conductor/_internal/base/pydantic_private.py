@@ -13,6 +13,7 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
+- ``schema_as_read`` changes the private ``_mode`` of pydantic's JSON schema generator for one part of a type.
 - ``field_checks`` and ``checks_named_by`` read the metadata of pydantic's private ``PydanticMetadata``, such as the object a
   ``Field`` keeps its pattern and its rarer checks in.
 - ``refused_by_pydantic`` tells the bare errors pydantic's private modules raise for a type from a host's own.
@@ -31,6 +32,7 @@ from pydantic._internal import _validators
 from pydantic._internal._fields import PydanticMetadata
 from pydantic.errors import PydanticUserError
 from pydantic.fields import FieldInfo
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
@@ -129,6 +131,23 @@ def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
         **schema,
         "metadata": {**metadata, "pydantic_js_functions": [changed(one) for one in functions]},
     }
+
+
+def schema_as_read(generator: GenerateJsonSchema, schema: Any) -> JsonSchemaValue:
+    """Returns the JSON schema ``generator`` writes of ``schema`` for a value that is read, in whichever mode it is.
+
+    A part of a value may be written as its type reads it, by none of the type's serializers, as a table's cell is.
+
+    Args:
+        generator: The generator writing the JSON schema of the whole type.
+        schema: The core schema of the part.
+    """
+    mode = generator._mode
+    generator._mode = "validation"
+    try:
+        return generator.generate_inner(schema)
+    finally:
+        generator._mode = mode
 
 
 def field_checks(field: FieldInfo) -> Iterator[Any]:

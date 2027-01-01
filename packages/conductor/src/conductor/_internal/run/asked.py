@@ -26,8 +26,8 @@ from .waiting import AskingCall, asking_call
 class Asked(AskingCall):
     """A call of a node that asked a person, and what they replied: an answer, or a decline.
 
-    It says which call it is (``loc``, ``node``, ``version``) and what the person was shown (``prompt``, ``questions`` by
-    output name, ``inputs``), as the ``Waiting`` they answered did. The choices and defaults are as the ``Ask`` gave them.
+    It says which call it is (``loc``, ``node``, ``version``) and what the person was shown (``prompt``, ``questions``,
+    ``inputs``), as the ``Waiting`` they answered did. The choices and defaults are as the ``Ask`` gave them.
 
     Attributes:
         answer: The outputs the answer gave, by output name, as JSON, as a saved run writes them. A node of one

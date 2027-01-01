@@ -5,19 +5,29 @@ called once or once per item of a list, and where each input gets its value. It 
 outputs and problems.
 
 Take the graph ``lines -> shout -> join``, where ``lines`` returns a list of lines. ``shout`` is called once per
-item of ``lines.result``, so its ``per_item_of`` is ``"lines.result"``. ``lines`` and ``join`` are each called
+item of ``lines.result``, so its ``per_item_of`` is ``{"node": "lines", "output": "result"}``. ``lines`` and ``join`` are each called
 once, so theirs is ``None``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal, assert_never
 
-from conductor._internal.base import ConductorModel, Name, NodePath, place_text
+from conductor._internal.base import (
+    ConductorModel,
+    GraphInputEntry,
+    Name,
+    NodePath,
+    SeriesPlace,
+    Source,
+    SubgraphSource,
+)
 from conductor._internal.port import PortDescription
 from conductor._internal.problem import Problem
 
 from .input import (
+    GRAPH,
     CollectingInput,
     ConstantInput,
     EdgeInput,
@@ -25,13 +35,15 @@ from .input import (
     MissingInput,
     reads_whole_graph_input,
 )
+from .node import CompiledFunctionNode, CompiledNode
 
 
 class InputSource(ConductorModel):
     """Where one input of a node gets its value on each call.
 
     In the graph ``lines -> shout -> join``, ``shout.line`` is wired to the list ``lines.result`` but takes one
-    text. So each call gets one item, and its source is ``{"mode": "item", "series": "lines.result"}``.
+    text. So each call gets one item, and its source is
+    ``{"mode": "item", "series": {"node": "lines", "output": "result"}}``.
     ``shout.mark`` has only its default, so its source is ``{"mode": "constant", "series": None}``.
 
     Attributes:
@@ -45,8 +57,7 @@ class InputSource(ConductorModel):
             loop gets the same value.
             ``collected``: every item of ``series``, as one list.
             ``missing``: no value. One of the graph's problems says why.
-        series: A ``Series`` output, written like ``"lines.result"``, or a graph input of a ``Series``, written by its
-            name, ``"texts"`` (see ``innermost_series``).
+        series: A list, named as ``GraphNodeDescription.per_item_of`` names one.
             For ``item`` and ``collected``, it's the list the items come from.
             For ``outer_value``, it's the list of the loop the value's own node is in, or ``None`` when that node
             is in no loop, so the value is the same for every call.
@@ -56,7 +67,7 @@ class InputSource(ConductorModel):
     mode: Literal[
         "constant", "graph_input", "one_value", "item", "outer_value", "collected", "missing"
     ]
-    series: str | None = None
+    series: SeriesPlace | None = None
 
 
 class NodeInputDescription(ConductorModel):
@@ -79,18 +90,17 @@ class GraphNodeDescription(ConductorModel):
         node: The id of the node definition it uses, like ``"shout"``.
         version: The version of that definition.
         found: Whether the node compiled. For that, its definition must be found at its version, its hooks
-            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, ``problems`` says why, ``per_item_of`` is
+            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, the graph's ``problems`` say why, ``per_item_of`` is
             ``None``, and ``inputs`` and ``outputs`` are empty.
-        problems: The problems on this node. A node that compiled can have some too. For example, an input that
-            gets no value because of a problem has the source ``missing``.
-        per_item_of: The ``Series`` output this node is called once per item of, or ``None`` for a node called
-            once. It's the list of the innermost loop the node is in, like ``"lines.result"``, or ``"texts"`` for a
-            graph input of a ``Series``. A list returned inside the subgraph node ``per-word`` is written ``"per-word/split.result"``.
-            It's also ``None`` for a node that didn't compile. Whether an edge from a list puts a node in a loop
+        per_item_of: The list this node is called once per item of, or ``None`` for a node called once. It's the list
+            of the innermost loop the node is in, named as the graph record names one: the ``Source``
+            ``{"node": "lines", "output": "result"}`` for an output, and ``{"graph_input": "texts"}`` for a graph input.
+            One returned inside the subgraph node ``per-word`` is the ``SubgraphSource``
+            ``{"node": "per-word", "inside": {"node": "split", "output": "result"}}``. It's also ``None`` for a node that didn't compile. Whether an edge from a list puts a node in a loop
             depends on the type of the input it reaches: a ``Series[str]`` input collects the list, and a ``str``
             input loops over it. A node that didn't compile has no input types to go by.
-        inputs: Its inputs as compiled. Empty when it didn't compile.
-        outputs: Its outputs as compiled. Empty when it didn't compile.
+        inputs: Its inputs as compiled, by name. Empty when it didn't compile.
+        outputs: Its outputs as compiled, by name. Empty when it didn't compile.
         deprecated: What to use instead, for a version that is going away, as its ``@node`` or ``subgraph`` says
             it. ``None`` for one that isn't. It is the version the record names, which need not be the newest, so an editor
             can tell the graph's author to move on (``registry.upgrade``). A node whose definition was found has it
@@ -100,10 +110,9 @@ class GraphNodeDescription(ConductorModel):
     node: str
     version: int
     found: bool
-    problems: list[Problem]
-    per_item_of: str | None = None
-    inputs: list[NodeInputDescription] = []
-    outputs: list[PortDescription] = []
+    per_item_of: SeriesPlace | None = None
+    inputs: dict[Name, NodeInputDescription] = {}
+    outputs: dict[Name, PortDescription] = {}
     deprecated: str | None = None
 
 
@@ -115,7 +124,8 @@ class GraphDescription(ConductorModel):
         inputs: The graph inputs, by name. Each is the port a caller gives a value for. Its ``default`` is the
             record's default, as JSON, and it's ``required`` when the record gives none.
         outputs: The graph outputs, by name, in the order of ``graph.outputs``. Each is the port a complete run gives.
-        problems: Every problem of the graph, including those on nodes.
+        problems: Every problem of the graph. Those of a node have a ``loc`` that starts with ``("nodes", node_id)``. A
+            node that compiled can have some too, such as one with an input whose source is ``missing``.
     """
 
     nodes: dict[Name, GraphNodeDescription]
@@ -124,18 +134,37 @@ class GraphDescription(ConductorModel):
     problems: list[Problem]
 
 
-def innermost_series(loops: tuple[tuple[NodePath, str], ...]) -> str | None:
-    """Returns the list of the innermost of ``loops``, written as text, or ``None`` when there are no loops.
+def series_place(series: tuple[NodePath, str], nodes: Mapping[str, CompiledNode]) -> SeriesPlace:
+    """Returns a list that is looped over, named as the graph with ``nodes`` names it.
 
-    The text is the node path joined by ``/``, then a dot and the output's name. ``"lines.result"`` is a list in
-    this graph. ``"per-word/split.result"`` is the output ``result`` of the node ``split``, inside the subgraph
-    node ``per-word``. No edge of this graph can name a list inside a subgraph, and it isn't a key of
-    ``describe().nodes``.
+    ``(("lines",), "result")`` is the ``Source`` of the output, and ``((), "texts")`` a graph input. In
+    ``(("per-word", "split"), "result")``, ``per-word`` is a subgraph node, so it is a ``SubgraphSource`` around the
+    place that its subgraph's graph names.
+
+    Args:
+        series: The node path and the output of the list. The path ends at a function node, or at the graph whose
+            graph input the list is.
+        nodes: The compiled nodes of the graph, by id.
     """
-    return place_text(*loops[-1]) if loops else None
+    path, name = series
+    if path == GRAPH:
+        return GraphInputEntry(graph_input=name)
+    node = nodes[path[0]]
+    if isinstance(node, CompiledFunctionNode):
+        return Source(node.id, name)
+    return SubgraphSource(node=node.id, inside=series_place((path[1:], name), node.inner._nodes))
 
 
-def input_source_of(loops: tuple[tuple[NodePath, str], ...], node_input: Input) -> InputSource:
+def innermost_series(
+    loops: tuple[tuple[NodePath, str], ...], nodes: Mapping[str, CompiledNode]
+) -> SeriesPlace | None:
+    """Returns the list of the innermost of ``loops`` (``series_place``), or ``None`` when there are no loops."""
+    return series_place(loops[-1], nodes) if loops else None
+
+
+def input_source_of(
+    loops: tuple[tuple[NodePath, str], ...], node_input: Input, nodes: Mapping[str, CompiledNode]
+) -> InputSource:
     """Returns where an input gets its value on each call, for a node inside ``loops``.
 
     In ``lines -> shout -> join``, ``shout.line`` is an ``item`` of ``lines.result`` and ``shout.mark`` is a
@@ -149,13 +178,13 @@ def input_source_of(loops: tuple[tuple[NodePath, str], ...], node_input: Input) 
         case _ if reads_whole_graph_input(node_input):
             return InputSource(mode="graph_input")
         case CollectingInput(series=series):
-            return InputSource(mode="collected", series=innermost_series((series,)))
+            return InputSource(mode="collected", series=series_place(series, nodes))
         case EdgeInput(loops=value_loops):
             # the value's node is in fewer loops than this node, so every item gets the same value
             if value_loops != loops:
-                return InputSource(mode="outer_value", series=innermost_series(value_loops))
+                return InputSource(mode="outer_value", series=innermost_series(value_loops, nodes))
             if value_loops:
-                return InputSource(mode="item", series=innermost_series(value_loops))
+                return InputSource(mode="item", series=innermost_series(value_loops, nodes))
             return InputSource(mode="one_value")
         case _:
             assert_never(node_input)

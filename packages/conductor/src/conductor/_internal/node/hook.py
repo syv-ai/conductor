@@ -46,8 +46,7 @@ from .validator import HookValidator
 class Hook:
     """One hook of a node, with what each of its parameters gets.
 
-    ``@node`` makes it with ``Hook.read``, and the node's definition keeps it as ``compute_added_inputs`` or
-    ``compute_outputs``.
+    ``@node`` makes it with ``Hook.read``, and the node's definition keeps it by its name (``hooks_of``).
 
     Attributes:
         name: Which hook it is: ``compute_added_inputs`` or ``compute_outputs``.
