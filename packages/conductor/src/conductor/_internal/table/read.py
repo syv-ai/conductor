@@ -44,7 +44,15 @@ from pydantic_core import (
 )
 from pydantic_core.core_schema import TypedDictField
 
-from conductor._internal.base import READ_BY_NAME, json_text, json_typed_dict_schema
+from conductor._internal.base import (
+    READ_BY_NAME,
+    json_text,
+    json_typed_dict_schema,
+    looked_up,
+    schema_as_read,
+    under_definitions,
+    with_definitions,
+)
 from conductor._internal.problem import (
     ConstantMessage,
     NodeDeclarationError,
@@ -832,7 +840,7 @@ def _table_schemas(
         return frame.cast(casts) if casts else frame
 
     @functools.cache
-    def columns_check() -> SchemaValidator:
+    def columns_type() -> Type:
         # some of the columns, each a list of cells by name, checked by the row's own type of each field, and read by
         # the row's config as a row is. It is a check of its own, since a frame holds a model's fields by their names,
         # and only a call of its own can say that they are read by name, whatever aliases the model has
@@ -840,7 +848,21 @@ def _table_schemas(
         some_columns = TypedDict("Columns", hints, total=False)  # type: ignore[misc]
         config = getattr(origin, "__pydantic_config__", None)
         configured = some_columns if config is None else with_config(config)(some_columns)
-        return Type(configured).output_validator
+        return Type(configured)
+
+    def columns_check() -> SchemaValidator:
+        return columns_type().output_validator
+
+    def cells_described() -> dict[str, CoreSchema]:
+        # the schema of a cell of each column, with the definitions it refers to beside it, so that it can be described
+        # apart from the type the table sits in
+        schema, definitions = under_definitions(columns_type().schema)
+        return {
+            name: with_definitions(
+                field["schema"].get("items_schema", core_schema.any_schema()), definitions
+            )
+            for name, field in looked_up(schema, definitions)["fields"].items()
+        }
 
     def read_from_json(
         cells: Mapping[str, list[Any]], kinds: Mapping[str, str]
@@ -984,11 +1006,13 @@ def _table_schemas(
 
     def written_form(write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param or a Field adds to it, like the
-        # enum of its choices; calling ``write`` itself would write only the bare type
+        # enum of its choices; calling ``write`` itself would write only the bare type. A frame keeps a cell as its
+        # fields, and writes it so, in the form its type reads back. No serializer of the type's runs, so the schema
+        # is the one for reading it
         generator = write.generate_json_schema  # type: ignore[attr-defined]
         if not declared:
             any_column = [
-                _written_column({}, {"const": word}, generator.generate_inner(cell))
+                _written_column({}, {"const": word}, schema_as_read(generator, cell))
                 for word, cell in WRITTEN_CELLS.items()
             ]
             return _object_of(columns={"type": "array", "items": {"oneOf": any_column}})
@@ -999,9 +1023,9 @@ def _table_schemas(
                 {"enum": list(WRITTEN_CELLS)}
                 if (dtype := kept_schema[name]) is None
                 else {"const": word_of(dtype)},
-                generator.generate_inner(field),
+                schema_as_read(generator, cell),
             )
-            for name, field in described.items()
+            for name, cell in cells_described().items()
         ]
         count = len(its_columns)
         columns = {"type": "array", "minItems": count, "maxItems": count}

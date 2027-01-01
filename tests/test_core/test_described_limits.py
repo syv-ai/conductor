@@ -47,6 +47,7 @@ from pydantic import (
     WithJsonSchema,
     computed_field,
     condecimal,
+    field_serializer,
     with_config,
 )
 from pydantic_core import CoreSchema, core_schema
@@ -160,6 +161,67 @@ def test_a_hosts_model_passes_the_schema_of_the_output_it_is_written_on():
     assert value == {"nights": 2, "each": 3600.0, "days": 3}
     assert Draft202012Validator(schema_written_of(Booked)).is_valid(value)
     assert Draft202012Validator(schema_of(Booked)).is_valid({"nights": 2, "each": "PT1H"})
+
+
+class _Price(BaseModel):
+    """A model with every way to be written as something else than its fields."""
+
+    model_config = ConfigDict(ser_json_timedelta="float")
+
+    amount: int
+    day: dt.date = DAY
+    lasts: dt.timedelta = dt.timedelta(hours=1)
+    note: str = Field(default="", exclude=True)
+
+    @computed_field
+    @property
+    def text(self) -> str:
+        return f"{self.amount} kr"
+
+    @field_serializer("day")
+    def year(self, day: dt.date) -> int:
+        return day.year
+
+
+class _Priced(TypedDict):
+    price: _Price
+    prices: list[_Price]
+    length: Annotated[int, PlainSerializer(lambda length: f"{length} m", return_type=str)]
+
+
+class _PriceList(BaseModel):
+    model_config = ConfigDict(**JSON_CONFIG)
+
+    table: Table[_Priced]
+    price: _Price
+
+
+_PRICED = {"price": _Price(amount=3), "prices": [_Price(amount=4)], "length": 5}
+
+
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (Table[_Priced], [_PRICED]),
+        (list[Table[_Priced]], [[_PRICED]]),
+        (_PriceList, _PriceList(table=[_PRICED], price=_Price(amount=3))),
+        (Series[_Priced], [_PRICED]),
+    ],
+    ids=["a-table", "in-a-list", "in-a-model", "a-series-of-the-rows"],
+)
+def test_what_a_run_writes_of_a_type_with_serializers_passes_the_schema_of_its_output(hint, value):
+    """A table writes a cell as the fields it keeps, which no serializer touches, and a ``Series`` by the serializers."""
+
+    def give():
+        return value
+
+    give.__annotations__ = {"return": hint}
+    registry = NodeRegistry()
+    graph = Graph.compile(make_graph(registry.node("give")(give)), registry)
+    written = json.loads(graph.run_sync().outputs_to_json())
+    refused = Draft202012Validator(graph.schemas.outputs_schema()).iter_errors(written)
+    assert [error.message for error in refused] == []
+    Draft202012Validator(graph.outputs["result"].json_schema).validate(written["result"])
 
 
 @host_type("grade", title="Grade")
