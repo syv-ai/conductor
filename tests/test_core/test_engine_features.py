@@ -127,7 +127,7 @@ def chain(*ids, then_join=None):
 
 def test_events_in_order():
     graph = Graph.compile(chain("split", "upper", then_join=True), reg)
-    events = collect(graph.with_inputs({"text": "a,b,c"}))
+    events = collect(Run(graph, {"text": "a,b,c"}))
     kinds = [e.type for e in events]
     assert kinds[0] == "run_start" and kinds[-1] == "run_end" and events[-1].status == "complete", (
         kinds
@@ -209,7 +209,7 @@ def test_stream_leaves_the_event_loop_free():
             released.set()
 
         releaser = asyncio.create_task(release())
-        events = [e async for e in graph.with_inputs({"text": "a"}).stream()]
+        events = [e async for e in Run(graph, {"text": "a"}).stream()]
         await releaser
         return events[-1].run
 
@@ -228,7 +228,7 @@ def test_waiting_and_skipped_events():
         ),
         reg,
     )
-    events = collect(graph.with_inputs({"text": "a,b,c"}))
+    events = collect(Run(graph, {"text": "a,b,c"}))
     kinds = [e.type for e in events]
     assert "node_waiting" in kinds and events[-1].status == "waiting", kinds
     assert [
@@ -272,7 +272,7 @@ def test_a_timed_out_run_keeps_the_calls_already_on_threads():
 
     graph = Graph.compile(chain("split", "mail4"), registry_of(split, mail4))
     # four calls are running on threads when time runs out, and four never start
-    stopped = graph.with_inputs({"text": "a,b,c,d,e,f,g,h"}).resume_sync(timeout=0.05)
+    stopped = Run(graph, {"text": "a,b,c,d,e,f,g,h"}).resume_sync(timeout=0.05)
     assert stopped.status == "timed_out" and sorted(sent) == ["a", "b", "c", "d"]
 
     finished = Run.from_json(stopped.to_json(), graph).resume_sync()
@@ -313,7 +313,7 @@ def test_a_failed_run_has_no_outputs_but_its_results_say_what_it_did():
 
 def test_the_last_progress_event_of_a_node_is_always_sent():
     graph = Graph.compile(chain("split", "upper"), registry_of(split, upper))
-    events = collect(graph.with_inputs({"text": ",".join(str(i) for i in range(3000))}))
+    events = collect(Run(graph, {"text": ",".join(str(i) for i in range(3000))}))
 
     progress = [(e.count.finished, e.count.total) for e in events if e.type == "node_progress"]
     assert progress[-1] == (3000, 3000)
@@ -393,7 +393,7 @@ def test_retries_external_failures_then_succeeds():
         chain("split", "fetch", "client"),
         registry_of(split, fetch, client),
     )
-    events = collect(graph.with_inputs({"text": "a,b"}))
+    events = collect(Run(graph, {"text": "a,b"}))
     retries = [e for e in events if e.type == "node_retry"]
     assert events[-1].status == "complete" and events[-1].run.results["client"]["result"] == [
         "a!",
@@ -486,9 +486,7 @@ def test_a_saved_run_is_held_to_the_reuse_policy_its_node_has_when_it_is_read():
     )(rate)
     record = chain("split", "rate", "upper")
     reusing = Graph.compile(record, registry_of(split, reuses, upper))
-    saved = reusing.with_inputs(
-        {"text": "a,b"}, previous=reusing.run_sync({"text": "a,b"})
-    ).to_json()
+    saved = Run(reusing, {"text": "a,b"}, previous=reusing.run_sync({"text": "a,b"})).to_json()
 
     calls.clear()
     Run.from_json(saved, reusing).resume_sync()
@@ -1259,7 +1257,7 @@ def test_an_enum_is_wired_run_and_read_back(target):
 def test_a_json_null_on_a_json_input_is_a_value_and_its_node_is_called():
     run = _edge(parse_json, show_json).run_sync({"text": "null"})
 
-    assert run.outputs == {"result": "null"} and run.none_input_calls == []
+    assert run.outputs == {"result": "null"} and run.left_out == []
 
 
 # -- 5. branches ------------------------------------------------------------------------------------
@@ -1424,7 +1422,7 @@ def test_again_with_one_subgraph_input_changed_calls_only_the_inner_node_that_re
         registry_of(mark, confirm, box),
     )
     first = graph.run_sync({"a": "1", "b": "2"})
-    first = first.with_answers(first.waiting[0], True).resume_sync()
+    first = first.answer(first.waiting[0], True).resume_sync()
     before = dict(calls)
 
     again = first.again_sync({"a": "changed"})

@@ -45,7 +45,7 @@ def _calling(call: Callable[[str], str], policy: Policy, *, items: int = 1) -> R
         return call(line)
 
     graph = Graph.compile(make_graph(lines, slow), registry_of(lines, slow))
-    return graph.with_inputs({"text": "\n".join(str(item) for item in range(items))})
+    return Run(graph, {"text": "\n".join(str(item) for item in range(items))})
 
 
 def _streamed(run: Run[Any], **settings: Any) -> list[Any]:
@@ -103,7 +103,7 @@ def test_every_event_says_when_it_happened_in_utc():
         edges=[("read.result", "check.line"), ("read.result", "approve.line")],
         outputs={"checked": "check.result", "approved": "approve.result"},
     )
-    run = Graph.compile(record, registry).with_inputs({"text": "a"})
+    run = Run(Graph.compile(record, registry), {"text": "a"})
 
     before = datetime.now(UTC)
     events = _streamed(run, checkpoint_every=0)
@@ -218,7 +218,7 @@ def test_a_subgraph_node_has_the_seconds_of_the_nodes_inside_it():
     inner = subgraph("inner", make_graph(nap, again), title="Inner", description="For a test.")
     graph = Graph.compile(make_graph(lines, inner), registry_of(lines, nap, again, inner))
 
-    seconds = _seconds(_streamed(graph.with_inputs({"text": "a\nb"})))
+    seconds = _seconds(_streamed(Run(graph, {"text": "a\nb"})))
 
     assert seconds["inner/nap"] >= 0.04 and seconds["inner/again"] >= 0.02
     assert seconds["inner"] == pytest.approx(seconds["inner/nap"] + seconds["inner/again"])
@@ -227,7 +227,7 @@ def test_a_subgraph_node_has_the_seconds_of_the_nodes_inside_it():
 def test_a_reused_call_counts_nothing():
     first = _calling(lambda line: time.sleep(0.01) or line, Policy()).resume_sync()
 
-    events = _streamed(first.graph.with_inputs({"text": "0"}, previous=first))
+    events = _streamed(Run(first.graph, {"text": "0"}, previous=first))
 
     assert _seconds(events) == {"lines": 0.0, "slow": 0.0}
 
@@ -239,9 +239,9 @@ def test_a_call_an_earlier_stream_made_counts_nothing_in_the_stream_that_complet
         raise Ask("Approve?")
 
     graph = Graph.compile(make_graph(approve), registry_of(approve))
-    waiting = _streamed(graph.with_inputs({"line": "a"}))[-1].run
+    waiting = _streamed(Run(graph, {"line": "a"}))[-1].run
 
-    events = _streamed(waiting.with_answers("approve", True))
+    events = _streamed(waiting.answer("approve", True))
 
     assert _seconds(events) == {"approve": 0.0}
 
@@ -316,7 +316,7 @@ def test_an_attempt_given_up_that_returns_while_the_run_is_ending_counts_until_i
     record = make_graph(
         late, other, edges=[], outputs={"late": "late.result", "other": "other.result"}
     )
-    run = Graph.compile(record, registry_of(late, other)).with_inputs({"a": "x", "b": "y"})
+    run = Run(Graph.compile(record, registry_of(late, other)), {"a": "x", "b": "y"})
 
     async def hand_it_back() -> list[Any]:
         events, checkpoints = [], 0
@@ -360,7 +360,7 @@ def test_the_times_are_written_as_json_and_read_back():
         '{"type":"run_start","waiting":[]}',
         '{"loc":["a"],"type":"node_start"}',
         '{"loc":["a"],"type":"node_emitted","call":["a",0],"event":{"page":1}}',
-        '{"loc":["a"],"type":"node_complete","count":{"finished":1,"waiting":0,"skipped":0,"none_input":0,'
+        '{"loc":["a"],"type":"node_complete","count":{"finished":1,"waiting":0,"skipped":0,"left_out":0,'
         '"known":1,"total":1},"reused":0}',
         '{"type":"run_checkpoint"}',
         '{"type":"run_end","status":"complete","cause":null}',

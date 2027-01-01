@@ -249,7 +249,7 @@ If you show people conductor's `msg`, and compare no codes, skip this part. Two 
 
 **Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. This refuses, all at once, each sentence whose code is gone, and each with a `{key}` that is gone, such as `{inputs}` in one for `unknown_input`:
 
-```python
+```text
 import conductor_nodes
 from conductor import PROBLEMS, Problem, ProblemCatalogue
 from conductor_providers import SERVING_PROBLEMS
@@ -352,7 +352,7 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 ```python
 from typing import Any
 
-from conductor import Graph, NodeRegistry, SubgraphDefinition
+from conductor import Graph, NodeRegistry, Problem, SubgraphDefinition
 
 
 def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tuple[str, int], list[Problem]]:

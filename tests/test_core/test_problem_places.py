@@ -252,20 +252,20 @@ def test_a_run_of_a_graph_with_problems_is_refused_with_them_as_they_are() -> No
 def test_a_refused_answer_is_at_the_answer_and_the_question() -> None:
     run = Graph.compile(make_graph(plan), registry).run_sync({"task": "painting"})
     waiting_id = run.waiting[0].id
-    assert places(lambda: run.with_answers({waiting_id: {"hours": "two", "colour": "red"}})) == [
+    assert places(lambda: run.answer({waiting_id: {"hours": "two", "colour": "red"}})) == [
         ("invalid_answer_to_question", ("answers", waiting_id, "hours")),
         ("missing_answer", ("answers", waiting_id, "note")),
         ("unknown_question", ("answers", waiting_id, "colour")),
     ]
-    assert places(lambda: run.with_answers({"gone": 1})) == [("not_waiting", ("answers", "gone"))]
+    assert places(lambda: run.answer({"gone": 1})) == [("not_waiting", ("answers", "gone"))]
 
 
 def test_one_answer_given_alone_has_the_place_it_has_in_a_mapping() -> None:
     run = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5})
     waiting_id = run.waiting[0].id
     expected = [("invalid_answer", ("answers", waiting_id))]
-    assert places(lambda: run.with_answers(waiting_id, "yes")) == expected
-    assert places(lambda: run.with_answers({waiting_id: "yes"})) == expected
+    assert places(lambda: run.answer(waiting_id, "yes")) == expected
+    assert places(lambda: run.answer({waiting_id: "yes"})) == expected
 
 
 def test_a_fault_in_the_shape_of_a_record_is_as_pydantic_says_it_for_the_record() -> None:
@@ -285,8 +285,8 @@ def test_a_fault_in_the_shape_of_a_record_is_as_pydantic_says_it_for_the_record(
 
 def test_a_refused_decline_is_at_the_argument() -> None:
     run = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5})
-    assert places(lambda: run.with_decline("gone")) == [("not_waiting", ("waiting_id",))]
-    assert places(lambda: run.with_decline(5)) == [  # type: ignore[arg-type]
+    assert places(lambda: run.decline("gone")) == [("not_waiting", ("waiting_id",))]
+    assert places(lambda: run.decline(5)) == [  # type: ignore[arg-type]
         ("invalid_argument", ("waiting_id",))
     ]
 

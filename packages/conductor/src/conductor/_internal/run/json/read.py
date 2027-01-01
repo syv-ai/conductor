@@ -44,7 +44,7 @@ from .type import (
 )
 
 
-def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
+def run_from_json[R](make_run: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
     """Returns the run of ``graph`` that ``run_to_json`` saved as ``saved``.
 
     A graph with problems reads only a run that was saved from an unfinished graph, which the save itself says. A run
@@ -52,7 +52,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
     called any more.
 
     Args:
-        run_type: The class ``Run``. It is passed in because ``run/type.py`` imports this package.
+        make_run: Makes a ``Run`` of its fields, by name. ``run/type.py`` passes it in, since it imports this package.
         saved: The JSON text.
         graph: The graph the run was made on.
 
@@ -63,7 +63,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
     if graph.problems and not _is_of_an_unfinished_graph(saved):
         raise InvalidCallError(graph.problems)
     try:
-        return _read_run(run_type, saved, graph)
+        return _read_run(make_run, saved, graph)
     except InvalidCallError as refused:
         if graph.problems and refused.problems[0].type == call_problems.saved_run_unreadable.type:
             raise InvalidCallError(graph.problems) from None
@@ -79,10 +79,10 @@ def _is_of_an_unfinished_graph(saved: str | bytes) -> bool:
     return isinstance(data, dict) and data.get("unfinished") is not None
 
 
-def _read_run[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
+def _read_run[R](make_run: Callable[..., R], saved: str | bytes, graph: Graph[Any]) -> R:
     """Reads ``saved`` by the graph's codec, and makes the run.
 
-    For the README graph, ``run_from_json(Run, run.to_json(), graph)`` returns a run with the inputs, the outcomes
+    For the README graph, ``Run.from_json(run.to_json(), graph)`` returns a run with the inputs, the outcomes
     and the status of ``run``. Its ``results["shout"]["result"]`` is ``["A!", "B!", "C!"]`` again.
 
     The graph's codec checks the JSON text in one pass, and converts each value back by its type, so a date comes
@@ -97,7 +97,7 @@ def _read_run[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[An
     is kept, but no call reuses it, since its fingerprint keeps that code.
 
     Args:
-        run_type: The class ``Run``. It is passed in because ``run/type.py`` imports this package.
+        make_run: Makes a ``Run`` of its fields, by name. ``run/type.py`` passes it in, since it imports this package.
         saved: The JSON text.
         graph: The graph the run was made on.
 
@@ -186,11 +186,11 @@ def _read_run[R](run_type: Callable[..., R], saved: str | bytes, graph: Graph[An
         ended_early = None
     if ended_early is not None and ended_early.for_good:
         outcomes = outcomes.without_waiting()  # nothing waits in a run that ended for good
-    return run_type(
-        graph,
-        read.max_items,
-        outcomes,
-        reusable,
+    return make_run(
+        graph=graph,
+        max_items=read.max_items,
+        _outcomes=outcomes,
+        _reusable=reusable,
         _last_resume=ended_early,
         _complete_nodes=frozenset(parse_node_path(name) for name in read.complete),
     )

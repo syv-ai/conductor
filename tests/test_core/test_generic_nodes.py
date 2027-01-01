@@ -19,6 +19,7 @@ from conductor import (
     Graph,
     NodeDeclarationError,
     Param,
+    Run,
     Series,
     Source,
     Table,
@@ -201,7 +202,7 @@ def test_the_choices_of_an_ask_are_checked_against_the_type_the_edge_bound() -> 
 def test_a_series_wired_to_a_type_variable_is_looped_over_and_binds_the_item_type() -> None:
     graph = _compiled(texts, keep, edges=[["texts.result", "keep.value"]])
     assert _types(graph, "keep")["value"] == (False, "str")
-    assert graph.describe().nodes["keep"].per_item_of == Source(
+    assert graph.describe().nodes["keep"].loops_over == Source(
         "texts", "result"
     ) and graph.run_sync().outputs == {"result": ["a", "b"]}
 
@@ -400,9 +401,7 @@ def test_a_bare_variable_binds_without_none_so_a_none_is_a_none_input() -> None:
     }
     assert not graph.describe().nodes["seen"].inputs["value"].port.json_schema.get("anyOf")
     run = graph.run_sync()
-    assert calls == [] and [(n.loc, n.input) for n in run.none_input_calls] == [
-        (("seen",), "value")
-    ]
+    assert calls == [] and [(n.loc, n.input) for n in run.left_out] == [(("seen",), "value")]
     inside_a_list = _compiled(
         keep, seen, edges=[["keep.result", "seen.value"]], constants={"keep": {"value": 1}}
     )
@@ -418,14 +417,14 @@ def test_a_branch_node_with_a_none_input_leaves_both_branches_skipped() -> None:
     )
     assert graph.problems == []
     run = graph.run_sync()
-    assert run.results["maybe"] == {"result": None} and [n.loc for n in run.none_input_calls] == [
+    assert run.results["maybe"] == {"result": None} and [n.loc for n in run.left_out] == [
         ("decision",)
     ]
 
     async def said() -> list[tuple[tuple[str, ...], int, int]]:
         return [
-            (event.loc, event.count.skipped, event.count.none_input)
-            async for event in graph.with_inputs().stream()
+            (event.loc, event.count.skipped, event.count.left_out)
+            async for event in Run(graph).stream()
             if event.type == "node_complete"
         ]
 

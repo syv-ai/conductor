@@ -41,7 +41,7 @@ class GraphSchemas:
     _graph: Graph[Any]
 
     def inputs_schema(self) -> dict[str, Any]:
-        """Returns the JSON schema of the object a caller gives as the graph's inputs (``graph.with_inputs``).
+        """Returns the JSON schema of the object a caller gives as the graph's inputs (``Run(graph, inputs)``).
 
         For a graph with the one input ``text: str``::
 

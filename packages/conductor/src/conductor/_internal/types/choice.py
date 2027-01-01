@@ -15,7 +15,7 @@ Later, each value is checked against the choices. That second step compares JSON
 the text of each choice, ``pick_texts`` the text of each value picked, and the check
 ``one_of`` gives refuses a pick that isn't one of the choices. A message names the choices with ``choices_in_message``.
 
-A registry may give choices titles and descriptions of its own (``registry.with_titles``), a ``ChoiceTitles`` for each,
+A registry may give choices titles and descriptions of its own (``registry.reword``), a ``ChoiceTitles`` for each,
 keyed by ``choice_key``. ``retitled_choices`` puts them on, for what a host is shown only: the type keeps the choices it
 declares, and an ``Ask``'s own words for a choice win over the registry's.
 """
@@ -112,7 +112,7 @@ class Choice(ConductorModel):
 class ChoiceTitles(TypedDict, total=False):
     """A host's own title and description for one choice of an input or output.
 
-    ``registry.with_titles`` gives them to a choice by its id, as in another language. What they leave out keeps the
+    ``registry.reword`` gives them to a choice by its id, as in another language. What they leave out keeps the
     node's words::
 
         {"title": "Store bogstaver", "description": "Hele teksten med store bogstaver."}

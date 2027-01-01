@@ -113,7 +113,7 @@ def test_an_answer_to_a_series_of_dates_is_read_from_its_json() -> None:
         raise Ask("Which days?")
 
     run = _run(days)
-    assert run.with_answers("q", ["2026-01-01"]).resume_sync().outputs == {
+    assert run.answer("q", ["2026-01-01"]).resume_sync().outputs == {
         "result": [datetime.date(2026, 1, 1)]
     }
 
@@ -1281,10 +1281,10 @@ def test_a_function_in_a_hint_is_told_apart_by_where_it_is_written() -> None:
 
     calls: list[str] = []
     first = _shout_checked_by(local, calls).run_sync({"text": "a"})
-    _shout_checked_by(local, calls).with_inputs({"text": "a"}, previous=first).resume_sync()
+    Run(_shout_checked_by(local, calls), {"text": "a"}, previous=first).resume_sync()
     assert calls == ["a"]
-    _shout_checked_by(another_of_the_same_name(), calls).with_inputs(
-        {"text": "a"}, previous=first
+    Run(
+        _shout_checked_by(another_of_the_same_name(), calls), {"text": "a"}, previous=first
     ).resume_sync()
     assert calls == ["a", "a"]
 

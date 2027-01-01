@@ -188,9 +188,7 @@ class InstanceValidator(Validator[Any, Any]):
 
 
 #: Checks what the graph inputs are given in, before any name in it is read.
-INPUTS_MAPPING = InstanceValidator(
-    Mapping, named="Mapping", function="graph.with_inputs", argument="inputs"
-)
+INPUTS_MAPPING = InstanceValidator(Mapping, named="Mapping", function="Run", argument="inputs")
 
 
 class Limits(TypedDict, total=False):

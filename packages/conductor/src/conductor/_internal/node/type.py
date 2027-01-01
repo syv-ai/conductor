@@ -501,7 +501,7 @@ def with_defaults(
 
 
 def retitled(definition: NodeDefinition, titles: NodeTitles) -> NodeDefinition:
-    """Returns ``definition`` with a registry's own words for it (``registry.with_titles``).
+    """Returns ``definition`` with a registry's own words for it (``registry.reword``).
 
     The title and description ``titles`` gives replace the node's own. Each port it names gets its titles on top of
     any it has (``Port.retitled``). A hook gets them for the ports it gives (``Hook.retitled``), since those exist only

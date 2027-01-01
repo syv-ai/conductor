@@ -299,9 +299,9 @@ class Worker(Generic[M, X]):
             inputs: Values for the graph's inputs, by name, every one the graph needs.
             metadata: The run's metadata, stored with it; the graph is compiled on its nodes.
             previous: The id of a run of this graph, or of an earlier version of it, that lends its work as
-                ``graph.with_inputs(previous=...)`` takes it: a call that receives what a call of the same node
+                ``Run(graph, inputs, previous=...)`` takes it: a call that receives what a call of the same node
                 received there is not made again. It is loaded on ``metadata``'s nodes. The new run starts at this
-                worker's ``max_items``, not at a ceiling ``previous`` was resumed with; ``again`` keeps that one.
+                worker's ``max_items``, not at the limit of ``previous``; ``again`` keeps that one.
             allows: The run filter of the request, which ``previous`` must pass: a run it turns away is refused as
                 ``unknown_run``. It is required, as on every other method, so a host's own route can't leave the
                 access check out by accident; ``lambda metadata: True`` lets every run through.
@@ -341,8 +341,8 @@ class Worker(Generic[M, X]):
         previous: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunProgress:
-        """How many calls the run ``create`` would start will make, from ``run.estimate()``, which calls only the nodes
-        that cost nothing; nothing is stored.
+        """How many calls the run ``create`` would start will make, as ``graph.estimate`` counts them. It calls only
+        the nodes that cost nothing, and stores nothing.
 
         The run has this worker's ``timeout`` and ``max_items``, and its calls are made on this event loop, as a stored
         run's are. ``context`` isn't entered, since no such node takes one.
@@ -380,8 +380,8 @@ class Worker(Generic[M, X]):
         """Start a new run of a run's graph with some inputs changed, as ``run.again`` does; a call that receives what
         it received before isn't made again. The new run is stored, then resumed here, as ``create`` starts one.
 
-        The new run has the run's graph, the inputs it had except those given, and its ceiling on items, a raised
-        one included. To start another graph, such as an edited one, from a run's work, ``create`` with
+        The new run has the run's graph, the inputs it had except those given, and its item limit, a raised one
+        included. To start another graph, such as an edited one, from a run's work, ``create`` with
         ``previous``.
 
         Args:
@@ -418,7 +418,7 @@ class Worker(Generic[M, X]):
         """Answer what waits in a run, by waiting id.
 
         A running run a worker holds, or one handed back with replies queued, queues the answers until its resume
-        call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
+        call ends. Any other run takes them as ``run.answer`` does, whatever its status, and is resumed; its
         outcome is written from the answered run, so an answered question no longer shows as waiting. A ``cancelled``
         or ``declined`` run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change
         nothing. An id the run's view lists is taken also after a deploy has changed the code of the node that asked,
@@ -453,7 +453,7 @@ class Worker(Generic[M, X]):
         reason: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunView:
-        """Decline to answer a question that waits in a run, so the run ends for good, as ``run.with_decline`` ends it.
+        """Decline to answer a question that waits in a run, so the run ends for good, as ``run.decline`` ends it.
 
         A run that takes the decline is ``declined``, with ``answer_declined``: nothing more is called, and a later
         answer or decline is refused. A running run a worker holds, or one handed back with replies queued,
@@ -524,8 +524,8 @@ class Worker(Generic[M, X]):
 
         Args:
             run_id: The run's id.
-            max_items: A new ceiling on the items of any one Series, for a run that stopped at its ceiling; ``None``
-                for no limit, as ``run.with_max_items`` takes it. Left out, the run keeps the one it has. The run is
+            max_items: A new item limit, for a run that stopped at its own; ``None``
+                for no limit, as ``run.resume`` takes it. Left out, the run keeps the one it has. The run is
                 stored with it as the run is claimed, so every later resume call has it. Only a run that
                 ended early takes one, and any other is refused.
             allows: The request's run filter.
@@ -535,7 +535,8 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``unknown_run``). With ``max_items``, also when the run didn't end
-                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling, at ``("run_id", ...)``.
+                early (``new_item_limit_not_taken``), or can't be loaded to take it, at
+                ``("run_id", ...)``, and when it is no limit a run takes (``invalid_limit``).
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -550,8 +551,9 @@ class Worker(Generic[M, X]):
                 return await self._taken(row) if state.is_running else row
             changed = None
             if max_items is not MISSING:
-                run = await self._settings.load(row, row.metadata)
-                changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
+                check_limits(max_items=max_items)
+                run = await self._settings.load(row, row.metadata, max_items=max_items)
+                changed = await asyncio.to_thread(run.to_json)
             if self._hold_runs:
                 return await self._store.update(row, lease=HELD, state=state.running(), run=changed)
             return await self._claim(row, state.running(), changed=changed)
@@ -944,7 +946,7 @@ class Worker(Generic[M, X]):
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
-            changed: The run as the call changed it, as JSON (its ceiling raised); the row's ``run`` then. Left
+            changed: The run as the call changed it, as JSON (its new item limit); the row's ``run`` then. Left
                 out, the row keeps the run it has.
 
         Returns:

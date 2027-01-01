@@ -19,6 +19,7 @@ from conductor import (
     NodeDeclarationError,
     NodeRecord,
     Param,
+    Run,
     Series,
     Upgrade,
     make_graph,
@@ -125,7 +126,7 @@ def test_a_node_switched_off_is_never_called_and_what_reads_it_is_skipped():
     assert run.results == {"upper": {"result": None}, "exclaim": {"result": None}}
     assert run.outputs == {"result": None}
     assert run.progress.nodes["upper"] == CallCount(
-        finished=1, waiting=0, skipped=1, none_input=0, known=1, total=1
+        finished=1, waiting=0, skipped=1, left_out=0, known=1, total=1
     )
     assert run.progress.nodes["exclaim"].skipped == 1
 
@@ -135,7 +136,7 @@ def test_a_graph_input_only_a_node_switched_off_takes_is_no_graph_input():
     assert list(graph.inputs) == ["mark"]
     assert list(graph.describe().inputs) == ["mark"]
     with pytest.raises(InvalidCallError) as refused:
-        graph.with_inputs({"text": "a"})
+        Run(graph, {"text": "a"})
     assert [problem.type for problem in refused.value.problems] == ["unknown_graph_input"]
     assert list(_chain(off=False).inputs) == ["text", "mark"]
 
@@ -417,7 +418,7 @@ def test_a_node_switched_off_inside_a_loop_skips_each_call_and_what_collects_it_
     # no item can have a value, so the list is shown as None, as for a node skipped by a branch outside the loop
     assert run.results["upper"] == {"result": None}
     assert run.progress.nodes["upper"] == CallCount(
-        finished=3, waiting=0, skipped=3, none_input=0, known=3, total=3
+        finished=3, waiting=0, skipped=3, left_out=0, known=3, total=3
     )
     assert run.progress.nodes["join"].skipped == 1
 
@@ -524,10 +525,10 @@ def test_a_subgraph_whose_node_is_switched_off_offers_no_port_only_that_node_ser
 def test_switched_back_on_a_node_is_called_fresh():
     CALLED.clear()
     first = _chain(off=False).run_sync({"text": "a"})
-    switched_off = _chain(off=True).with_inputs({}, previous=first).resume_sync()
+    switched_off = Run(_chain(off=True), {}, previous=first).resume_sync()
     assert CALLED == ["upper a", "exclaim A"]
     CALLED.clear()
-    again = _chain(off=False).with_inputs({"text": "a"}, previous=switched_off).resume_sync()
+    again = Run(_chain(off=False), {"text": "a"}, previous=switched_off).resume_sync()
     assert CALLED == ["upper a", "exclaim A"]
     assert again.outputs == {"result": "A!", "upper": "A"}
 

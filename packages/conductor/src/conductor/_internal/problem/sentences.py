@@ -1,7 +1,7 @@
 """Filling a sentence from a ``ctx``, and checking one a host gives.
 
 A sentence is text with a field such as ``{input}`` where a value goes. A kind of problem has one, and a host gives its
-own for a kind or for an error in ``ctx.errors`` (``ProblemCatalogue.with_sentences``). All are filled by the one rule
+own for a kind or for an error in ``ctx.errors`` (``ProblemCatalogue.reword``). All are filled by the one rule
 the reference states ("How a sentence is filled").
 """
 

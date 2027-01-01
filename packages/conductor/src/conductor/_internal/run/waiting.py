@@ -1,7 +1,7 @@
 """``Waiting``, a call that is waiting for a person to answer, as a host is shown it.
 
 When a node raises ``Ask``, its call stops and waits. The host lists those calls with ``run.waiting``, shows each
-one to a person, and sends the answer back with ``run.with_answers(id, value)``. This module builds what the host is
+one to a person, and sends the answer back with ``run.answer(id, value)``. This module builds what the host is
 shown. ``base/place.py`` writes the ``id`` that ties an answer to its call, and ``WaitingIdValidator`` reads it.
 
 Say ``approve(line: str) -> bool`` raises ``Ask("approve b?")`` for the second line. ``run.waiting`` then lists::
@@ -67,7 +67,7 @@ class Waiting(AskingCall):
     ``inputs``), and the ``id`` to answer it by.
 
     Attributes:
-        id: What ``run.with_answers`` takes, such as ``"approve@1~3fa2c0d1"``. It is the node's id, then ``@`` and the
+        id: What ``run.answer`` takes, such as ``"approve@1~3fa2c0d1"``. It is the node's id, then ``@`` and the
             index of each item the call is for, then ``~`` and a fingerprint of the call. That is a hash of the
             fingerprint reuse matches calls by, taken when the call was made, and of the node's code fingerprint now
             (``BlueprintFunctionNode.code_fingerprint`` says what that covers). So it covers the node's code, the
@@ -161,7 +161,7 @@ def _arguments(
     upstream outcomes, which is safe because those outcomes don't change while the call waits.
 
     Raises:
-        RuntimeError: The call comes out as skipped, has a ``None`` input or is not ready, so it has no arguments. That's a bug:
+        RuntimeError: The call comes out as skipped, left out or not ready, so it has no arguments. That's a bug:
             the call did ask, and the outcomes it was given haven't changed since.
     """
     match outcomes.arguments_for(node, item_indexes):

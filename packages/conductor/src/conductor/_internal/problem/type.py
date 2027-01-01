@@ -18,7 +18,7 @@ and calling a kind makes a ``Problem``::
     #         msg="'mark' gets no value. Wire an edge into it.", ctx={"node_id": "shout", "input": "mark"})
 
 Since each kind is a plain function, a type checker checks every call to it. A host that shows people its own words
-gives them to the catalogue (``with_sentences``), which then writes each problem in them (``words``).
+gives them to the catalogue (``reword``), which then writes each problem in them (``words``).
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ class Problem(ConductorModel):
         loc: Where the problem is.
         msg: What is wrong and how to fix it, in English, for whoever builds the graph. Don't parse it. For the people
             who use what is built, or in another language, a host gives its own sentences
-            (``ProblemCatalogue.with_sentences``).
+            (``ProblemCatalogue.reword``).
         ctx: The values the message was made from, by name.
     """
 
@@ -276,7 +276,7 @@ class ProblemCatalogue:
     """The kinds of problem one package reports, in the order they were declared, and the words for them.
 
     Each kind has its ``type``, its ``sentence`` and its ``ctx_type``. A host gives its own sentences for the kinds it
-    wants with ``with_sentences``, and ``words`` writes a problem in them.
+    wants with ``reword``, and ``words`` writes a problem in them.
 
     A catalogue can have a title. Then it is a section of the problems page: the page prints the title as a heading,
     then the section's text, then the kinds. ``ProblemCatalogue.joined`` makes one catalogue from several sections.
@@ -318,12 +318,12 @@ class ProblemCatalogue:
             for error_type, words in section._error_words.items():
                 if catalogue._error_words.setdefault(error_type, words) != words:
                     raise TypeError(
-                        f"{error_type}: two of the catalogues have different words for this error; give it to with_sentences "
+                        f"{error_type}: two of the catalogues have different words for this error; give it to reword "
                         "of the joined catalogue"
                     )
         return catalogue
 
-    def with_sentences(
+    def reword(
         self,
         sentences: Mapping[str, str] = MappingProxyType({}),
         /,
@@ -334,7 +334,7 @@ class ProblemCatalogue:
 
         A host gives a sentence for each type it wants, and words for each error that may be a problem's ``{reason}``::
 
-            danish = PROBLEMS.with_sentences(
+            danish = PROBLEMS.reword(
                 {"invalid_input": "'{graph_input}' kan ikke bruges: {reason}."},
                 errors={"greater_than_equal": "mindst {ge}, tak"},
             )
@@ -380,7 +380,7 @@ class ProblemCatalogue:
                 )
             faults += found
         if faults:
-            raise TypeError(f"with_sentences can't take what it was given: {'; '.join(faults)}")
+            raise TypeError(f"reword can't take what it was given: {'; '.join(faults)}")
         worded = ProblemCatalogue.joined(self)
         worded._title = self._title
         worded._sentences |= sentences

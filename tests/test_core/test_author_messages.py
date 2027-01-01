@@ -194,7 +194,7 @@ def test_a_field_of_a_record_of_unknown_columns_is_any_value_read_when_it_arrive
         ),
         registry,
     )
-    assert graph.is_runnable and graph.describe().nodes["send"].per_item_of == Source(
+    assert graph.is_runnable and graph.describe().nodes["send"].loops_over == Source(
         "lines", "result"
     )
 
@@ -286,8 +286,8 @@ def test_wiring_an_item_of_one_series_into_the_node_that_returns_the_other_pairs
     )
     assert (
         graph.is_runnable
-        and graph.describe().nodes["ask"].per_item_of == Source("list", "result")
-        and graph.describe().nodes["list"].per_item_of == Source("docs", "result")
+        and graph.describe().nodes["ask"].loops_over == Source("list", "result")
+        and graph.describe().nodes["list"].loops_over == Source("docs", "result")
     )
 
 

@@ -106,11 +106,11 @@ def test_a_follow_up_is_a_union_of_models_each_member_with_its_fields():
     assert (who.choices, who.default, who.required) == ((Choice("ida", "Ida B."),), "ida", False)
 
     answer = {"decision": "reject", "reason": "Too dear"}
-    assert run.with_answers("review", answer).resume_sync().outputs == {
+    assert run.answer("review", answer).resume_sync().outputs == {
         "result": Reject(decision="reject", reason="Too dear")
     }
     with pytest.raises(InvalidCallError):
-        run.with_answers("review", {"decision": "reject"})
+        run.answer("review", {"decision": "reject"})
 
 
 @dataclasses.dataclass
@@ -393,8 +393,8 @@ def test_the_field_that_tells_a_union_apart_is_required_though_it_has_a_default(
     assert (lives.required, lives.default) == (False, 9)
     assert cat.json_schema["required"] == ["kind"]
     with pytest.raises(InvalidCallError):
-        run.with_answers("pick", {"lives": 9})
-    assert run.with_answers("pick", {"kind": "cat"}).resume_sync().outputs == {"result": Cat()}
+        run.answer("pick", {"lives": 9})
+    assert run.answer("pick", {"kind": "cat"}).resume_sync().outputs == {"result": Cat()}
 
     alone, _ = _by_name(_input(Cat).fields).values()
     assert (alone.required, alone.default) == (False, "cat")

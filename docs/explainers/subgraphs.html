@@ -634,7 +634,7 @@ print(type(loud).__name__, list(loud.graph.inputs_offered),
 graph = Graph.compile(make_graph(lines, loud, join, edges=[
     ("lines.result", "loud.line"), ("loud.result", "join.texts")]), registry)
 print(graph)
-print(graph.describe().nodes["loud"].per_item_of)
+print(graph.describe().nodes["loud"].loops_over)
 print(graph.run_sync({"text": " a \nb "}).outputs)</pre>
 <pre class="out">SubgraphDefinition ['line'] ['result']
 &lt;Graph of 3 nodes, runnable&gt;
@@ -647,10 +647,10 @@ lines.result
 <div class="pair">
 <pre data-lang="py">inner = Graph.compile(loud.graph, registry)
 print(inner, list(inner.inputs), list(inner.outputs))
-print({n: d.per_item_of for n, d in inner.describe().nodes.items()})
+print({n: d.loops_over for n, d in inner.describe().nodes.items()})
 
 d = graph.describe().nodes["loud"]
-print(list(d.inputs), list(d.outputs), d.per_item_of)</pre>
+print(list(d.inputs), list(d.outputs), d.loops_over)</pre>
 <pre class="out">&lt;Graph of 2 nodes, runnable&gt; ['line'] ['result']
 {'strip': None, 'shout': None}
 ['line'] ['result'] lines.result</pre>
@@ -766,18 +766,18 @@ graph = Graph.compile(make_graph(lines, review,
 run = graph.run_sync({"text": "a\n \nc"})
 for w in run.waiting:
     print(w.id, w.loc, w.prompt)
-for n in run.none_input_calls:
-    print("none input:", n.loc, n.input)
-run2 = run.with_answers({"review@0/check": True,
+for n in run.left_out:
+    print("left out:", n.loc, n.input)
+run2 = run.answer({"review@0/check": True,
                          run.waiting[1].id: False}).resume_sync()
 print(run2.status, run2.outputs)</pre>
     </div>
     <div class="stack">
       <p class="label">What it prints</p>
-      <p class="muted"><code>run.with_answers</code> takes a mapping of answers by waiting id. An id may name the call without the part after <code>~</code>, as the first answer in the sample does with <code>"review@0/check"</code>. With it, the id also carries a fingerprint of the node's code, the call's inputs and its items, and an answer to an id whose call now asks another question is refused (<a href="asking-a-person.html#ids"><code>answer_stale</code></a>).</p>
+      <p class="muted"><code>run.answer</code> takes a mapping of answers by waiting id. An id may name the call without the part after <code>~</code>, as the first answer in the sample does with <code>"review@0/check"</code>. With it, the id also carries a fingerprint of the node's code, the call's inputs and its items, and an answer to an id whose call now asks another question is refused (<a href="asking-a-person.html#ids"><code>answer_stale</code></a>).</p>
 <pre class="out" id="review-out">review@0/check~cc0e11c8 ('review', 0, 'check') Keep 'a'?
 review@2/check~d06812fa ('review', 2, 'check') Keep 'c'?
-none input: ('review', 1, 'check') line
+left out: ('review', 1, 'check') line
 complete {'result': [True, None, False]}</pre>
     </div>
   </div>
@@ -822,7 +822,7 @@ complete {'result': [True, None, False]}</pre>
     <div class="stack">
   <figure style="margin:0;min-width:0">
   <div class="diagram">
-    <svg viewBox="0 0 800 250" role="img" aria-label="Inside per-line, upper sits in two nested loops, over documents.result and lines.result. join outside takes a Series, so it collects the inner loop and runs once per document: its per_item_of is documents.result inside per-line.">
+    <svg viewBox="0 0 800 250" role="img" aria-label="Inside per-line, upper sits in two nested loops, over documents.result and lines.result. join outside takes a Series, so it collects the inner loop and runs once per document: its loops_over is documents.result inside per-line.">
       <defs>
         <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 L10 5 L0 10 z"/></marker>
       </defs>
@@ -888,7 +888,7 @@ registry.add(per_line)
     edges=[("per-line.result", "join.texts")]), registry)
 run = g.run_sync({"text": "a,b;c"})
 print(run.results["per-line"]["result"], run.results["join"]["result"])
-print(g.describe().model_dump()["nodes"]["join"]["per_item_of"])
+print(g.describe().model_dump()["nodes"]["join"]["loops_over"])
 out = g.describe().nodes["per-line"].outputs["result"]
 print(out.type, out.is_series, [str(loop) for loop in out.loops])</pre>
 <pre class="out">[['A', 'B'], ['C']] ['A B', 'C']
@@ -1128,12 +1128,12 @@ True False False</pre>
   CALLS.check0 = {
     name: "review/check, item 0", path: '("review", "check")', indexes: "(0,)", loc: '("review", 0, "check")', text: "review@0/check",
     outcome: "waiting: Keep 'a'?", waitid: waitId("review@0/check"), event: '("review", "check")', saved: '"review/check", position 0, with its prompt in questions and its call fingerprint in fingerprints',
-    note: "[run.with_answers](asking-a-person.html#answering) takes the whole id, or the place before the ~.",
+    note: "[run.answer](asking-a-person.html#answering) takes the whole id, or the place before the ~.",
   };
   CALLS.check1 = {
     name: "review/check, item 1", path: '("review", "check")', indexes: "(1,)", loc: '("review", 1, "check")', text: "review@1/check",
-    outcome: "none input: its input line got None", noneinput: 'NoneInputCall(loc=("review", 1, "check"), input="line")', event: '("review", "check")', saved: '"review/check", position 1, in none_inputs',
-    note: "[run.none_input_calls](running-and-streaming.html#outcomes) lists it by the same loc a problem or a waiting call would use.",
+    outcome: "left out: its input line got None", leftout: 'LeftOut(loc=("review", 1, "check"), input="line")', event: '("review", "check")', saved: '"review/check", position 1, in none_inputs',
+    note: "[run.left_out](running-and-streaming.html#outcomes) lists it by the same loc a problem or a waiting call would use.",
   };
   CALLS.check2 = {
     name: "review/check, item 2", path: '("review", "check")', indexes: "(2,)", loc: '("review", 2, "check")', text: "review@2/check",
@@ -1157,7 +1157,7 @@ True False False</pre>
   rowname("review/strip"); LINES.forEach((_, i) => cell("strip" + i, "review@" + i + "/strip", "returned " + STRIP_OUT[i]));
   rowname("review/check");
   cell("check0", "review@0/check", "waiting", "wait");
-  cell("check1", "review@1/check", "none input", "off");
+  cell("check1", "review@1/check", "left out", "off");
   cell("check2", "review@2/check", "waiting", "wait");
 
   const panel = $("#call-panel");
@@ -1173,7 +1173,7 @@ True False False</pre>
       row("Loc", "<code>" + esc(c.loc) + "</code>, written <code>" + esc(c.text) + "</code>") +
       row("Outcome", esc(c.outcome)) +
       (c.waitid ? row("Waiting id", "<code>" + esc(c.waitid) + "</code>") : "") +
-      (c.noneinput ? row("In run.none_input_calls", "<code>" + esc(c.noneinput) + "</code>") : "") +
+      (c.leftout ? row("In run.left_out", "<code>" + esc(c.leftout) + "</code>") : "") +
       row("Events about the node", "<code>loc=" + esc(c.event) + "</code>, which names the node, not one call (" + '<a href="running-and-streaming.html">running and streaming</a>' + ")") +
       row("In the saved run", "under " + esc(c.saved)) +
       "</dl>" +

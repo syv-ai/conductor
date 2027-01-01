@@ -40,6 +40,7 @@ from conductor import (
     RunProgress,
 )
 from conductor.events import NodeFailed, RunCheckpoint, RunEnd
+from pydantic import MISSING
 
 from conductor_providers.log import RUN_ID, log
 from conductor_providers.problems import raised_outside_a_node
@@ -116,6 +117,7 @@ class ResumeSettings:
         *,
         graph: Graph[Any] | None = None,
         argument: str = "run_id",
+        max_items: int | None | MISSING = MISSING,
     ) -> Run[Any]:
         """The run ``stored`` keeps, loaded on the registry for ``metadata``. Call it on a thread.
 
@@ -127,6 +129,7 @@ class ResumeSettings:
             metadata: The metadata whose registry the row's graph is compiled on.
             graph: The row's graph, when the caller has compiled it already (``graph``), so it isn't compiled twice.
             argument: The argument of the worker's call that names the run: ``previous`` of a ``create``.
+            max_items: A new item limit for the run, as ``Run.from_json`` takes it.
 
         Raises:
             InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read. Each
@@ -135,16 +138,18 @@ class ResumeSettings:
         if graph is None:
             graph = compiled_in(argument, stored.graph, self.nodes_for(metadata))
         with _refused_in(argument):
-            run = Run.from_json(stored.run, graph)
+            run = Run.from_json(stored.run, graph, max_items=max_items)
         # a cancel leaves the row's run as it stopped, and only the row's state says that it was cancelled, and why
         state = RunState.model_validate_json(stored.state)
         if state.status != "cancelled":
             return run
-        return run.with_cancel(reason=reason_in(state.cause))
+        return run.cancel(reason=reason_in(state.cause))
 
-    async def load(self, row: RunRow[Any], metadata: Any) -> Run[Any]:
+    async def load(
+        self, row: RunRow[Any], metadata: Any, *, max_items: int | None | MISSING = MISSING
+    ) -> Run[Any]:
         """``loaded``, on a thread."""
-        return await asyncio.to_thread(self.loaded, row.stored, metadata)
+        return await asyncio.to_thread(self.loaded, row.stored, metadata, max_items=max_items)
 
     @contextlib.asynccontextmanager
     async def context_for(self, run_id: str, metadata: Any, stop: Event) -> AsyncGenerator[Any]:

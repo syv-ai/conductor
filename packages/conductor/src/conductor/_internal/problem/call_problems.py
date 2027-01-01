@@ -1,6 +1,6 @@
 """The problems a refused call raises, in its ``InvalidCallError``.
 
-This is the "Refused calls" section of the problems page. A call such as ``graph.run`` or ``run.with_answers`` checks
+This is the "Refused calls" section of the problems page. A call such as ``graph.run`` or ``run.answer`` checks
 what it is given before it does anything. If something is wrong, it raises ``InvalidCallError`` with these problems,
 and nothing changes.
 
@@ -22,7 +22,7 @@ from .type import ProblemCatalogue
 CALL_PROBLEMS = ProblemCatalogue(
     "Refused calls",
     "A call raises these as `InvalidCallError` when it is given something it can't act on. That is `graph.run`, "
-    "`run.with_answers`, `Run.from_json`, `make_graph` and the like, and `error.problems` lists them. `loc` starts with "
+    "`run.answer`, `Run.from_json`, `make_graph` and the like, and `error.problems` lists them. `loc` starts with "
     'the argument that is wrong, and then goes inside it: `("timeout",)`, `("inputs", "text")` for a graph input, or '
     '`("answers", waiting_id)` for an answer. What `make_graph` and `registry.upgrade` find in the graph they write, or '
     'move, is at its path in the graph record, as in `("nodes", "u")`.',
@@ -31,7 +31,7 @@ CALL_PROBLEMS = ProblemCatalogue(
 
 @CALL_PROBLEMS.problem
 def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
-    """One ``run.with_answers`` answers the same call twice, under two waiting ids that name it.
+    """One ``run.answer`` answers the same call twice, under two waiting ids that name it.
 
     A call can be named by its whole waiting id or by the id without its ``~`` part, so a mapping of answers can
     name one call twice. Neither answer is taken, since it isn't clear which one is meant.
@@ -44,7 +44,7 @@ def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
 
     Example:
         waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
-        refused(lambda: waiting.with_answers({waiting.waiting[0].id: True, "approve": False}))
+        refused(lambda: waiting.answer({waiting.waiting[0].id: True, "approve": False}))
     """
     return f"The call '{waiting_id}' names is answered twice. Give it one answer."
 
@@ -53,10 +53,10 @@ def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
 def answer_stale(
     *loc: str | int, waiting_id: str, current: str, moved_to: str | None = None
 ) -> str:
-    """An answer, or a decline with ``run.with_decline``, gives a waiting id that is out of date.
+    """An answer, or a decline with ``run.decline``, gives a waiting id that is out of date.
 
     A waiting id ends in a fingerprint of the call's inputs and of the node's code. So the call waits under a new id
-    when a run made by ``run.again`` or ``run.with_inputs`` gives it other inputs, and when the node's code changed
+    when a run made by ``run.again`` gives it other inputs, and when the node's code changed
     since the id was written, as after a deploy, even when the question reads the same.
 
     To fix it, answer or decline the question that is waiting now. ``ctx.current`` is its id, and ``run.waiting``
@@ -72,7 +72,7 @@ def answer_stale(
     Example:
         asked = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         asked_again = asked.again_sync({"amount": 5500})
-        refused(lambda: asked_again.with_answers(asked.waiting[0].id, True))
+        refused(lambda: asked_again.answer(asked.waiting[0].id, True))
     """
     return (
         f"The call '{waiting_id}' names now waits under '{current}', since its inputs or its node's code changed "
@@ -316,7 +316,7 @@ def invalid_answer(
 
     Example:
         waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
-        refused(lambda: waiting.with_answers(waiting.waiting[0].id, "yes"))
+        refused(lambda: waiting.answer(waiting.waiting[0].id, "yes"))
     """
     return f"That isn't a valid answer: {reason.rstrip('.')}."
 
@@ -362,7 +362,7 @@ def invalid_answer_to_question(
 
 
         planning = Graph.compile(make_graph(plan), registry).run_sync({"task": "painting"})
-        refused(lambda: planning.with_answers("plan", {"hours": "two", "note": "Ida paints"}))
+        refused(lambda: planning.answer("plan", {"hours": "two", "note": "Ida paints"}))
     """
     return f"That isn't a valid answer to '{question}': {reason.rstrip('.')}."
 
@@ -595,7 +595,7 @@ def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
 
 
         reporting = Graph.compile(make_graph(report), registry).run_sync({"task": "painting"})
-        refused(lambda: reporting.with_answers("report", {"hours": 2}))
+        refused(lambda: reporting.answer("report", {"hours": 2}))
     """
     return f"The question '{question}' isn't answered. Give it an answer."
 
@@ -632,8 +632,8 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
         node_id: The id given.
 
     Example:
-        done = Graph.compile(make_graph(upper), registry).run_sync({"text": "a"})
-        refused(lambda: done.with_inputs(forget=["lower"]))
+        uppercase = Graph.compile(make_graph(upper), registry)
+        refused(lambda: Run(uppercase, {"text": "a"}, forget=["lower"]))
     """
     return f"'{node_id}' isn't a node of this graph. Use the id of one of its nodes. Only a node to forget may be inside a subgraph, named by a path such as 'loud/shout'."
 
@@ -839,20 +839,20 @@ def invalid_argument(
     waiting_id: str | None = None,
 ) -> str:
     """A function of conductor's is given an argument it can't take, mostly one of another type than its signature says, such as
-    ``make_graph(outputs=None)`` or ``run.with_decline(5)``.
+    ``make_graph(outputs=None)`` or ``run.decline(5)``.
 
     For ``make_graph``: the nodes are definitions, or tuples of an id and a definition such as ``("a", upper)``.
     ``edges`` is a sequence of pairs of text, such as a list of tuples. ``constants``, ``defaults`` and ``outputs``
     are mappings keyed by text, and ``outputs`` maps to text. ``inputs`` maps text to one place, or to a sequence of
     them. A sequence is any but text or bytes. A set is never taken, since it has no order.
 
-    A waiting id is text, wherever a call names a waiting call by it: ``run.with_answers``, ``run.with_decline`` and
-    ``graph.answers_as_json``. A reason, given to ``run.with_decline``, to ``run.with_cancel`` or with a decline or
+    A waiting id is text, wherever a call names a waiting call by it: ``run.answer``, ``run.decline`` and
+    ``graph.answers_as_json``. A reason, given to ``run.decline``, to ``run.cancel`` or with a decline or
     a cancel of the server that runs the graph, is text JSON can write, or ``None``: a problem's ``ctx`` keeps it, and
     a saved run writes that as JSON. ``ctx.errors`` has ``string_type`` for a reason that isn't text, and
     ``no_json_form`` for one JSON can't write, such as a ``str`` with a lone surrogate. ``forget`` and ``up_to``
     take node ids as a list, a tuple or a set, so one id alone is refused. ``Graph.compile`` takes its ``registry`` as a ``NodeRegistry``, ``Run.from_json`` its ``graph`` as a
-    ``Graph`` and ``graph.with_inputs`` its ``inputs`` as a mapping and its ``previous`` as a ``Run``, and ``registry.upgrade`` its ``node_id`` as a ``str`` and its ``to`` as an ``int``: anything else is ``is_instance_of``. A type
+    ``Graph`` and ``Run`` its ``graph`` as a ``Graph``, its ``inputs`` as a mapping and its ``previous`` as a ``Run``, and ``registry.upgrade`` its ``node_id`` as a ``str`` and its ``to`` as an ``int``: anything else is ``is_instance_of``. A type
     checker finds most of these faults too.
 
     To fix it, give the argument a value the function's signature and docstring allow. ``ctx.errors`` has every fault in it, each
@@ -865,9 +865,9 @@ def invalid_argument(
             ``defaults``, ``inputs`` or ``outputs`` of ``make_graph``, the waiting call or the mapping keyed by
             waiting ids, a ``reason``, ``forget``, ``up_to``, ``registry``, ``graph`` or
             ``previous``.
-        function: The function that takes the argument, such as ``make_graph``, ``run.with_decline`` or
-            ``run.with_cancel``. ``forget`` and ``up_to`` are checked as the run is made, so for those it is
-            ``graph.with_inputs``, also when they were given to ``run.with_inputs``, ``run.again`` or ``graph.run``.
+        function: The function that takes the argument, such as ``make_graph``, ``run.decline`` or
+            ``run.cancel``. ``forget`` and ``up_to`` are checked as the run is made, so for those it is
+            ``Run``, also when they were given to ``run.again`` or ``graph.run``.
             For ``up_to`` given to one of them, it is ``run.resume``, ``run.stream`` or ``run.estimate``.
         reason: What is wrong with it: the message of the first error in ``errors``.
         errors: Every fault in it, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
@@ -875,7 +875,7 @@ def invalid_argument(
 
     Example:
         waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
-        refused(lambda: waiting.with_decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
+        refused(lambda: waiting.decline(waiting.waiting[0], reason=123))  # type: ignore[arg-type]
         refused(lambda: make_graph(upper, inputs={"text": {"upper.text"}}))  # type: ignore[dict-item]
     """
     return f"{function} can't take its {argument}: {reason.rstrip('.')}. Give it a value {function}'s signature and docstring allow."
@@ -930,7 +930,7 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
 
 
         booking = Graph.compile(make_graph(book), registry).run_sync({"meeting": "standup"})
-        refused(lambda: booking.with_answers("book", {"room": "A", "seats": 4, "colour": "red"}))
+        refused(lambda: booking.answer("book", {"room": "A", "seats": 4, "colour": "red"}))
     """
     return (
         f"The call asks no question '{question}'. Use the name of a question it asks, or remove '{question}' from "
@@ -940,7 +940,7 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
 
 @CALL_PROBLEMS.problem
 def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | None = None) -> str:
-    """An answer, or a decline with ``run.with_decline``, is for a waiting id that no call of the run is waiting under.
+    """An answer, or a decline with ``run.decline``, is for a waiting id that no call of the run is waiting under.
 
     To fix it, use one of the ids in ``run.waiting``.
 
@@ -953,7 +953,7 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
 
     Example:
         waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
-        refused(lambda: waiting.with_answers("upper", True))
+        refused(lambda: waiting.answer("upper", True))
     """
     return f"No question waits under the id '{waiting_id}'. The run's status is {status}. Only a question the run is waiting on can be answered."
 

@@ -60,10 +60,10 @@ You wire a subgraph like any other node. Its inputs and outputs are the ones its
 graph = Graph.compile(make_graph(split, shout, join), registry)
 
 print(graph.run_sync({"text": "hi there"}).outputs)  # {'result': 'HI! THERE!'}
-print(graph.describe().nodes["shout"].per_item_of)  # split.result
+print(graph.describe().nodes["shout"].loops_over)  # split.result
 ```
 
-`split` returns a list of words, and `shout` takes one text. So `shout` runs once per word, and `per_item_of` says which list it loops over.
+`split` returns a list of words, and `shout` takes one text. So `shout` runs once per word, and `loops_over` says which list it loops over.
 
 The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again_sync(...)` reuses their earlier outputs too.
 
@@ -147,7 +147,7 @@ graph = Graph.compile(
     registry,
 )
 print(graph.run_sync({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
-print(graph.describe().model_dump()["nodes"]["beside"]["per_item_of"])
+print(graph.describe().model_dump()["nodes"]["beside"]["loops_over"])
 # {'node': 'per-word', 'inside': {'node': 'split', 'output': 'result'}}
 ```
 
@@ -184,7 +184,7 @@ run = graph.run_sync({"text": "a,b;c"})
 
 print(run.results["per-line"]["result"])  # [['A', 'B'], ['C']]
 print(run.results["join"]["result"])  # ['A B', 'C']
-print(graph.describe().model_dump()["nodes"]["join"]["per_item_of"])
+print(graph.describe().model_dump()["nodes"]["join"]["loops_over"])
 # {'node': 'per-line', 'inside': {'node': 'documents', 'output': 'result'}}
 print(graph.describe().nodes["per-line"].outputs["result"].type)  # str
 print([str(loop) for loop in graph.describe().nodes["per-line"].outputs["result"].loops])
@@ -271,13 +271,13 @@ graph = Graph.compile(
 run = graph.run_sync({"text": "hi none"})
 
 print(run.results["shout"])  # {'result': ['HI!', None]}
-for call in run.none_input_calls:
+for call in run.left_out:
     print(call.loc, call.input)
 # ('shout', 1, 'upper') text
 # ('shout', 1, 'exclaim') text
 ```
 
-For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. When several inner nodes share an input, the input has the type of the one that takes the least. It reads each value first, so a `None` it doesn't take calls none of them. To let a `None` in to those that take it, declare the input's type in the subgraph's record: `{"text": {"type": "str | None"}}`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
+For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. When several inner nodes share an input, the input has the type of the one that takes the least. It reads each value first, so a `None` it doesn't take calls none of them. To let a `None` in to those that take it, declare the input's type in the subgraph's record: `{"text": {"type": "str | None"}}`. `run.left_out` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
 
 The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
 
@@ -406,7 +406,7 @@ again = run.again_sync(forget=["shout/upper"])  # calls upper for each word, and
 Everything that happens inside on a run is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 
 - A failure of `upper` for the second word is at `("shout", 1, "upper")`.
-- `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
+- `run.waiting` (calls waiting for a person) and `run.left_out` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
 - The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.

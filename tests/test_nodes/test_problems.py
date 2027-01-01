@@ -246,7 +246,7 @@ def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
 
 
 def test_a_host_words_a_nodes_failure_in_the_catalogue_it_joins_with_conductors() -> None:
-    worded = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
+    worded = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).reword(
         {"division_by_zero": "Man kan ikke dele med 0."}
     )
     failed = Graph.compile(
