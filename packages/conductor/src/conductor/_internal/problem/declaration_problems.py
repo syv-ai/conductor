@@ -1731,7 +1731,7 @@ def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
         declaration_refused(lambda: node("unnamed-type")(unnamed_type))
     """
     return (
-        f"{cls} is the type of a port, and it has no @host_type of its own. "
+        f"{cls} is used as a type, and it has no @host_type of its own. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class, also where a parent class '
         "has one, since a subclass doesn't inherit it. A model or a dataclass that has a field needs none."
     )
@@ -1775,7 +1775,7 @@ def type_name_not_an_id(
         declaration_refused(lambda: node("walked")(walked))
     """
     return (
-        f"{cls} is the type of a port, and its name can't be its id: {reason.rstrip('.')}. "
+        f"{cls} is used as a type, and its name can't be its id: {reason.rstrip('.')}. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class.'
     )
 

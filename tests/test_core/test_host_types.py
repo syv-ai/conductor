@@ -16,6 +16,7 @@ from re import Pattern
 from typing import Annotated, Any, Generic, Literal, NamedTuple, NotRequired, TypedDict, TypeVar
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import polars as pl
 import pytest
 from conductor import (
@@ -289,10 +290,11 @@ def test_host_type_written_under_dataclass_fails_at_the_class_statement_and_says
 
 
 def test_a_class_python_lets_nobody_write_on_is_refused_with_the_way_out() -> None:
-    refused = _refused(lambda: host_type("ordered", title="Ordered")(OrderedDict))
-    assert refused.problems[
-        0
-    ].type == "type_declaration_not_writable" and "a class of your own" in str(refused)
+    for cls in (OrderedDict, np.float64):  # pydantic checks the second one as a float
+        refused = _refused(lambda cls=cls: host_type("library-class", title="Library class")(cls))
+        (problem,) = refused.problems
+        assert problem.type == "type_declaration_not_writable"
+        assert "a class of your own" in problem.msg
 
 
 class Person(BaseModel, frozen=True):

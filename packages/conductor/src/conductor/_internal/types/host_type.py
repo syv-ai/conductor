@@ -336,6 +336,12 @@ def host_type[C: type](
 
             refuse_what_is_no_type(cls)
             raise
+        try:
+            setattr(cls, _DECLARATION, stored)  # _own_declaration reads it
+        except TypeError:  # a class written in C, such as int
+            raise NodeDeclarationError(
+                declaration_problems.type_declaration_not_writable(id=id, cls=cls.__qualname__)
+            ) from None
         if parent is not None:
             validated_as_parent = classmethod(
                 lambda made, source, handler: core_schema.no_info_after_validator_function(
@@ -343,12 +349,6 @@ def host_type[C: type](
                 )
             )
             cls.__get_pydantic_core_schema__ = validated_as_parent  # type: ignore[attr-defined]  # pydantic's hook for a class's schema
-        try:
-            setattr(cls, _DECLARATION, stored)  # _own_declaration reads it
-        except TypeError:  # a class written in C, such as int
-            raise NodeDeclarationError(
-                declaration_problems.type_declaration_not_writable(id=id, cls=cls.__qualname__)
-            ) from None
         return cls
 
     return declare
