@@ -2526,6 +2526,7 @@ def test_a_question_record_is_json_a_host_draws_from_with_no_graph_loaded():
                 "json_schema": {"type": "string", "enum": ["ida"]},
                 "loops": [],
                 "choices": [{"id": "ida", "title": "Ida B.", "description": None}],
+                "suggestions": None,
                 "default": "ida",
                 "widget": {"type": "textarea", "rows": 4},
                 "description": None,

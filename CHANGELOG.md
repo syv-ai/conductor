@@ -5,8 +5,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 ## [Unreleased]
 
 - **An input or a question suggests values and still takes any other (additive).** `Param(suggestions=["pg", "lite"])` and `Ask("Which?", suggestions=options)` are written as `choices` are, each a value or a `Choice`, and by output name for several outputs. Choices limit the value, and suggestions don't: an editor shows them beside a box for an answer of the person's own.
-  - `PortDescription.suggestions` has them, in an input, a graph input and a question, and the key is left out of the JSON when there are none. Inside a type they are the `examples` of its `json_schema`.
-  - Each is a value the type takes. One that isn't is the new problem `suggestions_invalid` where it is written, and `invalid_ask` in an `Ask`.
+  - `PortDescription.suggestions` has them, in an input, a graph input and a question, and is `null` in the JSON when there are none, as `choices` is. Inside a type they are the `examples` of its `json_schema`.
+  - Each is a value the type takes. One that isn't is the new problem `suggestions_invalid` where it is written, and `invalid_ask` in an `Ask`. An empty list means none.
   - They change no fingerprint and no edge. `registry.with_titles` titles one by its id under `choices`.
   - `docs/writing-nodes.md` shows how to ask a person for a file, and for a reason only when the answer is no.
 - **A choice has a description (additive).** `Choice("pg", "Postgres", description="One server, SQL")` gives an editor a longer text to show under the title. It is shown wherever the title is: in the description of an input or a graph input, in a question and in `run.asked`.

@@ -130,11 +130,13 @@ def choices_schema(
     read: Callable[[Any], Any],
     write: Callable[[Any], JsonValue],
     known: Iterable[Choice] = (),
+    *,
+    at_least: int = 1,
 ) -> CoreSchema:
     """Builds the pydantic schema that checks a list of choices of one type, and gives them back with each id in its
     JSON form.
 
-    The choices are a list or a tuple, with at least one choice. Each id is checked by ``read``, strictly, the way its
+    The choices are a list or a tuple, with at least one choice, but for suggestions, which may be none. Each id is checked by ``read``, strictly, the way its
     JSON text would be. Then ``write`` turns it back into JSON. A bare value that is the id of a ``known`` choice
     becomes that choice, title and all. Any other bare value becomes a ``Choice`` titled by its text, and an enum
     member by its id's text (``"red"`` for ``Color.RED``, ``"1"`` for a member whose value is 1). A ``Choice`` keeps
@@ -156,6 +158,7 @@ def choices_schema(
         write: Converts a value ``read`` gave back to JSON.
         known: Choices already read, which a bare value given by its id stands for. An ``Ask`` passes its
             output's own choices, so a bare ``"ida"`` is the ``Choice("ida", "Ida B.")`` the output's type gives.
+        at_least: How many there are at least: 1 for choices, since nothing is one of none, and 0 for suggestions.
 
     Returns:
         A schema whose errors are pydantic's. An error of one choice has the choice's index first in its ``loc``,
@@ -194,13 +197,13 @@ def choices_schema(
         )
 
     return core_schema.no_info_before_validator_function(
-        a_list, choice_list(core_schema.no_info_plain_validator_function(one))
+        a_list, choice_list(core_schema.no_info_plain_validator_function(one), at_least=at_least)
     )
 
 
-def choice_list(choice: CoreSchema) -> CoreSchema:
-    """Builds the schema of a list of choices, each read by ``choice``: the one rule that a list offers at least one
-    choice and none twice.
+def choice_list(choice: CoreSchema, *, at_least: int) -> CoreSchema:
+    """Builds the schema of a list of choices, each read by ``choice``: the one rule that a list offers at least
+    ``at_least`` of them and none twice.
 
     It gives the choices back as a tuple, and writes them as a list. Two choices are the same when their ids' JSON
     texts match (``choice_texts``).
@@ -217,7 +220,7 @@ def choice_list(choice: CoreSchema) -> CoreSchema:
 
     return core_schema.no_info_after_validator_function(
         each_once,
-        core_schema.list_schema(choice, min_length=1),
+        core_schema.list_schema(choice, min_length=at_least),
         # what the list schema writes, given the tuple each_once returns
         serialization=core_schema.plain_serializer_function_ser_schema(
             list, return_schema=core_schema.list_schema(choice)
@@ -230,7 +233,17 @@ def choice_list(choice: CoreSchema) -> CoreSchema:
 #: choices are. A question the run makes in memory is a plain dataclass, and isn't checked again.
 Choices = Annotated[
     tuple[Choice, ...],
-    GetPydanticSchema(lambda _source, handler: choice_list(handler.generate_schema(Choice))),
+    GetPydanticSchema(
+        lambda _source, handler: choice_list(handler.generate_schema(Choice), at_least=1)
+    ),
+]
+
+#: The values a question suggests for one output, as a run keeps them: as ``Choices``, but there may be none.
+Suggestions = Annotated[
+    tuple[Choice, ...],
+    GetPydanticSchema(
+        lambda _source, handler: choice_list(handler.generate_schema(Choice), at_least=0)
+    ),
 ]
 
 
@@ -239,6 +252,8 @@ def read_choices(
     read: Callable[[Any], Any],
     write: Callable[[Any], JsonValue],
     known: Iterable[Choice] = (),
+    *,
+    at_least: int = 1,
 ) -> tuple[Choice, ...]:
     """Checks the choices of a type by ``choices_schema``, and returns them with each id in its JSON form.
 
@@ -247,12 +262,13 @@ def read_choices(
         read: As ``choices_schema`` takes it.
         write: As ``choices_schema`` takes it.
         known: As ``choices_schema`` takes it.
+        at_least: As ``choices_schema`` takes it.
 
     Raises:
         ValidationError: ``choices_schema``'s errors.
     """
     chosen: tuple[Choice, ...] = SchemaValidator(
-        choices_schema(read, write, known)
+        choices_schema(read, write, known, at_least=at_least)
     ).validate_python(given)
     return chosen
 
@@ -265,6 +281,7 @@ def declared_choices(
     where: str,
     known: Iterable[Choice] = (),
     changed: Callable[[Choice], bool] = lambda _choice: False,
+    at_least: int = 1,
     refused: Callable[..., Problem] = declaration_problems.choices_invalid,
 ) -> tuple[Choice, ...]:
     """Reads the choices a type declares, as ``read_choices`` does, and refuses them as a fault in the declaration.
@@ -282,6 +299,7 @@ def declared_choices(
         known: As ``choices_schema`` takes it.
         changed: Whether a check on the hint reads a choice as another value. ``Param`` reads its choices by no such
             check, so there none does.
+        at_least: As ``choices_schema`` takes it.
         refused: The problem for choices that can't be read, ``suggestions_invalid`` for a ``Param``'s suggestions.
 
     A choice is read from its JSON form, as an answer is (``read_entering_value``). So ``inf`` and ``nan`` are
@@ -302,7 +320,7 @@ def declared_choices(
         return read_entering_value(reader, value, title="choice")
 
     try:
-        return read_choices(given, read, write, known)
+        return read_choices(given, read, write, known, at_least=at_least)
     except ValidationError as error:
         # an error of one choice has its index first in its loc; one of the whole list has none
         errors = [

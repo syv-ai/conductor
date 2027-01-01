@@ -56,7 +56,7 @@ from pydantic import JsonValue
 
 from conductor._internal.base import Loc
 from conductor._internal.problem import Problem
-from conductor._internal.types import Choices
+from conductor._internal.types import Choices, Suggestions
 
 
 class NotReady(Enum):
@@ -199,8 +199,8 @@ class Unanswered:
             twice (``Choices``). An output the ``Ask`` set no choices for isn't named.
         defaults: The answer the ``Ask`` proposed, by output name, in its JSON form. An output it proposed nothing
             for isn't named.
-        suggestions: The values the ``Ask`` suggested, by output name, as ``choices`` are kept. An output it suggested
-            nothing for isn't named.
+        suggestions: The values the ``Ask`` suggested, by output name, as ``choices`` are kept, but there may be none
+            (``Suggestions``), which takes away the output's own. An output it said nothing of isn't named.
         fingerprint: The call's fingerprint, or ``None`` when its items can't be written as JSON. A saved run writes
             it in the node's list of fingerprints, not with the question, so the question's JSON leaves it out.
         has_outputs: ``False``.
@@ -209,7 +209,7 @@ class Unanswered:
     prompt: str
     choices: Mapping[str, Choices] = dataclasses.field(default_factory=dict)
     defaults: Mapping[str, JsonValue] = dataclasses.field(default_factory=dict)
-    suggestions: Mapping[str, Choices] = dataclasses.field(default_factory=dict)
+    suggestions: Mapping[str, Suggestions] = dataclasses.field(default_factory=dict)
     # Required when an Unanswered is made. Pydantic's default is only for a question read from a saved run, whose
     # JSON leaves the fingerprint out: read.py puts the one from the node's fingerprints list in its place.
     fingerprint: Annotated[str | None, PydanticField(exclude=True, default=None)] = (

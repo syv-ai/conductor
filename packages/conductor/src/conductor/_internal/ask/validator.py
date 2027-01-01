@@ -113,9 +113,11 @@ class AskValidator(
     @functools.cached_property
     def _choices(self) -> SchemaValidator:
         """The check of an ``Ask``'s choices (``_listed``). Built when the node first asks."""
-        return self._listed({})
+        return self._listed({}, at_least=1)
 
-    def _listed(self, offered: Mapping[str, tuple[Choice, ...]]) -> SchemaValidator:
+    def _listed(
+        self, offered: Mapping[str, tuple[Choice, ...]], *, at_least: int
+    ) -> SchemaValidator:
         """Returns the check of an ``Ask``'s choices, or of its suggestions, by output name.
 
         They have the answer's shape (``answer_by_output``): a node of one output is given its list alone, a node
@@ -126,6 +128,7 @@ class AskValidator(
         Args:
             offered: The choices the ``Ask`` offers, by output name, which a suggestion is one of. Empty for the check
                 of the choices themselves.
+            at_least: How many there are at least for each output: 1 for choices, 0 for suggestions.
         """
         return SchemaValidator(
             core_schema.no_info_before_validator_function(
@@ -137,6 +140,7 @@ class AskValidator(
                                 functools.partial(_read_pick, port, offered.get(name)),
                                 port.type.to_json,
                                 known=(*port.named_values, *offered.get(name, ())),
+                                at_least=at_least,
                             ),
                             required=False,
                         )
@@ -181,7 +185,7 @@ class AskValidator(
                 faults += _ask_faults("choices", error, outputs, items=True)
         if ask.suggestions is not None:
             try:
-                suggestions = self._listed(choices).validate_python(ask.suggestions)
+                suggestions = self._listed(choices, at_least=0).validate_python(ask.suggestions)
             except ValidationError as error:
                 faults += _ask_faults("suggestions", error, outputs, items=True)
         if ask.default is not REQUIRED:

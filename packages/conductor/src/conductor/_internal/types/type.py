@@ -1340,6 +1340,7 @@ def _check_built(schema: CoreSchema) -> None:
                 part,
                 suggestions,
                 definitions,
+                at_least=0,
                 refused=declaration_problems.suggestions_invalid,
             )
         if kind == "union":
@@ -1762,6 +1763,7 @@ def _check_choices(
     choices: tuple[Type, tuple[Choice, ...]],
     definitions: dict[str, Any],
     *,
+    at_least: int = 1,
     refused: Callable[..., Problem] = declaration_problems.choices_invalid,
 ) -> None:
     """Refuses a ``Param``'s choices, or its suggestions, that the part of a schema it built refuses.
@@ -1804,6 +1806,7 @@ def _check_choices(
         write,
         where=as_written(on.bare),
         changed=changed,
+        at_least=at_least,
         refused=refused,
     )
 

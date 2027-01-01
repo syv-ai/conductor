@@ -230,14 +230,13 @@ def choices_invalid_changed_by_a_check(
 @DECLARATION_PROBLEMS.problem
 def suggestions_invalid(*, type: str, reason: str, errors: list[dict[str, Any]]) -> str:
     """A ``Param``'s suggestions can't be used: one isn't a value of the type, can't be written as JSON or is given
-    twice, or there are none.
+    twice.
 
     A suggestion is a value a person may pick, so it has to be one the type takes, by its limits and choices too. They
     are read as a ``Param``'s choices are (``choices_invalid``), and ``ctx.errors`` has the same faults at the same
     places.
 
-    To fix it, give at least one suggestion, and each once, as a value of the type that can be written as JSON. Leave
-    ``suggestions=`` out when there are none.
+    To fix it, give each suggestion once, as a value of the type that can be written as JSON.
 
     Args:
         type: The type the ``Param`` is on, as for ``choices_invalid``.
@@ -253,7 +252,7 @@ def suggestions_invalid(*, type: str, reason: str, errors: list[dict[str, Any]])
     """
     return (
         f"the suggestions in {type} can't be used: {reason.rstrip('.')}. "
-        f"Give at least one suggestion, and each once, as a value of {type} that can be written as JSON."
+        f"Give each suggestion once, as a value of {type} that can be written as JSON."
     )
 
 

@@ -322,6 +322,7 @@ class Param:
             value_type.argument_validator,
             value_type.to_json,
             where=as_written(source),
+            at_least=0,
             refused=declaration_problems.suggestions_invalid,
         )
         # kept for Type.check_declared and __get_pydantic_json_schema__, as the choices are
@@ -399,10 +400,10 @@ class Param:
             enum = [choice.id for choice in read]
             if value_type.optional and None not in enum:
                 enum.append(None)
-        suggestions = metadata.get(SUGGESTIONS)
+        _, suggestions = metadata.get(SUGGESTIONS, (None, ()))
         added = {
             **({} if enum is None else {"enum": enum}),
-            **({} if suggestions is None else {"examples": [each.id for each in suggestions[1]]}),
+            **({"examples": [each.id for each in suggestions]} if suggestions else {}),
             **{
                 key: getattr(self, key)
                 for key in ("title", "description")

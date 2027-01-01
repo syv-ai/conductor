@@ -189,6 +189,7 @@ class Port:
             self.type.to_json,
             where=as_written(self.type.bare),
             known=self.type.choices or (),
+            at_least=0,
             refused=declaration_problems.suggestions_invalid,
         )
 
@@ -238,7 +239,11 @@ class Port:
             return question
         given = {"choices": asked, "suggestions": suggested}
         return question.model_copy(
-            update={name: self._retitled(each) for name, each in given.items() if each is not None}
+            update={
+                name: self._retitled(each) or None
+                for name, each in given.items()
+                if each is not None
+            }
         )
 
     def _retitled(self, choices: tuple[Choice, ...]) -> tuple[Choice, ...]:

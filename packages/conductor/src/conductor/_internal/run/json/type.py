@@ -370,7 +370,7 @@ def question_disagreement(question: Unanswered, outputs: Iterable[str]) -> str |
     An ``Ask`` gives choices, suggestions and defaults only for the node's outputs. A saved question is a record of what a person
     was shown, so its values are kept as they were saved, and never read again by the output's type: a deploy may
     have changed the type, and the person was shown them all the same. The codec checks the rest of its shape: a
-    prompt and titles as text, the three by output name, at least one choice or suggestion and none twice
+    prompt and titles as text, the three by output name, at least one choice, and no choice or suggestion twice
     (``Choices``), values as JSON. An output the node doesn't have is what no deploy explains.
     """
     if not {*question.choices, *question.suggestions, *question.defaults} <= set(outputs):

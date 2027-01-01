@@ -792,7 +792,9 @@ print(run.waiting[0].questions[0].suggestions)  # (Choice(id='Postgres', title='
 print(run.with_answers(run.waiting[0], "DuckDB").resume_sync().outputs)  # {'result': 'DuckDB'}
 ```
 
-Return `Series[str]` in place of `str`, and the person may give several. A suggestion is a value the type takes, as a choice is, and an empty list is refused, so write `suggestions=ideas or None` where there may be none.
+Return `Series[str]` in place of `str`, and the person may give several. A suggestion is a value the type takes, as a choice is, and an empty list means there are none.
+
+Suggestions you know when you write the node go on the return type, `-> Annotated[str, Param(suggestions=["Postgres", "SQLite"])]`. `-> Literal["Postgres", "SQLite"] | str` takes the same answers, but suggests nothing.
 
 A form works the same way, with `Param(choices=)` or `Param(suggestions=)` on a field. Since a form has several questions, an `Ask`'s `choices`, `suggestions` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:
 

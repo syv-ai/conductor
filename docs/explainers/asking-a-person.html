@@ -680,6 +680,7 @@ print(run.results)</pre><pre class="out">waiting
       },
       "required": true,
       "choices": null,
+      "suggestions": null,
       "widget": null,
       "constant_only": false,
       "takes_any": false,
@@ -785,7 +786,8 @@ def confirm(ticket: str) -&gt; bool:
     "type": "boolean"
   },
   "required": true,
-  "choices": null
+  "choices": null,
+  "suggestions": null
 }</pre></template>
   <template id="q-1"><pre data-lang="py" data-slot="code">@node("urgency", asks=True)
 def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
@@ -811,7 +813,8 @@ def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
       "title": "High",
       "description": "Someone starts today"
     }
-  ]
+  ],
+  "suggestions": null
 }</pre></template>
   <template id="q-2"><pre data-lang="py" data-slot="code">@node("assign", asks=True)
 def assign(ticket: str) -&gt; str:
@@ -838,7 +841,8 @@ def assign(ticket: str) -&gt; str:
       "title": "Bo K.",
       "description": null
     }
-  ]
+  ],
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">assigning = run_alone(assign, ticket="T1")
 refused(lambda: assigning.with_answers("assign", None))
 refused(lambda: assigning.with_answers("assign", {}))</pre><pre class="out" data-slot="code">invalid_answer ('answers', 'assign')
@@ -878,7 +882,8 @@ def people(ticket: str) -&gt; Series[str]:
       "title": "Eva L.",
       "description": null
     }
-  ]
+  ],
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">picking = run_alone(people, ticket="T1")
 print(picking.with_answers("people", ["eva", "ida"]).resume_sync().outputs)
 refused(lambda: picking.with_answers("people", ["ida", "ida"]))</pre><pre class="out" data-slot="code">{'result': ['eva', 'ida']}
@@ -923,7 +928,8 @@ def note(ticket: str) -&gt; str | None:
   },
   "required": true,
   "default": null,
-  "choices": null
+  "choices": null,
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">noting = run_alone(note, ticket="T1")
 print(noting.with_answers("note", None).resume_sync().outputs)
 refused(lambda: noting.with_answers("note", {}))</pre><pre class="out" data-slot="code">{'result': None}
@@ -943,19 +949,22 @@ def close(ticket: str) -&gt; Closing:
   {
     "name": "reason",
     "required": true,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "hours",
     "required": false,
     "default": 1.0,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "comment",
     "required": false,
     "default": null,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "escalate_to",
@@ -971,7 +980,8 @@ def close(ticket: str) -&gt; Closing:
         "title": "bo",
         "description": null
       }
-    ]
+    ],
+    "suggestions": null
   }
 ]</pre></template>
   <template id="q-7"><pre data-lang="py" data-slot="code">@dataclass
@@ -990,7 +1000,8 @@ def route(ticket: str) -&gt; Route:
       "type": "string"
     },
     "required": false,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "drop",
@@ -1000,7 +1011,8 @@ def route(ticket: str) -&gt; Route:
       "type": "string"
     },
     "required": false,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   }
 ]</pre><pre data-lang="py" data-slot="code">routing = run_alone(route, ticket="T1")
 print(routing.with_answers("route", {"keep": "yes"}).resume_sync().outputs)

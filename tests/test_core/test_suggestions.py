@@ -47,7 +47,7 @@ def _asking(returns: Any, **ask: Any) -> Run[None]:
 
 
 def _suggested(port: PortDescription) -> Any:
-    return port.model_dump(mode="json").get("suggestions")
+    return port.model_dump(mode="json")["suggestions"]
 
 
 def _ids(port: PortDescription) -> list[object] | None:
@@ -105,10 +105,27 @@ def test_an_inputs_suggestions_limit_nothing():
     assert wired.run_sync().outputs == {"result": "'duckdb'"}
 
 
-def test_a_port_with_no_suggestions_has_no_key_for_them():
-    run = _asking(str)
-    assert "suggestions" not in json.loads(run.waiting[0].model_dump_json())["questions"][0]
-    assert "suggestions" not in run.to_json()
+@pytest.mark.parametrize(
+    ("returns", "ask"),
+    [
+        (str, {}),
+        (str, {"suggestions": []}),
+        (Annotated[str, Param(suggestions=[])], {}),
+        (Annotated[str, Param(suggestions=DATABASES)], {"suggestions": []}),
+    ],
+    ids=["not-given", "empty-on-the-ask", "empty-on-the-type", "an-ask-takes-away-its-types"],
+)
+def test_with_no_suggestions_they_are_null_and_any_value_is_taken(returns, ask):
+    """An empty list limits nothing, so it is no mistake, as an empty list of choices is: an agent may have no idea
+    to propose."""
+    run = _asking(returns, **ask)
+    loaded = Run.from_json(run.to_json(), run.graph)
+    for waiting in (run.waiting[0], loaded.waiting[0]):
+        (question,) = json.loads(waiting.model_dump_json())["questions"]
+        assert question["suggestions"] is None
+    assert _given(loaded, "duckdb") == "duckdb"
+    (record,) = loaded.with_answers("q", "duckdb").asked
+    assert record.questions[0].suggestions is None
 
 
 @pytest.mark.parametrize("on_the_type", [True, False], ids=["on-the-type", "on-the-ask"])
@@ -152,7 +169,6 @@ def test_suggestions_are_kept_with_the_question_in_a_saved_run_and_in_a_stored_w
     [
         (int, ["many"], ("int_type", [0])),
         (Annotated[str, Param(max_length=3)], ["pg", "lite"], ("string_too_long", [1])),
-        (str, [], ("too_short", [])),
         (str, "pg", ("list_type", [])),
         (str, ["pg", "pg"], ("choice_twice", [])),
         (Annotated[str, Param(choices=["pg"])], ["lite"], ("not_a_choice", [0])),
@@ -162,7 +178,6 @@ def test_suggestions_are_kept_with_the_question_in_a_saved_run_and_in_a_stored_w
     ids=[
         "wrong-type",
         "over-a-limit",
-        "none",
         "text",
         "twice",
         "no-choice",
@@ -288,6 +303,8 @@ def test_suggestions_inside_a_type_are_examples_in_its_json_schema():
         database: Annotated[str, Param(suggestions=DATABASES)]
 
     item = {"type": "string", "examples": ["pg", "lite"]}
+    empty = _takes(list[Annotated[str, Param(suggestions=[])]]).describe().inputs["x"]
+    assert empty.json_schema == {"type": "array", "items": {"type": "string"}}
     listed = _takes(list[Annotated[str, Param(suggestions=DATABASES)]])
     assert listed.describe().inputs["x"].json_schema == {"type": "array", "items": item}
     for fields in (Connection, Row):
