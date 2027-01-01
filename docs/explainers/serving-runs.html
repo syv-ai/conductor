@@ -1077,8 +1077,8 @@ def who(owner):
 
 
 def log(run_id, rev, changes, written):
-    """Prints each update that writes owner with the status, without its rev, which depends on timing."""
-    if "owner" in changes and "status" in changes:
+    """Prints each update that wrote owner with the status, without its rev, which depends on timing."""
+    if written and "owner" in changes and "status" in changes:
         lease = changes["lease_until"]
         until = "now + lease" if lease else lease
         back = " (handed back)" if lease == 0.0 else ""

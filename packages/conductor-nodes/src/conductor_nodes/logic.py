@@ -1,6 +1,6 @@
 """Nodes that answer yes or no: ``logic-compare``, ``logic-all``, ``logic-any`` and ``logic-not``.
 
-Wire the answer into ``control-decide.when`` to send a value one way or the other. ``logic-compare`` is the one
+Wire the answer into a case of ``control-if`` to send a value one way or the other. ``logic-compare`` is the one
 comparison: equal, greater, contains, matches a pattern, empty and the rest, picked by its ``relation``.
 ``logic-all`` and ``logic-any`` join several answers into one.
 """
@@ -239,7 +239,7 @@ def compare[T](
 
     A missing value makes every relation false, ``not_equals`` included, but ``is_empty`` and ``is_not_empty``.
     That holds for a ``None`` on either side, and for an ``other`` left out. So a value that is missing sends a
-    ``control-decide`` down ``if_false``. To ask whether a value is missing, use ``is_empty``. A value from a branch
+    ``control-if`` down its ``else``. To ask whether a value is missing, use ``is_empty``. A value from a branch
     not taken still skips the node, as it skips any node.
 
     A table or a polars ``Series`` is a single value only to ``is_empty`` and ``is_not_empty``.
@@ -282,8 +282,8 @@ def all_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Al
     """Whether every one of ``value_1`` to ``value_<count>`` is true: "this and that".
 
     ``count`` says how many inputs the node has, so it is a constant written in the graph. Each input must be wired
-    or given. A value missing on one of them, ``None`` or a branch not taken, means the node isn't called, so neither
-    way of a ``control-decide`` after it is taken.
+    or given. A value missing on one of them, ``None`` or a branch not taken, means the node isn't called, so no way
+    of a ``control-if`` after it is taken.
     """
     return all(values.values())
 

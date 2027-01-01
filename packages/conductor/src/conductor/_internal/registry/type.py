@@ -344,6 +344,10 @@ class NodeRegistry(Generic[C]):
                 },
             })
 
+        A port one of the node's hooks gives is titled by name too. A title the hook gives it itself wins, since it may
+        be the graph author's. Such a port exists only once a graph is compiled, so a misspelt name isn't refused
+        among the inputs of a node whose hook adds inputs, or among the outputs of one whose hook gives them.
+
         A type and a category are titled by id too, as ``types={"str": "Tekst"}`` and
         ``categories={"logic": "Logik"}``. ``describe().types`` and ``describe().categories`` show those titles. A type
         left out keeps conductor's title or its ``@host_type``'s, and a category left out shows its id.
@@ -375,9 +379,9 @@ class NodeRegistry(Generic[C]):
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument`` if ``nodes`` isn't of the shape ``NodeTitles``
                 says, ``types`` or ``categories`` isn't a mapping of text to text, or a title is blank
-                (``blank_text``). A key that names no node here, no port the node declares, no one choice of that
-                port, no type in ``types`` of this registry or no category of a node here is ``not_in_registry`` in
-                its ``ctx.errors``. A port of a subgraph is its graph's, so it is titled in the subgraph's graph
+                (``blank_text``). A key that names no node here, no port the node declares or a hook of it may give, no
+                one choice of a port it declares, no type in ``types`` of this registry or no category of a node here
+                is ``not_in_registry`` in its ``ctx.errors``. A port of a subgraph is its graph's, so it is titled in the subgraph's graph
                 record or by the nodes behind it.
         """
         given = TitlesValidator(self._nodes, self.types, self._categories())(
