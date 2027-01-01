@@ -750,11 +750,7 @@ class Graph(Generic[C]):
 
         It is ``Run(graph, inputs, ...)`` and then ``await run.resume(...)``, and takes every argument of both.
         """
-        from conductor._internal.run import HowFar, Run
-
-        # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="Run").up_to
-        run = Run(self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to)
+        run, up_to = self._run_of(inputs, max_items, previous, forget, up_to)
         return await run.resume(
             context=context,
             timeout=timeout,
@@ -779,13 +775,8 @@ class Graph(Generic[C]):
         It is for a script, a test or a notebook: ``Run(graph, inputs, ...)`` and then ``run.resume_sync(...)``, which says
         which event loop an ``async def`` node is called on then.
         """
-        from conductor._internal.run import HowFar, Run
-
-        # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="Run").up_to
-        return Run(
-            self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
-        ).resume_sync(
+        run, up_to = self._run_of(inputs, max_items, previous, forget, up_to)
+        return run.resume_sync(
             context=context,
             timeout=timeout,
             cancel=cancel,
@@ -812,13 +803,8 @@ class Graph(Generic[C]):
         ``run.stream(...)``, and takes every argument of both. What either refuses is raised at this call, before any
         event.
         """
-        from conductor._internal.run import HowFar, Run
-
-        # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="Run").up_to
-        return Run(
-            self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
-        ).stream(
+        run, up_to = self._run_of(inputs, max_items, previous, forget, up_to)
+        return run.stream(
             context=context,
             timeout=timeout,
             cancel=cancel,
@@ -849,11 +835,7 @@ class Graph(Generic[C]):
         finished, and past ``max_items`` it stops as the run would. It takes no context, since a node that takes one
         can't cost nothing.
         """
-        from conductor._internal.run import HowFar, Run
-
-        # both calls below take the ids, and an iterator can be read only once
-        up_to = HowFar(self, up_to, function="Run").up_to
-        run = Run(self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to)
+        run, up_to = self._run_of(inputs, max_items, previous, forget, up_to)
         return await run.estimate(timeout=timeout, up_to=up_to)
 
     def estimate_sync(
@@ -867,12 +849,26 @@ class Graph(Generic[C]):
         up_to: Collection[str] | None = None,
     ) -> RunProgress:
         """Does what ``estimate`` does, called plainly: ``graph.estimate_sync(inputs).nodes["summarize"].total``."""
+        run, up_to = self._run_of(inputs, max_items, previous, forget, up_to)
+        return run.estimate_sync(timeout=timeout, up_to=up_to)
+
+    def _run_of(
+        self,
+        inputs: Mapping[str, object],
+        max_items: int | None | MISSING,
+        previous: Run[Any] | None,
+        forget: Collection[str],
+        up_to: Collection[str] | None,
+    ) -> tuple[Run[C], Collection[str] | None]:
+        """Returns ``Run(self, inputs, ...)``, and the ids in ``up_to`` to go on with it with.
+
+        The ids are read twice, here and as the run goes on, and an iterator can be read only once.
+        """
         from conductor._internal.run import HowFar, Run
 
-        # both calls below take the ids, and an iterator can be read only once
         up_to = HowFar(self, up_to, function="Run").up_to
         run = Run(self, inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to)
-        return run.estimate_sync(timeout=timeout, up_to=up_to)
+        return run, up_to
 
 
 def _found_in[V](

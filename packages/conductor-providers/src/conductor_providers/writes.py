@@ -170,10 +170,7 @@ class HostWrites(Generic[M]):
         run = self._settings.loaded(stored, metadata)
         again = Run(
             run.graph,
-            # what isn't a mapping is given on as it is, for conductor to refuse
-            {**run.inputs, **inputs} if isinstance(inputs, Mapping) else inputs,
-            # a limit the run was given since its last checkpoint is in its state alone
-            max_items=RunState.model_validate_json(stored.state).max_items,
+            {**run.inputs, **inputs},
             previous=run,
             forget=forget,
         )

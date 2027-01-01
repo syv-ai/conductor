@@ -127,8 +127,8 @@ class Run(Generic[C]):
     on too, and its last event has the new run. A run's attributes can't be set, and ``inputs`` can't be changed.
     ``to_json`` saves all of it.
 
-    ``Run(graph, inputs)`` makes a run, and ``graph.run(inputs)`` runs it. The first checks the inputs, calls no node and
-    is ``ready``: ``resume`` and ``stream`` start it. ``Run.from_json(saved, graph)`` reads a saved one back.
+    ``Run(graph, inputs)`` makes a run, and ``graph.run(inputs)`` makes one and runs it. The first checks the
+    inputs, calls no node and is ``ready``: ``resume`` and ``stream`` start it. ``Run.from_json(saved, graph)`` reads a saved one back.
 
     ``C`` is the class of the run's context, the same as the graph's: a ``Graph[HostContext]`` makes
     ``Run[HostContext]``. The context is the object ``resume``, ``stream`` and ``again`` take as ``context=``. A run
@@ -1012,7 +1012,10 @@ class Run(Generic[C]):
         )
 
     def _inputs_with(self, changed: Mapping[str, object]) -> dict[str, object]:
-        """Returns the value of every graph input, defaults too, with those in ``changed`` in place of this run's.
+        """Returns the value this run has of every graph input, with those in ``changed`` in their place.
+
+        ``inputs`` isn't enough: it leaves out a dict that differs from the graph's default in the order of its keys,
+        and a node can tell those two apart.
 
         Raises:
             InvalidCallError: ``invalid_argument`` if ``changed`` isn't a mapping.
@@ -1164,7 +1167,9 @@ class Run(Generic[C]):
     # -- JSON -------------------------------------------------------------------
 
     @classmethod
-    def from_json[R](cls, saved: str | bytes, graph: Graph[R]) -> Run[R]:
+    def from_json[R](
+        cls, saved: str | bytes, graph: Graph[R], *, max_items: int | None | MISSING = MISSING
+    ) -> Run[R]:
         """Returns the run that ``run.to_json()`` saved as ``saved``, on the same ``graph``.
 
         ``Run.from_json(run.to_json(), graph)`` has the inputs, the outcomes and the status of ``run``, in another
@@ -1175,15 +1180,22 @@ class Run(Generic[C]):
         A graph with problems reads a run that was made on it with ``up_to=``. Any other run is refused with those
         problems.
 
+        Args:
+            saved: The JSON text.
+            graph: The graph the run was made on.
+            max_items: A new item limit for the run, and ``None`` removes it. Left out, the run keeps the one it has.
+
         Raises:
             InvalidCallError: The graph's own problems, if it has any and ``saved`` isn't a run of an unfinished graph.
                 ``saved_run_of_another_graph`` if ``saved`` was written for another graph. ``saved_run_unreadable`` if
                 ``saved`` isn't a saved run of this graph. Its ``where`` names the key, node, output and call number,
                 and it quotes no value. ``invalid_argument`` if ``graph`` isn't a ``Graph``.
+                ``invalid_limit`` if ``max_items`` isn't a whole number of at least 1, or ``None``.
         """
         InstanceValidator(Graph, named="Graph", function="Run.from_json", argument="graph")(graph)
         no_fields_yet: Run[R] = object.__new__(Run)
-        return run_from_json(no_fields_yet._with, saved, graph)
+        run = run_from_json(no_fields_yet._with, saved, graph)
+        return run._with_limit(run._limits(max_items, {}))
 
     def to_json(self) -> str:
         """Returns the whole run as JSON text.

@@ -28,7 +28,7 @@ So nothing is declared twice.
 
 Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([every problem](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
-`Run(graph, inputs)` makes a run, and `graph.run(inputs)` runs it. Making one checks the inputs and calls no node, so a host can save it and resume it somewhere else. To run it, write `run = graph.run_sync(inputs)`, or `run = await graph.run(inputs)` in code that runs on an event loop. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
+`Run(graph, inputs)` makes a run, and `graph.run(inputs)` makes one and runs it. Making one checks the inputs and calls no node, so a host can save it and resume it somewhere else. To make one and run it at once, write `run = graph.run_sync(inputs)`, or `run = await graph.run(inputs)` in code that runs on an event loop. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
 | `status` | What it means |
 |---|---|

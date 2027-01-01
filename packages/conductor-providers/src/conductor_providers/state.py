@@ -38,7 +38,7 @@ from conductor import (
     Waiting,
 )
 from conductor.events import RunEnd
-from pydantic import MISSING, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic_core import from_json
 
 from conductor_providers.log import log
@@ -220,8 +220,6 @@ class RunState(BaseModel):
         progress: ``run.progress`` of the run in the row: how many calls of each node have an outcome, and how many
             there will be. ``None`` for a row conductor 2.x saved, which has it elsewhere, until the run's next
             checkpoint, stop or answer.
-        max_items: The last item limit ``Worker.resume`` gave the run, which each resume call goes on with; ``None`` for
-            no limit. With no such key, the run keeps the limit it was saved with.
     """
 
     status: RunStatus
@@ -231,7 +229,6 @@ class RunState(BaseModel):
     cancel_asked: bool
     cancel_reason: str | None = None
     progress: RunProgress | None = None
-    max_items: int | None | MISSING = MISSING
 
     @classmethod
     def new(cls, progress: RunProgress) -> RunState:
@@ -266,10 +263,6 @@ class RunState(BaseModel):
     def running(self) -> RunState:
         """This state with the run running again, for a worker to resume."""
         return self.model_copy(update={"status": "running", "cause": None})
-
-    def with_max_items(self, max_items: int | None) -> RunState:
-        """This state with a new item limit for the run to go on with."""
-        return self.model_copy(update={"max_items": max_items})
 
     def with_progress(self, progress: RunProgress) -> RunState:
         """This state beside a row's new ``run``, whose progress is ``progress``."""

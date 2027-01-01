@@ -663,7 +663,6 @@ async def test_a_run_stopped_at_its_item_limit_says_why_and_is_resumed_at_the_sa
 
 
 async def test_an_item_limit_raised_by_a_resume_applies_to_every_resume_call_after_it() -> None:
-    """The row has it from the claim on, so a resume call given up before its first checkpoint is made again with it."""
     registry, store = NodeRegistry(), MemoryStore()
 
     @registry.node("split", title="Split", description="For a test.")
@@ -684,14 +683,43 @@ async def test_an_item_limit_raised_by_a_resume_applies_to_every_resume_call_aft
         assert (await store.ended(run_id)).status == "stopped"
 
         await worker.resume(run_id, max_items=10, allows=EVERY_RUN)
+        assert (
+            json.loads(store.rows[run_id].run)["max_items"] == 10
+        )  # stored with the claim, so a call given up before its first checkpoint is resumed with it
         waiting = (await store.ended(run_id)).waiting
-        assert json.loads(store.rows[run_id].run)["max_items"] == 10
         assert len(waiting) == 5
         assert (
             await worker.answer(run_id, {waiting[0].id: 7}, allows=EVERY_RUN)
         ).status == "running"
         after = await store.ended(run_id)
         assert (after.status, len(after.waiting)) == ("waiting", 4)
+
+
+async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_refused_and_leaves_the_row() -> (
+    None
+):
+    registry, store = NodeRegistry(), MemoryStore()
+
+    @registry.node("split", title="Split", description="For a test.")
+    def split(text: str) -> Series[str]:
+        return text.split(",")
+
+    @registry.node("up", title="Up", description="For a test.")
+    def up(text: str) -> str:
+        return text.upper()
+
+    worker = _worker(store, registry, max_items=1)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(split, up), {"text": "a,b"})
+        assert (await store.ended(run_id)).status == "stopped"
+        store.rows[run_id] = unreadable = dataclasses.replace(store.rows[run_id], run="{")
+
+        with pytest.raises(InvalidCallError) as refused:
+            await worker.resume(run_id, max_items=5, allows=EVERY_RUN)
+
+        assert [problem.type for problem in refused.value.problems] == [
+            "saved_run_unreadable"
+        ] and store.rows[run_id] == unreadable
 
 
 @pytest.mark.parametrize("ends", ["admitted", "cancelled"])
@@ -720,6 +748,7 @@ async def test_an_item_limit_raised_before_any_resume_call_is_kept_by_the_row(en
                 ("invalid_limit", ("max_items",))
             ]
         assert (await worker.resume(run_id, max_items=2, allows=EVERY_RUN)).status == "running"
+        assert (await worker.load(run_id, allows=EVERY_RUN)).max_items == 2
         if ends == "cancelled":
             await worker.cancel(run_id, allows=EVERY_RUN)
             run_id = (await worker.again(run_id, {}, ANNA, allows=EVERY_RUN)).id

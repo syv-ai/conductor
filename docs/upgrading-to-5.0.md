@@ -221,15 +221,15 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 
 ### What a run is made by, and its new names
 
-`Run(graph, inputs)` makes a run, and `graph.run(inputs)` runs it. The old names are gone, so a type checker finds each:
+`Run(graph, inputs)` makes a run, and `graph.run(inputs)` makes one and runs it. The old names are gone, so a type checker finds each:
 
 | 4.7 | 5.0 |
 |---|---|
-| `graph.with_inputs(inputs, ...)` | `Run(graph, inputs, ...)`, with the same arguments |
+| `graph.with_inputs(inputs, ...)` | `Run(graph, inputs, ...)`, with the same arguments. Left out, `max_items` is now that of `previous`, see below |
 | `run.with_answers(waiting, value)`, `run.with_answers({id: value})` | `run.answer(waiting, value)`, `run.answer({id: value})` |
 | `run.with_decline(waiting, reason=...)` | `run.decline(waiting, reason=...)` |
 | `run.with_cancel(reason=...)` | `run.cancel(reason=...)` |
-| `run.with_max_items(n).resume()` | `run.resume_sync(max_items=n)`. `stream` and `again` take it too. Left out, the run keeps its limit, and `None` removes it |
+| `run.with_max_items(n).resume()` | `run.resume_sync(max_items=n)`. `stream` and `again` take it too. Left out, the run keeps its limit, and `None` removes it. To change it with no call, as on a run you save: `Run.from_json(saved, graph, max_items=n)` |
 | `run.with_inputs(changed)` | `Run(run.graph, {**run.inputs, **changed}, previous=run)`, which keeps the run's limit |
 | `run.with_inputs(changed).resume()` | `run.again_sync(changed)` |
 | `run.none_input_calls`, of `NoneInputCall` | `run.left_out`, of `LeftOut` |
@@ -244,9 +244,9 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 +run = run.cancel()
 ```
 
-- `graph.run(..., previous=old)` with no `max_items` keeps the limit of `old`, where it had none. Give `max_items=None` for no limit.
+- **No error:** `graph.run(..., previous=old)` and `Run(..., previous=old)` keep the item limit of `old`, where `graph.run` and `graph.with_inputs` had none. So a run may end `stopped` where it was `complete`. Give `max_items=None` for no limit.
 - A refusal of what `graph.with_inputs` was given has the `ctx.function` `Run`, also from `graph.run` and `run.again`. Those of a reply or a cancel have `run.answer`, `run.decline` or `run.cancel`.
-- In a dict you give an input, the keys may be in another order than its default's, and all else the same. `run.inputs` leaves that input out, as it did, so a `Run(...)` made of `run.inputs` has the default's order. `run.again` keeps yours.
+- **No error:** if a caller gave a dict equal to the input's default but with its keys in another order, `Run(run.graph, {**run.inputs, **changed}, previous=run)` and `worker.again` give the node the default's order, where `run.with_inputs` and `worker.again` kept the caller's. `run.again` still does.
 - Saved runs read back. So do a worker's rows and the events you stored, though 4.7 wrote `none_input` in them.
 
 ### An estimate is a call of its own
@@ -259,7 +259,7 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 +progress = graph.estimate_sync({**run.inputs, **changed}, previous=run)
 ```
 
-It takes no context, and the other arguments of `graph.run` that an estimate can use. In an `async def`, `await graph.estimate(...)`. For a run you have already, `run.estimate()` does the same.
+It gives the progress, not a run. It takes no context, and the other arguments of `graph.run` that an estimate can use. In an `async def`, `await graph.estimate(...)`. For a run you have already, `run.estimate()` does the same.
 
 ### A run that has no outputs raises `RunError`
 
@@ -396,11 +396,11 @@ The palette no longer lists them, since its `cases` decide them: `takes_added_in
 | `json_schema` of `separator` of `text-join` | `{"type": "string"}` | has an `enum` of the five, and the port has `choices` |
 | `json_schema` of a `Decimal` output | a number or a text | a text |
 | `json_schema` of a graph output that may be skipped | never `null` | takes `null` too |
-| `loops_over` of a node, which was `per_item_of` | `per_item_of` | `loops_over`, `null` for a node called once |
+| `per_item_of` of a node | `per_item_of` | `loops_over`, `null` for a node called once. **No error:** JavaScript reads the old key as `undefined` |
 | its value, and that of `source.series` and each of `loops` | `"lines.result"` | `{"node": "lines", "output": "result"}` |
 | | `"per-word/split.result"`, inside a subgraph | `{"node": "per-word", "inside": {"node": "split", "output": "result"}}` |
 | | never a graph input | `{"graph_input": "texts"}`, since a list given to a graph may be looped over |
-| `none_input`, in the `progress` of a run and the `count` of an event | `none_input` | `left_out`. The worker sends an event a 4.7 worker stored as it was stored, so read both until those runs are gone |
+| `none_input`, in the `progress` of a run and the `count` of an event | `none_input` | `left_out`. **No error:** JavaScript reads the old key as `undefined`. The worker sends an event a 4.7 worker stored as it was stored, so read both until those runs are gone |
 | `deprecation`, with `header` and more | an object or `null` | `deprecated`, a text or `null` |
 | `description` of a node | a text | a text or `null` |
 | `problems` of a node in a graph | its problems | gone. They are in the graph's `problems`, where `loc` starts with `["nodes", id]` |
@@ -470,7 +470,7 @@ Over HTTP, `body` is in front, or `path` for the id in the address:
 
 ### Stop the 4.x workers first
 
-Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can't read every run that 5.0 wrote. Where the two share a table, each ends a run as `failed` if it takes up one with a node that only the other has, such as `control-if` or `control-decide`.
+Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can't read a run that 5.0 wrote. Where the two share a table, each ends a run as `failed` if it takes up one with a node that only the other has, such as `control-if` or `control-decide`.
 
 ### The worker's `context` is an async context manager
 

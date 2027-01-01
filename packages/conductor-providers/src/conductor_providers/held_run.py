@@ -409,7 +409,6 @@ class HeldRun:
                 contextlib.aclosing(
                     run.stream(
                         context=context,
-                        max_items=row.state.max_items,
                         timeout=settings.timeout,
                         hand_back=_EitherOf(self._stop, settings.handing_back),
                         cancel=self._stop,

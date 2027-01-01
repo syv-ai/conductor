@@ -3141,6 +3141,7 @@ async def _last_run(events: AsyncGenerator[Any]) -> Run:
         lambda run, **limit: run.again_sync(**limit),
         lambda run, **limit: asyncio.run(run.again(**limit)),
         lambda run, **limit: Run(run.graph, run.inputs, previous=run, **limit).resume_sync(),
+        lambda run, **limit: Run.from_json(run.to_json(), run.graph, **limit).resume_sync(),
         lambda run, **limit: run.graph.run_sync(run.inputs, previous=run, **limit),
         lambda run, **limit: asyncio.run(run.graph.run(run.inputs, previous=run, **limit)),
         lambda run, **limit: asyncio.run(
@@ -3154,6 +3155,7 @@ async def _last_run(events: AsyncGenerator[Any]) -> Run:
         "again_sync",
         "again",
         "Run",
+        "Run.from_json",
         "graph.run_sync",
         "graph.run",
         "graph.stream",

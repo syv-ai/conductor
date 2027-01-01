@@ -501,7 +501,7 @@ class Scheduler:
             self.emitted_as = NodeEmitted[self.event_validator.event_type]  # type: ignore[name-defined]
         self.dropped_events = DroppedEvents()
         #: The ``NoneInput`` outcomes written by this scheduler: for each node, the input that got ``None`` in each
-        #: call that wasn't made. ``_log_none_inputs`` logs them.
+        #: call left out. ``_log_none_inputs`` logs them.
         self.none_inputs: defaultdict[BlueprintFunctionNode, list[str]] = defaultdict(list)
         #: How many ``Failed`` outcomes this scheduler wrote for each node. ``_log_failed_calls`` logs them.
         self.failed_calls: Counter[BlueprintFunctionNode] = Counter()

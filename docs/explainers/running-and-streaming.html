@@ -528,7 +528,7 @@ body { margin: 0; }
     <div class="section-head">
     <p class="eyebrow">Starting a run</p>
     <h2 id="start-h">A run is made from a graph</h2>
-    <p class="muted"><code>Run(graph, inputs)</code> makes a run, and <code>graph.run(inputs)</code> runs it. The first checks the inputs and calls no node. Its status is <code>ready</code>. <code>await run.resume()</code> calls every node that is ready, until the run is complete, waits for a person, fails or hits a limit. <code>await graph.run(...)</code> is the two in one call. In plain code, such as a script or a test, <code>resume_sync</code> and <code>run_sync</code> do the same.</p>
+    <p class="muted"><code>Run(graph, inputs)</code> makes a run, and <code>graph.run(inputs)</code> makes one and runs it. The first checks the inputs and calls no node. Its status is <code>ready</code>. <code>await run.resume()</code> calls every node that is ready, until the run is complete, waits for a person, fails or hits a limit. <code>await graph.run(...)</code> is the two in one call. In plain code, such as a script or a test, <code>resume_sync</code> and <code>run_sync</code> do the same.</p>
   </div>
 
       <figcaption>The run you call <code>resume()</code> on keeps its outcomes. The scheduler writes into a copy, and the copy comes back. The <code class="int" title="Internal">RunBlueprint</code> is the graph flattened for running. It holds every function node of the graph and of its <a href="subgraphs.html#open">subgraphs</a>, in the order a run tries them, with what each call reads.</figcaption>
@@ -959,7 +959,7 @@ print(run.status, run.cause.model_dump(mode="json"))</pre>
       <div class="section-head">
         <p class="eyebrow">When a node raises</p>
         <h2 id="failures-h">A failure is a <code>Problem</code>, and the run stops starting calls <span class="lvl pub">Public</span></h2>
-        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. A node with <code>Policy(on_failure="skip")</code> is the exception: its failed call is left out, the run goes on, and <code>run.failed_calls</code> has the problem. Any other failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
+        <p class="muted">The first call that fails, and isn't retried, ends the run as <code>failed</code>. Its <a href="problems.html">problem</a> is <code>run.cause</code>. A node with <code>Policy(on_failure="skip")</code> is the exception: its failed call is skipped, the run goes on, and <code>run.failed_calls</code> has the problem. Any other failed call stores nothing, so the next <code>resume()</code> makes it again. If the run's <code>cancel</code> was set by then, the run ends <code>cancelled</code> instead, and nothing resumes it. A call past its <code>attempt_timeout</code> is a failure like any other. A node may stop a slow call by raising when it sees the cancel.</p>
       </div>
       <p class="muted">The third line of <code>parse</code> was never called. With <code>parse</code>'s default policy its calls go in item order on one thread, and the failure of item 1 stopped the run before item 2.</p>
     </div>
