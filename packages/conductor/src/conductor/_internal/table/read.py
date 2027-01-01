@@ -859,9 +859,10 @@ def _table_schemas(
         return from_cells((name, [one.get(name) for one in rows]) for name in names), {}
 
     def from_cells(cells: Iterable[tuple[str, list[Any]]]) -> pl.DataFrame:
-        return _frame_of(
+        frame = _frame_of(
             column_of(name, values, cell_types.get(name, cell_type(Any))) for name, values in cells
         )
+        return as_saved(frame, typed)
 
     def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
         # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
@@ -940,6 +941,12 @@ def _table_schemas(
         )
 
     def from_frame(
+        frame: pl.DataFrame, *, given: bool
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        read, cells = checked_frame(frame, given=given)
+        return as_saved(read, typed), cells
+
+    def checked_frame(
         frame: pl.DataFrame, *, given: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         for name, dtype in frame.schema.items():
@@ -1040,7 +1047,7 @@ def _table_schemas(
         # a frame given alone is held to it by its reader, which sees no frame inside a value
         if (refused := not_finite(read[0])) is not None:
             raise refused
-        return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
+        return frames.read_as(value, Type(source), read[0]), read[1]
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         written = written_form(write)
@@ -1091,7 +1098,7 @@ def _table_schemas(
     no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
-        any_form = core_schema.tagged_union_schema(
+        return core_schema.tagged_union_schema(
             {
                 "frame": core_schema.no_info_plain_validator_function(from_frame_form),
                 "rows": rows_form,
@@ -1103,9 +1110,6 @@ def _table_schemas(
             custom_error_type=no_table.type,
             custom_error_message=no_table.message_template,
             custom_error_context=no_table.context,
-        )
-        return core_schema.no_info_after_validator_function(
-            lambda read: (as_saved(read[0], typed), read[1]), any_form
         )
 
     read_rows = core_schema.no_info_after_validator_function(from_rows, rows)

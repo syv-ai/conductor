@@ -1671,6 +1671,41 @@ def test_a_fault_in_a_tables_json_is_at_its_path_there(
     assert msg in first["msg"]
 
 
+class Stock(TypedDict):
+    region: str
+    count: int
+
+
+@pytest.mark.parametrize(
+    ("table", "loc"),
+    [
+        (
+            {"columns": [_REGION, {"name": "count", "type": "int", "values": [1, 2**70]}]},
+            ["columns", 1],
+        ),
+        (
+            {"columns": [_REGION, {"name": "count", "type": "json", "values": [1, 2**70]}]},
+            ["columns", 1],
+        ),
+        ([{"region": "N", "count": 1}, {"region": "S", "count": 2**70}], ["count"]),
+    ],
+    ids=["columns", "columns, as json", "rows"],
+)
+@pytest.mark.parametrize("hint", [Table[Stock], Table], ids=["with a row type", "bare"])
+@pytest.mark.parametrize("inside", [False, True], ids=["alone", "in a list"])
+def test_a_column_a_saved_run_cant_keep_is_at_its_place_in_the_form_it_was_given_in(
+    table: Any, loc: list[Any], hint: Any, inside: bool
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(list[hint] if inside else hint, [table] if inside else table)
+
+    (problem,) = refused.value.problems
+    (error,) = problem.ctx["errors"]
+    assert error["type"] == "column_not_saved"
+    assert error["loc"] == ([0, *loc] if inside else loc)
+    assert problem.ctx["column"] == "count"
+
+
 def test_what_is_no_table_is_told_the_forms_json_has_for_one():
     with pytest.raises(InvalidCallError) as refused:
         _given_to_a_graph(Table[Sale], {"region": ["N"]})
