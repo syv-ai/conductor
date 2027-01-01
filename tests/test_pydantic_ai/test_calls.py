@@ -1,12 +1,12 @@
 """How a call of a node's tool ends, and what the model is told of it."""
 
 import asyncio
-import threading
 import time
 from asyncio import CancelledError, Event
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from threading import Lock
 from typing import Annotated, Any, cast
 
 import pytest
@@ -244,7 +244,7 @@ def test_deps_of_another_class_are_the_hosts_mistake_and_not_the_models(deps: An
 @pytest.mark.parametrize("concurrency", [1, 2])
 def test_a_nodes_concurrency_holds_across_the_calls_of_one_response(concurrency: int) -> None:
     registry = NodeRegistry()
-    lock = threading.Lock()
+    lock = Lock()
     going = most = 0
 
     @contextmanager

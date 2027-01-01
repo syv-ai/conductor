@@ -20,7 +20,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from conductor._internal.base import with_arguments, with_keys
 from conductor._internal.port import Port, PortDescription
-from conductor._internal.types import Type
+from conductor._internal.types import Type, words_of_choices
 
 if TYPE_CHECKING:
     from .type import Graph
@@ -31,7 +31,9 @@ class GraphSchemas:
     """One JSON schema of a graph's inputs, and one of its outputs (``graph.schemas``).
 
     Each is the schema of a JSON object with a property per port of ``graph.inputs`` or ``graph.outputs``, in the
-    same order. A property says what the port's ``json_schema`` says. Its ``title``, ``description`` and ``default`` are the port's, where it has them. The
+    same order. A property says what the port's ``json_schema`` says. Its ``title``, ``description`` and ``default`` are the port's, where it has them.
+    A ``description`` also says what each choice means that has a title or a description, at any depth:
+    ``pg: Postgres - One server, SQL``. The
     ``$defs`` are at the root, and a class that several ports use is one definition.
 
     Each call returns a new ``dict``, which the caller may change. No node is called, and the graph may have problems:
@@ -82,10 +84,13 @@ def _object_schema(
     # them use is one definition, and two classes that share a name get longer ones. The names of the ports stay out
     # of it, since pydantic would take one like "$ref" for a keyword.
     hints = tuple(_hint(value_type, mode) for value_type in types)
-    together = Type(with_arguments(tuple, hints)).json_schema(mode)
+    together = Type(with_arguments(tuple, hints)).worded_json_schema(mode)
     properties = {}
     for (name, port), written in zip(ports.items(), together.get("prefixItems", []), strict=True):
-        texts = {"title": port.title, "description": port.description}
+        written = _in_the_ports_words(written, port)
+        words = written.get("description") if "enum" in written else None
+        said = "\n".join(text for text in (port.description, words) if text)
+        texts = {"title": port.title, "description": said or None}
         beside: dict[str, Any] = {key: text for key, text in texts.items() if text is not None}
         if port.default is not MISSING:
             beside["default"] = port.default
@@ -98,6 +103,19 @@ def _object_schema(
         schema["$defs"] = together["$defs"]
     # the types and the descriptions keep parts of it, and the caller may change what it gets
     return deepcopy(schema)
+
+
+def _in_the_ports_words(written: dict[str, Any], port: PortDescription) -> dict[str, Any]:
+    """Returns ``written`` with what the port's own choices mean as the port says it, which a registry may translate.
+
+    The choices of a ``Series`` are those of its items.
+    """
+    words = words_of_choices(port.choices or ())
+    if words and "enum" in written:
+        return {**written, "description": words}
+    if words and isinstance(items := written.get("items"), dict):
+        return {**written, "items": _in_the_ports_words(items, port)}
+    return written
 
 
 def type_written(port: Port, may_be_none: Sequence[bool]) -> Type:

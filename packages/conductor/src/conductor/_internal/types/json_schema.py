@@ -11,7 +11,7 @@ A program that doesn't know the key ignores it, as JSON Schema asks of every key
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from re import ASCII, DOTALL, IGNORECASE, MULTILINE, VERBOSE, Pattern
 from typing import Any
@@ -33,6 +33,9 @@ from conductor._internal.base import (
     with_keys,
     without_guessed_key,
 )
+
+from .choice import Choice
+from .param import CHOICES
 
 #: The key of a JSON schema that has the limits JSON Schema has no keyword for, by the name each is set with.
 _LIMITS_KEY = "x-limits"
@@ -193,6 +196,50 @@ class DescribedJsonSchema(JsonSchemaOfParts):
         written = super().tagged_union_schema(schema)
         told_apart_by = written.get("discriminator", {}).get("propertyName")
         return with_keys(written, {"required": [told_apart_by]} if told_apart_by else {})
+
+
+class WordedJsonSchema(DescribedJsonSchema):
+    """The JSON schema generator of a whole graph's inputs or outputs, which also says what each choice means.
+
+    JSON Schema's ``enum`` has the ids alone. A model or a person who reads the schema and no editor is told the rest
+    in the ``description`` of the part with the choices, a line for each (``words_of_choices``). A class is one
+    definition, so its fields' choices are written once, however many places it is used in.
+    """
+
+    def generate_inner(self, schema: Any) -> JsonSchemaValue:
+        """Returns the schema of one part of a type, with the words of its choices.
+
+        They are put there again on a field around that part, whose own ``description`` replaces the part's.
+        """
+        written = super().generate_inner(schema)
+        words = words_of_choices(_choices(schema, self.mode))
+        said = written.get("description")
+        if not words or "$ref" in written or (said or "").endswith(words):
+            return written
+        return with_keys(written, {"description": f"{said}\n{words}" if said else words})
+
+
+def words_of_choices(choices: Iterable[Choice]) -> str:
+    """Returns a line for each choice that has a title other than its id, or a description.
+
+    It is as ``pg: Postgres - One server, SQL``, without the title or the description where there is none to say.
+    """
+    lines = []
+    for choice in choices:
+        known = str(choice.id)
+        said = [text for text in (choice.title, choice.description) if text and text != known]
+        if said:
+            lines.append(f"{known}: {' - '.join(said)}")
+    return "\n".join(lines)
+
+
+def _choices(schema: Mapping[str, Any], mode: JsonSchemaMode) -> tuple[Choice, ...]:
+    """Returns the choices a ``Param`` gave ``schema``, or the schema it is described by (``_described_by``)."""
+    if (kept := schema.get("metadata", {}).get(CHOICES)) is not None:
+        read: tuple[Choice, ...] = kept[1]
+        return read
+    inner = _described_by(schema, mode)
+    return () if inner is None or "ref" in inner else _choices(inner, mode)
 
 
 def _flags(pattern: str | Pattern[str] | None) -> str:

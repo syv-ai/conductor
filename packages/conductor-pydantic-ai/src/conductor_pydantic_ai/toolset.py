@@ -7,17 +7,15 @@ arguments, runs the node under its ``Policy``, and can wait for a person.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import aclosing
 from typing import Any, overload
 
 from conductor import (
-    Choice,
     Graph,
     InvalidCallError,
     NodeDescription,
     NodeRegistry,
-    PortDescription,
     Run,
     make_graph,
 )
@@ -210,38 +208,15 @@ async def _run(
 def _schema_of(graph: Graph[Any], names: Mapping[str, str]) -> dict[str, Any]:
     """Returns the JSON schema of the tool's arguments.
 
-    What a person is shown of an input beside its type goes in its description: the input's title, or its own name,
-    where that isn't what the model knows it by, and what there is to say of each choice. Pydantic AI leaves a schema's ``title`` out for some providers.
+    An input's title, or its own name where that isn't what the model knows it by, goes first in its description.
+    Pydantic AI leaves a schema's ``title`` out for some providers.
     """
     schema = graph.schemas.inputs_schema()
     for argument, port in graph.inputs.items():
-        shown = port.title or names[argument]
-        described = _lines(
-            shown if shown != argument else None,
-            port.description,
-            *_choice_lines(port),
-        )
-        if described is not None:
-            schema["properties"][argument]["description"] = described
+        shown, written = port.title or names[argument], schema["properties"][argument]
+        if shown != argument:
+            written["description"] = _lines(shown, written.get("description"))
     return schema
-
-
-def _choice_lines(port: PortDescription) -> Iterator[str]:
-    """Gives a line for each choice there is something to say of, in the port and in the parts of its value.
-
-    The choice of a part has the part's name in front, as ``kind: pg: Postgres`` has for the field ``kind`` of a model.
-    """
-    yield from filter(None, map(_choice_line, port.choices or ()))
-    for part in (*(port.fields or ()), *(port.one_of or ())):
-        yield from (f"{part.name}: {line}" for line in _choice_lines(part))
-
-
-def _choice_line(choice: Choice) -> str | None:
-    """Returns what there is to say of a choice beside its id, as ``pg: Postgres - One server, SQL``, or ``None``."""
-    known = str(choice.id)
-    title = choice.title if choice.title != known else None
-    said = " - ".join(text for text in (title, choice.description) if text is not None)
-    return f"{known}: {said}" if said else None
 
 
 def _lines(*texts: str | None) -> str | None:

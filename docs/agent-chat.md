@@ -1,13 +1,13 @@
 # A chat with an agent over HTTP
 
-This is a whole chat with a [Pydantic AI agent whose tools are nodes](agents.md), on two routes. One takes a prompt, and the other a person's answer to what a node asks. Everything between two requests is JSON, so any process can take the next one. A scripted model stands in for a real one.
+This is a whole chat with a [Pydantic AI agent whose tools are nodes](agents.md), on two routes. One has the agent go on, from a prompt or from the answers it waited for. The other takes a person's answer to what a node asks. Everything between two requests is JSON, so any process can take the next one. A scripted model stands in for a real one.
 
 `refund` pays once a person has approved, and no answer may pay twice. The host sees to that in this way:
 
 - **It checks first, and then takes the chat.** A request that is refused has done nothing. Of two clicks at once, one takes the chat and the other is refused.
 - **Once a chat is taken, only a save gives it back.** An error never does, whatever raised it.
 - **One request answers one call, and its run is saved as soon as it has gone on.** Conductor refuses an answer to a question that is no longer open. So what is saved is never done again.
-- **The agent goes on once no question is open.** It is told of every call then.
+- **An answer only runs its call.** It doesn't wait for the model. Once no question is open, the client sends a prompt without `text`, and the agent is told of every call.
 
 ```python
 from dataclasses import dataclass
@@ -143,7 +143,7 @@ def open_questions(chat: Chat) -> dict[str, list[Waiting]]:
     return {call_id: run.waiting for call_id, run in runs_of(chat).items() if run.waiting}
 
 
-async def go_on(chat_id: str, chat: Chat, prompt: str | None = None) -> Reply:
+async def go_on(chat_id: str, chat: Chat, prompt: str | None) -> Reply:
     """Calls the agent, with the result of each call that asked, and saves the chat as it leaves it."""
     requests = REQUESTS.validate_json(chat.requests)
     told: dict[str, Any] = {call_id: tool_result(run) for call_id, run in runs_of(chat).items()}
@@ -172,7 +172,7 @@ def caller() -> str:
 
 
 class Prompt(BaseModel):
-    text: str
+    text: str | None = None  # nothing, to have the agent go on once its questions are answered
 
 
 class Answers(BaseModel):
@@ -184,6 +184,8 @@ async def say(chat_id: str, prompt: Prompt, user: Annotated[str, Depends(caller)
     chat = read(chat_id) or Chat(user=user)
     if open_questions(chat):
         raise HTTPException(409, "A question waits for an answer first.")
+    if prompt.text is None and not runs_of(chat):
+        raise HTTPException(409, "There is nothing to go on with.")
     take(chat_id, chat)
     return await go_on(chat_id, chat, prompt.text)
 
@@ -199,11 +201,8 @@ async def answer(chat_id: str, call_id: str, body: Answers) -> Reply:
     requests = REQUESTS.validate_json(chat.requests)
     requests.metadata[call_id]["run"] = run.to_json()
     chat.requests = REQUESTS.dump_json(requests).decode()
-    if questions := open_questions(chat):
-        save(chat_id, chat, taken=False)
-        return Reply(questions=questions)
-    save(chat_id, chat, taken=True)
-    return await go_on(chat_id, chat)
+    save(chat_id, chat, taken=False)
+    return Reply(questions=open_questions(chat))
 
 
 app = FastAPI()
@@ -220,15 +219,17 @@ wrong = client.post("/chats/c1/calls/call-1", json={"answers": {question["id"]: 
 print(wrong.status_code)  # 422
 
 right = {"answers": {question["id"]: True}}
-print(client.post("/chats/c1/calls/call-1", json=right).json()["text"])  # {'result': 'paid 50'}
-print(client.post("/chats/c1/calls/call-1", json=right).status_code)  # 404
+print(client.post("/chats/c1/calls/call-1", json=right).json()["questions"])  # {}
+print(client.post("/chats/c1/calls/call-1", json=right).status_code)  # 422
+print(client.post("/chats/c1", json={}).json()["text"])  # {'result': 'paid 50'}
 print(payments)  # ['50 for A1, by ida']
 ```
 
 **If the model can't be reached, or the process dies, the chat stays taken.** What was done since the last save isn't known, so look before you set `taken` back to false:
 
-- **On a prompt,** nothing is saved. The client sends the prompt again, and the agent may call again what it had called.
-- **After an answer was saved,** the client sends any prompt, and the agent is told what came of the run along with it.
+- **While the agent went on,** nothing of it is saved. The client sends the same prompt again, and the agent may call again what it had called. What an answer ran is saved, and isn't run again.
 - **While a run went on,** it may have paid without being saved. Its question is still open, and the same answer pays again. So look in the bank first, or have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once).
+
+**A chat that is busy refuses an answer too,** with a 409 and nothing done: when two people answer two calls at once, or while the agent writes. The client then sends the same answer again.
 
 **This chat answers the questions of nodes alone.** An agent with other calls that wait, such as one for [approval](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) or the `AskUser` of pydantic-ai-harness, can't go on here. Show those to a person too, and give `build_results` an answer to each.

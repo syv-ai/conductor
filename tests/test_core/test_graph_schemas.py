@@ -7,11 +7,12 @@ does, by a JSON Schema validator, and held against what ``graph.with_inputs`` ta
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
 from conductor import (
     SKIPPED,
+    Choice,
     Graph,
     InvalidCallError,
     NodeRegistry,
@@ -22,7 +23,7 @@ from conductor import (
     make_graph,
 )
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel, WithJsonSchema
+from pydantic import BaseModel, Field, WithJsonSchema
 from pydantic_core import core_schema
 
 
@@ -380,3 +381,38 @@ def test_a_definition_a_host_wrote_that_leads_back_to_itself_stays():
     schema = _graph_of(halve).schemas.inputs_schema()
     assert schema["properties"] == {"number": {"$ref": "#/$defs/Loop"}}
     assert schema["$defs"] == own["$defs"]
+
+
+_KINDS = [Choice("pg", "Postgres", "One server, SQL"), Choice("lite", "lite")]
+_Kind = Annotated[str, Param(choices=_KINDS)]
+_WORDS = "pg: Postgres - One server, SQL"
+
+
+class _Store(BaseModel):
+    kind: _Kind
+    described: Annotated[_Kind, Field(description="The spare one.")] = "pg"
+    inner: "_Store | None" = None
+
+
+class _Row(TypedDict):
+    kind: _Kind
+
+
+def test_a_choices_words_are_beside_its_enum_at_any_depth_and_once_for_a_class() -> None:
+    def save(
+        own: _Kind, one: _Store, many: list[_Store], by_name: dict[str, _Kind], rows: Table[_Row]
+    ) -> _Store:
+        return one
+
+    graph = _graph_of(save)
+    schema = graph.schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == _WORDS
+    assert schema["properties"]["by_name"]["additionalProperties"]["description"] == _WORDS
+    store = schema["$defs"]["_Store"]["properties"]
+    assert store["kind"]["description"] == _WORDS
+    assert store["described"]["description"] == f"The spare one.\n{_WORDS}"
+    as_rows, as_columns = schema["properties"]["rows"]["anyOf"]
+    assert json.dumps(as_rows).count(_WORDS) == json.dumps(as_columns).count(_WORDS) == 1
+    assert json.dumps(schema["$defs"]).count(_WORDS) == 2
+    assert _WORDS in json.dumps(graph.schemas.outputs_schema())
+    assert _WORDS not in json.dumps([port.json_schema for port in graph.inputs.values()])

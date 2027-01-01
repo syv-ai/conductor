@@ -48,7 +48,7 @@ def chatting(host: ModuleType, *calls: Call, toolset: Any = None) -> Iterator[As
         )
 
 
-async def say(client: AsyncClient, text: str = "Refund it.") -> Response:
+async def say(client: AsyncClient, text: str | None = "Refund it.") -> Response:
     return await client.post("/chats/c", json={"text": text})
 
 
@@ -102,7 +102,9 @@ async def test_an_answer_pays_once_and_the_agent_goes_on(host: ModuleType) -> No
     with chatting(host, REFUND) as client:
         [(call, question)] = (await ask(client)).items()
         assert host.payments == []
-        last = await answer(client, call, question)
+        assert (await answer(client, call, question)).json() == {"text": None, "questions": {}}
+        assert (await answer(client, call, question)).status_code == 422
+        last = await say(client, None)
         assert (last.status_code, last.json()["text"]) == (200, "done")
         assert (await answer(client, call, question)).status_code == 404
     assert len(host.payments) == 1
@@ -137,7 +139,8 @@ async def test_each_answer_pays_its_own_call_and_the_agent_waits_for_the_last(
         assert len(host.payments) == 1
 
         assert (await answer(client, *first)).status_code == 422
-        assert (await answer(client, *second)).json()["text"] == "done"
+        assert open_questions(await answer(client, *second)) == {}
+        assert (await say(client, None)).json()["text"] == "done"
     assert len(host.payments) == 2
 
 
@@ -171,7 +174,8 @@ async def test_a_call_that_is_done_waits_for_one_that_asks_again(host: ModuleTyp
         [(call, question)] = open_questions(again).items()
         assert call == second[0]
 
-        last = await answer(client, call, question, "thanks")
+        assert open_questions(await answer(client, call, question, "thanks")) == {}
+        last = await say(client, None)
         assert (last.status_code, last.json()["text"]) == (200, "done")
     assert len(host.payments) == 2
 
@@ -192,10 +196,19 @@ async def test_a_client_is_sent_the_questions_of_nodes_alone(host: ModuleType) -
 async def test_a_prompt_while_a_question_is_open_is_refused(host: ModuleType) -> None:
     with chatting(host, REFUND) as client:
         [(call, question)] = (await ask(client)).items()
-        assert (await say(client, "Well?")).status_code == 409
+        for text in ("Well?", None):
+            assert (await say(client, text)).status_code == 409
         assert (await answer(client, call, question)).status_code == 200
         assert (await say(client, "Thanks.")).status_code == 200
     assert len(host.payments) == 1
+
+
+async def test_a_chat_with_nothing_to_go_on_with_is_refused_and_not_taken(host: ModuleType) -> None:
+    with chatting(host) as client:
+        assert (await say(client, None)).status_code == 409
+        assert (await say(client, "Hi.")).status_code == 200
+        assert (await say(client, None)).status_code == 409
+        assert (await say(client, "Hi.")).status_code == 200
 
 
 async def test_an_answer_to_a_chat_there_is_none_of_is_refused(host: ModuleType) -> None:
@@ -257,21 +270,30 @@ async def test_a_prompt_the_model_could_not_be_reached_for_is_sent_again(host: M
     assert len(host.payments) == 1
 
 
-async def test_the_next_prompt_tells_the_agent_of_a_payment_it_could_not_be_told_of(
-    host: ModuleType,
+@pytest.mark.parametrize("text", [None, "Well?"])
+async def test_a_model_that_is_down_after_an_answer_is_told_of_it_later_and_nothing_is_paid_again(
+    host: ModuleType, text: str | None
 ) -> None:
     with chatting(host, REFUND) as client:
         [(call, question)] = (await ask(client)).items()
         with model_down(host):
-            assert (await answer(client, call, question)).status_code == 500
-        assert (await say(client, "Well?")).status_code == 409
+            assert (await answer(client, call, question)).status_code == 200
+            assert (await say(client, None)).status_code == 500
 
         give_back(host)
-        assert (await answer(client, call, question)).status_code == 422
-        last = await say(client, "Well?")
+        last = await say(client, text)
         assert (last.status_code, last.json()["text"]) == (200, "done")
     assert "paid 70" in host.read("c").messages
     assert len(host.payments) == 1
+
+
+async def test_an_answer_refused_by_a_busy_chat_is_sent_again(host: ModuleType) -> None:
+    with chatting(host, REFUND, REFUND) as client:
+        first, second = (await ask(client)).items()
+        both = await asyncio.gather(answer(client, *first), answer(client, *second))
+        assert [each.status_code for each in both] == [200, 409]
+        assert (await answer(client, *second)).status_code == 200
+    assert len(host.payments) == 2
 
 
 async def test_a_run_that_paid_and_was_not_saved_still_has_its_question_open(
