@@ -797,7 +797,7 @@ except InvalidCallError as refused:
         print(problem.msg)
     # That isn't a valid answer to 'approved': Input should be a valid boolean.
     # That isn't a valid answer to 'owner': the value is not "ida" or "bo".
-    # The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or remove 'colour' from the answer.
+    # The call asks no question 'colour'. Use the name of a question it asks, or remove 'colour' from the answer.
 ```
 
 An `Ask` whose prompt isn't text, or whose choices or default don't fit, fails the node the same way, with one [`invalid_ask`](problems.md#invalid_ask) that lists every fault.

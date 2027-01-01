@@ -44,9 +44,10 @@ the run isn't in the JSON. The rules are in the reference: ``python -m conductor
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Generic, Literal
 
 from pydantic import AwareDatetime, ConfigDict, Field, PrivateAttr, SerializeAsAny
+from typing_extensions import TypeVar
 
 from conductor._internal.base import ConductorModel, Loc
 from conductor._internal.problem import Problem
@@ -57,6 +58,9 @@ from .waiting import Waiting
 
 if TYPE_CHECKING:
     from . import Run
+
+#: The type of what a node emits: whatever it is, for a ``NodeEmitted`` that names none.
+E = TypeVar("E", default=object)
 
 
 class EventBase(ConductorModel):
@@ -130,7 +134,7 @@ class NodeStart(_NodeEvent):
     type: Literal["node_start"] = "node_start"
 
 
-class NodeEmitted[E](_NodeEvent):
+class NodeEmitted(_NodeEvent, Generic[E]):
     """A value a node handed to ``emit`` while one of its calls ran, such as a page it has read.
 
     The host chooses what a node emits, and declares its type once: ``NodeRegistry(event_type=PageRead)``. A node
@@ -391,27 +395,31 @@ class RunCheckpoint(_EventWithRun):
     type: Literal["run_checkpoint"] = "run_checkpoint"
 
 
-# Any event ``run.stream()`` gives, with ``E`` the type of what a node emits (``NodeEmitted``). The events are told
-# apart by their ``type`` field, so ``TypeAdapter(EventOf[PageRead])`` can load any of them back from JSON, with each
-# emitted value as a ``PageRead``. A ``NodeEmitted`` a stream gives holds the node's value as it is, whatever ``E`` a
-# reader names, so it is written as its own class says (``SerializeAsAny``), with no warning from pydantic.
-type EventOf[E] = Annotated[
+# The events that are the same whatever a node emits.
+_EventOfAnyGraph = (
     RunStart
     | NodeStart
-    | SerializeAsAny[NodeEmitted[E]]
     | NodeProgress
     | NodeComplete
     | NodeFailed
     | NodeRetry
     | NodeWaiting
     | RunCheckpoint
-    | RunEnd,
-    Field(discriminator="type"),
+    | RunEnd
+)
+
+# Any event ``run.stream()`` gives, with ``T`` the type of what a node emits (``NodeEmitted``). The events are told
+# apart by their ``type`` field, so ``TypeAdapter(EventOf[PageRead])`` can load any of them back from JSON, with each
+# emitted value as a ``PageRead``. A ``NodeEmitted`` a stream gives holds the node's value as it is, whatever ``T`` a
+# reader names, so it is written as its own class says (``SerializeAsAny``), with no warning from pydantic.
+type EventOf[T] = Annotated[
+    _EventOfAnyGraph | SerializeAsAny[NodeEmitted[T]], Field(discriminator="type")
 ]
 
 # Any event, with what a node emits as whatever it is: the host's own value in a stream, plain JSON when read back
 # with ``TypeAdapter(Event)``, which knows no host's types. It is ``object``, not ``Any``, so a type checker makes a
 # host narrow it, with ``isinstance(event.event, PageRead)``. It is a ``type`` statement so that a JSON schema that
 # uses it gives it a name: a model with a field ``event: Event`` gets ``{"$ref": "#/$defs/Event"}``, and FastAPI
-# lists it as the component ``Event``.
-type Event = EventOf[object]
+# lists it as the component ``Event``. Pydantic names a generic model's schema by its class and its type, so this
+# has the bare ``NodeEmitted``, where ``EventOf[object]`` would be listed with a ``NodeEmitted_object_``.
+type Event = Annotated[_EventOfAnyGraph | SerializeAsAny[NodeEmitted], Field(discriminator="type")]

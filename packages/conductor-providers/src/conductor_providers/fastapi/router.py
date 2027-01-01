@@ -4,7 +4,6 @@ Each route reads its request, calls one method of the worker and answers with wh
 real work: it keeps runs in the store, resumes them, and takes over the runs of a worker that died.
 """
 
-import asyncio
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Coroutine
 from operator import attrgetter
 from typing import Annotated, Any
@@ -17,7 +16,9 @@ from conductor import (
     ProblemKind,
     RegistryDescription,
     RunProgress,
+    read_json,
 )
+from conductor.events import Event
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -28,9 +29,9 @@ from conductor_providers.fastapi.bodies import (
     Answers,
     Cancel,
     Decline,
+    Refusal,
     Resume,
     StartRun,
-    declared,
 )
 from conductor_providers.problems import new_item_limit_not_taken, unknown_run
 from conductor_providers.state import RunView
@@ -44,36 +45,15 @@ STATUS: dict[str, int] = {
     new_item_limit_not_taken.type: 409,
 }
 
-#: A refusal's body: FastAPI's own ``HTTPValidationError``, the shape of a 422, which a conductor ``Problem`` fits, so
-#: a client reads every refusal one way.
-_REFUSED: dict[str, Any] = {
-    "content": {
-        "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
-    }
-}
-
 
 def _refusals(*kinds: ProblemKind) -> dict[int | str, dict[str, Any]]:
     """The ``responses`` a route declares for the worker's own problems it can refuse with, each at the status
     ``STATUS`` gives it: ``_refusals(unknown_run, new_item_limit_not_taken)`` declares a 404 and a 409.
 
-    The 422 for what conductor or FastAPI refuses is declared where a route's input is: FastAPI declares it for every
-    parameter it reads, and ``_body`` for a body read as text.
-
     Args:
         kinds: The worker's own kinds of problem the route can refuse with.
     """
-    return {STATUS[kind.type]: _REFUSED for kind in kinds}
-
-
-def _body(schema: dict[str, Any]) -> dict[str, Any]:
-    """The ``openapi_extra`` of a route that reads its body as text: a JSON body of ``schema``, and the 422 a body
-    conductor refuses is answered with, which FastAPI doesn't declare for a body it doesn't read."""
-    return {
-        "requestBody": {"required": True, "content": {"application/json": {"schema": schema}}},
-        # FastAPI's own words for the 422 it declares for a parameter, so every 422 reads alike
-        "responses": {"422": {"description": "Validation Error", **_REFUSED}},
-    }
+    return {STATUS[kind.type]: {"model": Refusal} for kind in kinds}
 
 
 def _part_of(request: Request, loc: tuple[str | int, ...]) -> str:
@@ -83,6 +63,44 @@ def _part_of(request: Request, loc: tuple[str | int, ...]) -> str:
     if argument in request.path_params:
         return "path"
     return "query" if argument in request.query_params else "body"
+
+
+def _refusal(request: Request, refused: InvalidCallError) -> HTTPException:
+    """The answer to a call conductor refused: its problems, each at its place in ``request``, at the status of the
+    first one's type."""
+    detail = [
+        problem.model_copy(
+            update={"loc": (_part_of(request, problem.loc), *problem.loc)}
+        ).model_dump(mode="json")
+        for problem in refused.problems
+    ]
+    return HTTPException(STATUS.get(refused.problems[0].type, 422), detail)
+
+
+class _Request(Request):
+    """A request whose JSON body is read by conductor's ``read_json``, so a key written twice is refused."""
+
+    async def json(self) -> Any:
+        """The body as plain data.
+
+        Raises:
+            HTTPException: It isn't JSON, or writes a key twice. FastAPI answers any other error raised here with a
+                400 that doesn't say what is wrong.
+        """
+        try:
+            return read_json(await self.body())
+        except InvalidCallError as refused:
+            raise _refusal(self, refused) from None
+
+
+class _EventStream(EventSourceResponse):
+    """The events route's response class: a stream of server-sent events, whose refusals are JSON.
+
+    FastAPI lists what a route refuses with under its response class's media type. The stream itself it always sends
+    and lists as ``text/event-stream``.
+    """
+
+    media_type = "application/json"
 
 
 class RefusalRoute(APIRoute):
@@ -101,6 +119,11 @@ class RefusalRoute(APIRoute):
     ``input`` pydantic keeps the refused value in: a refusal never quotes what the request sent
     (``python -m conductor.about errors``).
 
+    A JSON body is read by conductor's ``read_json``. So a body that writes a key twice, such as a graph record with
+    two nodes of one id, is refused as ``repeated_key``, where Python's own reader drops the first.
+
+    On the OpenAPI page, each route has a 422 with a list of ``Problem`` as its ``detail``.
+
     A ``RunError``, as when a route reads the outputs of a run whose node failed, is no refusal: it is a 500, as any
     other error of the server.
 
@@ -108,12 +131,25 @@ class RefusalRoute(APIRoute):
     route that calls the ``Worker`` or conductor needs no ``try`` of its own.
     """
 
+    def __init__(
+        self,
+        path: str,
+        endpoint: Callable[..., Any],
+        *,
+        responses: dict[int | str, dict[str, Any]] | None = None,
+        **options: Any,
+    ) -> None:
+        declared = dict(responses or {})
+        # the description is FastAPI's own for a 422
+        declared.setdefault(422, {"model": Refusal, "description": "Validation Error"})
+        super().__init__(path, endpoint, responses=declared, **options)
+
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
         async def handled(request: Request) -> Response:
             try:
-                return await handler(request)
+                return await handler(_Request(request.scope, request.receive))
             except RequestValidationError as refused:
                 errors = [
                     {key: value for key, value in error.items() if key != "input"}
@@ -121,14 +157,7 @@ class RefusalRoute(APIRoute):
                 ]
                 raise RequestValidationError(errors) from None
             except InvalidCallError as refused:
-                status = STATUS.get(refused.problems[0].type, 422)
-                detail = [
-                    problem.model_copy(
-                        update={"loc": (_part_of(request, problem.loc), *problem.loc)}
-                    ).model_dump(mode="json")
-                    for problem in refused.problems
-                ]
-                raise HTTPException(status, detail) from None
+                raise _refusal(request, refused) from None
 
         return handled
 
@@ -164,15 +193,21 @@ def run_router(
         generate_unique_id_function=attrgetter("name"),
         route_class=RefusalRoute,
     )
-    start_body = _body(declared(StartRun))
 
     async def followed(
+        response: Response,
         run_id: str,
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
         last_event_id: Annotated[int, Header()] = -1,
-    ) -> AsyncIterator[tuple[int, str]]:
-        """The run's events, checked before the stream starts, so a run the request may not see is a 404."""
-        return await worker.events(run_id, last_event_id, allows=allows)
+    ) -> AsyncIterator[tuple[int, str]] | None:
+        """The run's events, checked before the stream starts, so a run the request may not see is a 404.
+
+        A browser opens a stream that ended again, until it gets a 204, which a run with no more events to come is.
+        """
+        events = await worker.events(run_id, last_event_id, allows=allows)
+        if events is None:
+            response.status_code = 204
+        return events
 
     # a plain def, so FastAPI calls it on a thread, and nodes_for may read a database
     @router.get("/nodes")
@@ -180,43 +215,36 @@ def run_router(
         """The nodes this request may use, as an editor's palette reads them."""
         return worker.nodes_for(requester).describe()
 
-    @router.post("/compile", openapi_extra=_body(declared(GraphRecord)))
-    async def compile_graph(
-        request: Request, requester: Annotated[M, Depends(metadata)]
+    @router.post("/compile")
+    def compile_graph(
+        record: GraphRecord, requester: Annotated[M, Depends(metadata)]
     ) -> GraphDescription:
         """Compile the graph record and describe the result: each node's inputs and outputs, how often it is called,
         and every problem. Nothing is run or stored."""
-        body = await request.body()
-        return await asyncio.to_thread(
-            lambda: Graph.compile(body, worker.nodes_for(requester)).describe()
-        )
+        return Graph.compile(record, worker.nodes_for(requester)).describe()
 
-    @router.post(
-        "/runs", status_code=202, openapi_extra=start_body, responses=_refusals(unknown_run)
-    )
+    @router.post("/runs", status_code=202, responses=_refusals(unknown_run))
     async def start_run(
-        request: Request,
+        body: StartRun,
         requester: Annotated[M, Depends(metadata)],
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
     ) -> RunView:
         """Start a run of any graph. This is an author's route, so guard it with a dependency of your own."""
-        sent = StartRun.read(await request.body())
         return await worker.create(
-            sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows
+            body.graph, body.inputs, requester, previous=body.previous, allows=allows
         )
 
-    @router.post("/estimate", openapi_extra=start_body, responses=_refusals(unknown_run))
+    @router.post("/estimate", responses=_refusals(unknown_run))
     async def estimate_run(
-        request: Request,
+        body: StartRun,
         requester: Annotated[M, Depends(metadata)],
         allows: Annotated[Callable[[M], bool], Depends(run_filter)],
     ) -> RunProgress:
         """How many calls the run ``POST /runs`` would start will make: the nodes whose ``Policy`` says
         ``costs_nothing`` are called, and nothing is stored. A node's ``total`` is ``null`` where it depends on a
         call that costs something."""
-        sent = StartRun.read(await request.body())
         return await worker.estimate(
-            sent.graph, sent.inputs, requester, previous=sent.previous, allows=allows
+            body.graph, body.inputs, requester, previous=body.previous, allows=allows
         )
 
     @router.get("/runs/{run_id}", responses=_refusals(unknown_run))
@@ -229,16 +257,22 @@ def run_router(
 
     @router.get(
         "/runs/{run_id}/events",
-        response_class=EventSourceResponse,
-        responses=_refusals(unknown_run),
+        response_class=_EventStream,
+        responses={
+            204: {"description": "The run ended for good, and no event is left"},
+            **_refusals(unknown_run),
+        },
     )
     async def follow_run(
-        events: Annotated[AsyncIterator[tuple[int, str]], Depends(followed)],
-    ) -> AsyncIterable[ServerSentEvent]:
+        events: Annotated[AsyncIterator[tuple[int, str]] | None, Depends(followed)],
+    ) -> AsyncIterable[Event]:
         """The run's events, from whichever worker runs it, until it stops running. ``Last-Event-ID`` goes on after
-        a reconnect."""
+        a reconnect, and a 204 ends the reconnecting once the run has ended for good."""
+        if events is None:
+            return
         async for number, body in events:
-            yield ServerSentEvent(raw_data=body, id=str(number))
+            # FastAPI sends a ServerSentEvent as it is, and lists the type above on the OpenAPI page as its data
+            yield ServerSentEvent(raw_data=body, id=str(number))  # type: ignore[misc]
 
     @router.post("/runs/{run_id}/answers", status_code=202, responses=_refusals(unknown_run))
     async def answer_run(

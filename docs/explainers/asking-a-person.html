@@ -1028,7 +1028,7 @@ invalid_answer_to_question ('answers', 'close', 'hours')
   That isn't a valid answer to 'hours': Input should be a valid number.
   ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}
 unknown_question ('answers', 'close', 'colour')
-  The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or remove 'colour' from the answer.
+  The call asks no question 'colour'. Use the name of a question it asks, or remove 'colour' from the answer.
   ctx: {'waiting_id': 'close', 'question': 'colour'}</pre><p class="small">Every fault comes back at once, and nothing is answered.</p></template>
   <template class="answer" id="answer-5" data-answer='"fixed"' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", "fixed"))</pre><pre class="out">invalid_answer ('answers', 'close')
   That isn't a valid answer: Input should be a valid dictionary.
@@ -1178,7 +1178,7 @@ not_waiting ('answers', 'nope')
   No question waits under the id 'nope'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'nope', 'status': 'waiting'}</pre></template>
   <template id="id-case-4"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@0~0451ee1e": True, "approve@0": False}))</pre><pre class="out" data-slot="out">answer_given_twice ('answers', 'approve@0')
-  The call 'approve@0' names is answered twice in one run.with_answers. Give it one answer.
+  The call 'approve@0' names is answered twice. Give it one answer.
   ctx: {'waiting_id': 'approve@0'}</pre></template>
   <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.with_answers("approve@0~0451ee1e", True).resume_sync()
 refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">not_waiting ('answers', 'approve@0~0451ee1e')
