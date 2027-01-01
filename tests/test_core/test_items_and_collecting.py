@@ -1675,7 +1675,6 @@ def test_describe_writes_how_often_a_node_runs_and_where_an_input_gets_its_value
         "node",
         "version",
         "found",
-        "problems",
         "per_item_of",
         "inputs",
         "outputs",

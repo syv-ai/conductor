@@ -90,10 +90,8 @@ class GraphNodeDescription(ConductorModel):
         node: The id of the node definition it uses, like ``"shout"``.
         version: The version of that definition.
         found: Whether the node compiled. For that, its definition must be found at its version, its hooks
-            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, ``problems`` says why, ``per_item_of`` is
+            must return its inputs and outputs, and a subgraph's own graph must have no problems. When it didn't compile, the graph's ``problems`` say why, ``per_item_of`` is
             ``None``, and ``inputs`` and ``outputs`` are empty.
-        problems: The problems on this node. A node that compiled can have some too. For example, an input that
-            gets no value because of a problem has the source ``missing``.
         per_item_of: The list this node is called once per item of, or ``None`` for a node called once. It's the list
             of the innermost loop the node is in, named as the graph record names one: the ``Source``
             ``{"node": "lines", "output": "result"}`` for an output, and ``{"graph_input": "texts"}`` for a graph input.
@@ -112,7 +110,6 @@ class GraphNodeDescription(ConductorModel):
     node: str
     version: int
     found: bool
-    problems: list[Problem]
     per_item_of: SeriesPlace | None = None
     inputs: dict[Name, NodeInputDescription] = {}
     outputs: dict[Name, PortDescription] = {}
@@ -127,7 +124,8 @@ class GraphDescription(ConductorModel):
         inputs: The graph inputs, by name. Each is the port a caller gives a value for. Its ``default`` is the
             record's default, as JSON, and it's ``required`` when the record gives none.
         outputs: The graph outputs, by name, in the order of ``graph.outputs``. Each is the port a complete run gives.
-        problems: Every problem of the graph, including those on nodes.
+        problems: Every problem of the graph. Those of a node have a ``loc`` that starts with ``("nodes", node_id)``. A
+            node that compiled can have some too, such as one with an input whose source is ``missing``.
     """
 
     nodes: dict[Name, GraphNodeDescription]

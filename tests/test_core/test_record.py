@@ -1275,7 +1275,6 @@ def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_the_graph
             {"output": "missing", "source": "outputs.nope"},
         ),
     ]
-    assert graph.describe().nodes["outputs"].problems == []
 
 
 # -- a graph written from Python: make_graph -----------------------------------------------

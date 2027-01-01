@@ -144,6 +144,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **A list in a description is an object, as the record writes one (breaking).** `per_item_of` of a node, `source.series` of its inputs and a port's `loops` have `{"node": "lines", "output": "result"}` for a node's output and `{"graph_input": "texts"}` for a graph input, a `Source` and a `GraphInputEntry` in Python. They were texts, `lines.result` and `texts`.
   - A list inside a subgraph node is the new `SubgraphSource`, `{"node": "per-word", "inside": {"node": "split", "output": "result"}}`, where it was `per-word/split.result`. `inside` is the list as the subgraph's own graph names it, so a graph input inside no longer looks like an output of the subgraph node (fix).
   - **What a host changes:** it reads the keys, and no longer splits a text.
+- **A problem is in `graph.describe()` once (breaking).** It is in the description's `problems`, and a node has no `problems` of its own. Those of a node are the ones whose `loc` starts with `["nodes", id]`.
 
 ## [4.7.0]
 

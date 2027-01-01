@@ -574,7 +574,7 @@ def test_a_node_that_uses_a_broken_subgraph_has_one_problem_and_no_ports():
     graph = inside_a_loop_with_problems("broken-inner")
     assert problems(graph) == [("subgraph_has_problems", ("e",))]
     described = graph.describe().nodes["e"]
-    assert not described.found and described.problems == graph.problems
+    assert not described.found
     assert described.inputs == {} and described.outputs == {}
 
 
@@ -691,7 +691,6 @@ def test_a_broken_subgraphs_problems_are_in_its_own_graph_and_one_is_on_each_nod
         ("both", 1, 2),
         ("broken", 1, 2),
     ]
-    assert [p.loc for p in graph.describe().nodes["b"].problems] == [("b",)]
     assert {name: problems(_own_graph(registry, name)) for name in ("both", "left", "broken")} == {
         "both": [("subgraph_has_problems", ("l",)), ("subgraph_has_problems", ("r",))],
         "left": [("subgraph_has_problems", ("x",)), ("subgraph_has_problems", ("y",))],

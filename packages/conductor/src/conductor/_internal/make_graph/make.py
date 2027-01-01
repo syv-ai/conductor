@@ -378,7 +378,8 @@ def _outputs_of(
         record = parts.draft(sources_of, settled)
     except InvalidCallError as refused:
         return names, dict.fromkeys(hooks, refused.problems)
-    nodes = Graph.compile(record, parts.registry).describe().nodes
+    graph = Graph.compile(record, parts.registry)
+    nodes = graph.describe().nodes
     type_unknown = any(
         isinstance(given, SubgraphDefinition) and not nodes[node_id].found
         for node_id, given in parts.given.items()
@@ -387,7 +388,8 @@ def _outputs_of(
     for node_id, hook in hooks.items():
         names[node_id] = tuple(nodes[node_id].outputs)
         if not nodes[node_id].found:
-            unknown[node_id] = _why_no_ports(parts.given[node_id], nodes[node_id].problems)
+            own = [problem for problem in graph.problems if problem.loc[:1] == (node_id,)]
+            unknown[node_id] = _why_no_ports(parts.given[node_id], own)
         if not names[node_id] and hook.reads_types and type_unknown:
             # a hook that failed may have failed for the type or for another reason, so both are told
             unknown.setdefault(node_id, []).append(call_problems.hook_outputs_not_named(node_id))

@@ -2167,7 +2167,7 @@ def _described(
         described.per_item_of,
         {i.port.name: i.source.mode for i in described.inputs.values()},
         list(described.outputs),
-        [p.type for p in described.problems],
+        [p.type for p in graph.problems if node_id in p.loc],
     )
 
 
@@ -2613,8 +2613,8 @@ def test_subgraphs_nested_forty_deep_run_as_the_one_function_node_inside_them():
     assert Graph.compile(record, registry).run_sync({"text": "z"}).outputs == {"result": "Z"}
 
 
-def test_describe_lists_each_nodes_problems_on_it():
-    described = Graph.compile(
+def test_describe_lists_the_graphs_problems_once_and_says_which_node_did_not_compile():
+    graph = Graph.compile(
         {
             "inputs": {"text": {}},
             "nodes": {
@@ -2624,11 +2624,15 @@ def test_describe_lists_each_nodes_problems_on_it():
             "outputs": {"result": {"node": "u", "output": "result"}},
         },
         REGISTRY,
-    ).describe()
-    assert [p.type for p in described.nodes["x"].problems] == ["unknown_node"] and described.nodes[
-        "u"
-    ].problems == []
-    assert described.problems == described.nodes["x"].problems
+    )
+    described = graph.describe()
+    assert [problem.type for problem in described.problems] == ["unknown_node"]
+    assert described.problems == graph.problems and "x" in graph.problems[0].loc
+    assert {node_id: node.found for node_id, node in described.nodes.items()} == {
+        "u": True,
+        "x": False,
+    }
+    assert "problems" not in described.model_dump(mode="json")["nodes"]["x"]
 
 
 def test_a_type_mismatch_into_a_series_says_the_series_it_reads():

@@ -37,7 +37,6 @@ from pydantic_core import PydanticSerializationError
 from conductor._internal.ask import AnswerAsJsonValidator
 from conductor._internal.base import (
     REQUIRED,
-    Loc,
     canonical_json,
     json_hash,
     value_parts,
@@ -370,8 +369,8 @@ class Graph(Generic[C]):
 
         Every node of the record is in it, with its inputs and outputs, and whether it's called once or once per
         item. The nodes come in the order they run in, as in ``run.progress.nodes``: each after the nodes it reads
-        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems``
-        lists all of them.
+        from, by id where that leaves a choice. The description's ``problems`` lists the graph's problems, and those of a
+        node have a ``loc`` that starts with ``("nodes", node_id)``.
 
         A node with a problem is still described with its inputs and outputs. An input that gets no value because
         of a problem has the source ``missing``.
@@ -387,15 +386,9 @@ class Graph(Generic[C]):
         the subgraph's own graph. The subgraph node has one ``subgraph_has_problems``, whose message has the line that
         lists them.
         """
-        problems_of: dict[
-            Loc, list[Problem]
-        ] = {}  # keyed by the first part of each problem's loc, its node's id
-        for graph_problem in self.problems:
-            problems_of.setdefault(graph_problem.loc[:1], []).append(graph_problem)
         nodes: dict[str, GraphNodeDescription] = {}
         for node_id, definition in self._definitions.items():
             node_record = self.record.nodes[node_id]
-            own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
             deprecated = None if definition is None else definition.deprecated
             if compiled_node is None:
@@ -404,7 +397,6 @@ class Graph(Generic[C]):
                     version=node_record.version,
                     deprecated=deprecated,
                     found=False,
-                    problems=own,
                 )
                 continue
             nodes[node_id] = GraphNodeDescription(
@@ -412,7 +404,6 @@ class Graph(Generic[C]):
                 version=node_record.version,
                 deprecated=deprecated,
                 found=True,
-                problems=own,
                 per_item_of=innermost_series(compiled_node.loops, self._nodes),
                 inputs={
                     name: NodeInputDescription(
