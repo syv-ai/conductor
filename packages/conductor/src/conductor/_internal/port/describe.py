@@ -97,7 +97,7 @@ class PortDescription(ConductorModel):
             gave it, and the registry's own title and description for it, where ``registry.with_titles`` gives them.
         suggestions: Values to propose, from ``Param(suggestions=)`` or, on a question, from the ``Ask``, each a
             ``Choice`` as in ``choices``. They limit nothing: an editor shows them beside a box for any other value
-            the type takes. ``None`` when there are none.
+            the type takes. Where ``choices`` is set too, only a choice is taken, and the suggestions are some of them. ``None`` when there are none.
         fields: What a value of the port is made of, when its type is a model, a dataclass or a ``TypedDict``: a
             description of each field, as a port is described, so a form is drawn by the code that draws a port. For a
             ``Series``, they are one item's. A field's ``json_schema``, ``required`` and ``default`` are those the

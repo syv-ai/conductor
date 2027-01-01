@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Annotated, Any, get_args, get_origin
@@ -24,8 +24,8 @@ from conductor._internal.types import (
     Param,
     Type,
     as_written,
-    choice_texts,
     declared_choices,
+    fitting_suggestions,
     read_as_output,
     retitled_choices,
     split_hint,
@@ -163,15 +163,18 @@ class Port:
         """The values the port proposes (``Param(suggestions=)``), each id in its JSON form, or ``None`` for none.
 
         They are no part of the port's type, as its title is none: they limit no value. Each is a value of the type, as
-        ``check_suggestions`` holds a node's port to. A type a graph gave a type variable may refuse some, and
-        those are left out. A bare one that is one of the type's choices is that choice, title and all.
+        ``check_suggestions`` holds a node's port to. Those that the type a graph gave a type variable refuses are left
+        out (``fitting_suggestions``). A bare one that is one of the type's choices is that choice, title and all.
         """
-        fitting = [
-            each
-            for each in self.param.suggestions or ()
-            if self.takes(each.id if isinstance(each, Choice) else each, item=True)
-        ]
-        return self._read_suggestions(fitting) if fitting else None
+        if self.param.suggestions is None:
+            return None
+        fitting = fitting_suggestions(
+            self.param.suggestions,
+            self.type.argument_validator,
+            self.type.to_json,
+            known=self.type.choices or (),
+        )
+        return fitting or None
 
     def check_suggestions(self) -> None:
         """Refuses a ``Param``'s suggestions that aren't each a value of the port's type, given once.
@@ -180,18 +183,14 @@ class Port:
             NodeDeclarationError: ``suggestions_invalid``, with the fault of each by its index.
         """
         if self.param.suggestions is not None:
-            self._read_suggestions(self.param.suggestions)
-
-    def _read_suggestions(self, given: Sequence[object]) -> tuple[Choice, ...]:
-        return declared_choices(
-            given,
-            self.type.argument_validator,
-            self.type.to_json,
-            where=as_written(self.type.bare),
-            known=self.type.choices or (),
-            at_least=0,
-            refused=declaration_problems.suggestions_invalid,
-        )
+            declared_choices(
+                self.param.suggestions,
+                self.type.argument_validator,
+                self.type.to_json,
+                where=as_written(self.type.bare),
+                at_least=0,
+                refused=declaration_problems.suggestions_invalid,
+            )
 
     @property
     def named_values(self) -> tuple[Choice, ...]:
@@ -208,7 +207,8 @@ class Port:
         A palette shows a node's ports this way. An input's JSON schema says what someone may give, and an output's
         what conductor writes.
         """
-        return self._described(None, "serialization" if self.is_output else "validation")
+        mode: JsonSchemaMode = "serialization" if self.is_output else "validation"
+        return self._described(None, mode, self.suggestions)
 
     def as_question(
         self,
@@ -225,16 +225,22 @@ class Port:
         A question saved before a deploy keeps the choices it offered, and the port's type may refuse some of them
         now, as when ``-> str`` became ``-> Annotated[str, Param(max_length=3)]``. Only the choices the type takes
         now limit it, so the form a person answers offers only those, or the type's own choices when it takes none.
-        The suggestions are held to the same: only those the type takes now, among the choices, are proposed.
+        The suggestions are held to the same: only those the type takes now are proposed. The port's own go when the
+        ``Ask`` gives a list of either kind, which says all there is to pick from or to propose.
         With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked`` and ``suggestions`` all of
         ``suggested``, the ones the type refuses now included.
 
         Args:
             asked: The choices an ``Ask`` offers for the port, or ``None`` for the type's own.
-            suggested: The values an ``Ask`` suggests for the port, or ``None`` for the port's own.
+            suggested: The values an ``Ask`` suggests for the port, or ``None`` when it says nothing of them.
             as_asked: Show both as they are, though the type refuses some of them now.
         """
-        question = self._described(self.taken(asked), "validation", suggested)
+        own = self.suggestions if asked is None else None
+        question = self._described(
+            self.taken(asked),
+            "validation",
+            self.taken(own if suggested is None else suggested),
+        )
         if not as_asked:
             return question
         given = {"choices": asked, "suggestions": suggested}
@@ -254,7 +260,7 @@ class Port:
         self,
         limited_to: tuple[Choice, ...] | None,
         mode: JsonSchemaMode,
-        suggested: tuple[Choice, ...] | None = None,
+        suggestions: tuple[Choice, ...] | None,
     ) -> PortDescription:
         """The port as JSON for an editor, with its values limited to ``limited_to`` when it is given.
 
@@ -278,17 +284,13 @@ class Port:
 
         Args:
             limited_to: Some of the values the type takes, as an ``Ask`` offers them, or ``None`` for all of them.
-            suggested: The values to suggest in place of the port's own, or ``None`` for those.
             mode: Whether the JSON schema is of a value someone gives, or of one conductor writes (``Type.json_schema``).
+            suggestions: The values to suggest, or ``None`` for none.
         """
         value_type, whole = self.type, self.whole
         if limited_to is not None:
             value_type, whole = value_type.narrowed(limited_to), whole.narrowed(limited_to)
         choices = None if value_type.choices is None else self._retitled(value_type.choices)
-        suggestions = self.taken(self.suggestions if suggested is None else suggested)
-        if suggestions is not None and limited_to is not None:
-            offered = choice_texts(limited_to)
-            suggestions = tuple(each for each in suggestions if choice_texts([each]) <= offered)
         branch = self.is_branch
         default: JsonValue | MISSING
         if self.default is not REQUIRED:

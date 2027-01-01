@@ -1,25 +1,32 @@
-"""Rewrites stored graphs of 4.7 with the function of ``docs/upgrading-to-5.0.md``, and runs them."""
+"""Runs the functions of ``docs/upgrading-to-5.0.md``: the one that rewrites graphs of 4.7, and the one that lists runs."""
 
+import json
 import re
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import conductor_nodes
 import pytest
-from conductor import Graph
+from conductor import Graph, NodeRegistry
 
 GUIDE = Path(__file__).parents[2] / "docs" / "upgrading-to-5.0.md"
 
 
-@pytest.fixture(scope="module")
-def for_5_0() -> Callable[[dict[str, Any]], dict[str, Any]]:
-    """The function, as a reader pastes it."""
+def _pasted(name: str) -> Any:
+    """The function of that name, as a reader pastes the block it is in."""
     blocks = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.S)
-    (block,) = [block for block in blocks if "def for_5_0(" in block]
+    (block,) = [block for block in blocks if f"def {name}(" in block]
     page: dict[str, Any] = {}
     exec(compile(block, str(GUIDE), "exec"), page)
-    rewrite: Callable[[dict[str, Any]], dict[str, Any]] = page["for_5_0"]
+    return page[name]
+
+
+@pytest.fixture(scope="module")
+def for_5_0() -> Callable[[dict[str, Any]], dict[str, Any]]:
+    rewrite: Callable[[dict[str, Any]], dict[str, Any]] = _pasted("for_5_0")
     return rewrite
 
 
@@ -137,3 +144,44 @@ def test_a_draft_that_is_not_done_is_rewritten_with_its_faults_left_in(for_5_0, 
     new = for_5_0(record)
 
     assert new.get("nodes", {}).get("switch", {}).get("inputs", {}).get("cases") == cases
+
+
+def test_the_runs_to_end_are_those_of_a_graph_that_changes_itself_or_in_a_subgraph():
+    def joined(**inputs: Any) -> dict[str, Any]:
+        return {"nodes": {"join": {"node": "text-join", "inputs": inputs}}}
+
+    def using(subgraph: str) -> dict[str, Any]:
+        return {"nodes": {"sub": {"node": subgraph}}}
+
+    registry = NodeRegistry()
+    registry.add_subregistry(conductor_nodes.registry)
+    registry.subgraph("old", joined())
+    registry.subgraph("deep", using("old"))
+    registry.subgraph("same", joined(separator={"constant": " "}))
+    runs = {
+        "switch": ("waiting", _switch(["invoice"])),
+        "join": ("failed", joined()),
+        "dash": ("running", joined(separator={"constant": "-"})),
+        "wired": ("waiting", joined(separator={"graph_input": "by"})),
+        "deep": ("waiting", using("deep")),
+        "ended": ("complete", joined()),
+        "space": ("waiting", joined(separator={"constant": " "})),
+        "same": ("waiting", using("same")),
+        "gone": ("waiting", using("a-node-you-took-out")),
+    }
+
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE runs (id TEXT, status TEXT, graph TEXT)")
+        connection.executemany(
+            "INSERT INTO runs VALUES (?, ?, ?)",
+            [(run_id, status, json.dumps(graph)) for run_id, (status, graph) in runs.items()],
+        )
+        found = list(_pasted("runs_to_end")(connection, registry))
+
+    assert found == [
+        ("switch", "waiting"),
+        ("join", "failed"),
+        ("dash", "running"),
+        ("wired", "waiting"),
+        ("deep", "waiting"),
+    ]

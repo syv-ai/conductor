@@ -24,7 +24,7 @@ rules as a value the node returns, since the answer stands in for that value.
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, cast
 
 from pydantic import MISSING, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -61,8 +61,8 @@ from conductor._internal.types import (
     NotBlank,
     Type,
     TypeRefusal,
-    check_one_of,
     choices_schema,
+    one_of,
     output_as_json,
     pick_texts,
     read_as_argument,
@@ -137,7 +137,7 @@ class AskValidator(
                     {
                         name: core_schema.typed_dict_field(
                             choices_schema(
-                                functools.partial(_read_pick, port, offered.get(name)),
+                                _pick_reader(port, offered.get(name)),
                                 port.type.to_json,
                                 known=(*port.named_values, *offered.get(name, ())),
                                 at_least=at_least,
@@ -224,12 +224,19 @@ class AskValidator(
         return choices, defaults, suggestions
 
 
-def _read_pick(port: Port, offered: tuple[Choice, ...] | None, value: Any) -> Any:
-    """Reads one value a person may pick for ``port``, as an answer is read, and as one of ``offered`` if any are."""
-    pick = read_as_output(port.type, value)
-    if offered is not None:
-        check_one_of(offered, pick_texts(port.type.to_json(pick), several=False))
-    return pick
+def _pick_reader(port: Port, offered: tuple[Choice, ...] | None) -> Callable[[Any], Any]:
+    """Returns how one value a person may pick for ``port`` is read: as an answer, and one of ``offered`` if given."""
+    read = functools.partial(read_as_output, port.type)
+    if offered is None:
+        return read
+    check = one_of(offered)
+
+    def read_offered(value: Any) -> Any:
+        pick = read(value)
+        check(pick_texts(port.type.to_json(pick), several=False))
+        return pick
+
+    return read_offered
 
 
 def _ask_faults(
@@ -460,7 +467,7 @@ def _check_picks(port: Port, answer: Any, choices: tuple[Choice, ...] | None) ->
         several=port.is_series,
     )
     if choices is not None:
-        check_one_of(choices, picks)
+        one_of(choices)(picks)
     if len(set(picks)) != len(picks):
         raise conductor_error("picked_twice", ConstantMessage.PICKED_TWICE)
 

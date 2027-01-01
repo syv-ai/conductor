@@ -75,7 +75,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.widget import Widget
 
-from .choice import check_one_of, declared_choices, pick_texts
+from .choice import Choice, declared_choices, fitting_suggestions, one_of, pick_texts
 from .hint import (
     BARE_ALIAS,
     READ_AS,
@@ -114,8 +114,8 @@ SIZED = "conductor_sized"
 #: check on the same hint, and the JSON schema's ``enum`` is written from them.
 CHOICES = "conductor_choices"
 
-#: The key where a ``Param`` keeps its suggestions, as ``CHOICES`` keeps its choices. ``Type.check_declared`` reads them
-#: back too, and they are the JSON schema's ``examples``.
+#: The key where a ``Param`` keeps its suggestions: the ``Type`` they are values of, and the suggestions as given.
+#: ``Type.check_declared`` refuses one the type doesn't take, and the JSON schema's ``examples`` are written from them.
 SUGGESTIONS = "conductor_suggestions"
 
 
@@ -290,8 +290,7 @@ class Param:
                 ``ge`` on a ``str``. ``param_limit_value_invalid`` if a limit's value doesn't fit ``source``.
                 ``choices_on_a_literal`` if ``source`` is a ``Literal``, and
                 ``choices_on_a_literal_beside_another_type`` if it is a union of one with another type.
-                ``choices_invalid`` if the choices aren't each a value of ``source``, given once, and
-                ``suggestions_invalid`` for suggestions that aren't.
+                ``choices_invalid`` if the choices aren't each a value of ``source``, given once.
         """
         limited = handler(annotated(source, *self.limits))
         names = [_KEYWORDS[type(limit)] for limit in self.limits]
@@ -307,26 +306,15 @@ class Param:
     def _with_suggestions(self, source: Any, held: CoreSchema) -> CoreSchema:
         """Returns ``held``, the schema of ``source`` with the limits and choices, with the suggestions kept in it.
 
-        Each is read as a value of that type, limits and choices included, as a choice is read.
-
-        Raises:
-            NodeDeclarationError: ``suggestions_invalid`` if one of them isn't, or they aren't given once each.
+        They are kept as given. ``Type.check_declared`` refuses one that isn't a value of the type, and the JSON
+        schema has those that are (``fitting_suggestions``): a graph may give a type variable a type that refuses some.
         """
         # Type is built on Param, so it is imported here
         from .type import Type
 
         choices = [] if self.choices is None else [Param(choices=self.choices)]
         value_type = Type(annotated(source, *self.limits, *choices))
-        read = declared_choices(
-            self.suggestions,
-            value_type.argument_validator,
-            value_type.to_json,
-            where=as_written(source),
-            at_least=0,
-            refused=declaration_problems.suggestions_invalid,
-        )
-        # kept for Type.check_declared and __get_pydantic_json_schema__, as the choices are
-        metadata = {**held.get("metadata", {}), SUGGESTIONS: (value_type, read)}
+        metadata = {**held.get("metadata", {}), SUGGESTIONS: (value_type, self.suggestions)}
         return cast(CoreSchema, {**held, "metadata": metadata})
 
     def _held_to_choices(self, source: Any, limited: CoreSchema) -> CoreSchema:
@@ -370,8 +358,10 @@ class Param:
             self.choices, value_type.argument_validator, as_json, where=as_written(source)
         )
 
+        check = one_of(read)
+
         def one_of_the_choices(value: Any) -> Any:
-            check_one_of(read, pick_texts(as_json(value), several=False))
+            check(pick_texts(as_json(value), several=False))
             return value
 
         checked = core_schema.no_info_after_validator_function(one_of_the_choices, limited)
@@ -400,7 +390,12 @@ class Param:
             enum = [choice.id for choice in read]
             if value_type.optional and None not in enum:
                 enum.append(None)
-        _, suggestions = metadata.get(SUGGESTIONS, (None, ()))
+        suggestions: tuple[Choice, ...] = ()
+        if SUGGESTIONS in metadata:
+            suggested_on, given = metadata[SUGGESTIONS]
+            suggestions = fitting_suggestions(
+                given, suggested_on.argument_validator, suggested_on.to_json
+            )
         added = {
             **({} if enum is None else {"enum": enum}),
             **({"examples": [each.id for each in suggestions]} if suggestions else {}),

@@ -412,15 +412,15 @@ def argument_errors(
 
 
 def arguments_reason(faults: list[dict[str, Any]]) -> str:
-    """Returns every fault in the arguments of a declaration as one text, each after the argument it is in.
+    """Returns every fault in the arguments of a declaration as one text, each after the place it is at.
 
     For a bad id and ``tags="ab"`` it is ``"id: 'a.b' isn't a valid name. ...; tags: 'str' instances are not
-    allowed as a Sequence value"``.
+    allowed as a Sequence value"``. A fault inside an argument is at its whole path, as ``nodes.case.title``.
 
     Args:
         faults: The faults, each as ``shape_error`` writes it, its ``loc`` starting with the argument.
     """
-    return "; ".join(f"{fault['loc'][0]}: {fault['msg']}" for fault in faults)
+    return "; ".join(f"{'.'.join(map(str, fault['loc']))}: {fault['msg']}" for fault in faults)
 
 
 def _steps_given(given: Any, steps: list[str | int]) -> list[str | int] | None:

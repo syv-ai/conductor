@@ -471,21 +471,38 @@ def test_a_graph_input_shows_a_choices_description_only_where_every_port_behind_
     assert shown("one")[0] == ("Postgres", "One server, SQL")
 
 
-def test_an_asks_own_description_of_a_choice_wins_over_the_registrys():
-    """Each of a choice's texts is the registry's only where the ``Ask`` left it as the type has it."""
+def test_a_choice_an_ask_gives_its_own_words_gets_none_from_the_registry():
+    """An ``Ask``'s choice is a whole: a title of its own never stands beside the registry's description."""
     registry = NodeRegistry()
-    typed = [Choice("yes", "Yes", "Keep the text"), Choice("no", "No", "Throw it away")]
+    typed = [Choice("yes", "Yes", "Keep the text"), Choice("no", "No"), Choice("ask", "Ask")]
 
     @registry.node("pick", title="Pick", description="For a test.", asks=True)
     def pick(text: str) -> Annotated[str, Param(choices=typed)]:
-        raise Ask("Keep it?", choices=[Choice("yes", "Yes", "Keep all 3 pages"), "no"])
+        raise Ask(
+            "Keep it?",
+            choices=[Choice("yes", "Yes", "Keep all 3 pages"), Choice("no", "Never"), "ask"],
+        )
 
-    danish = {"yes": {"title": "Ja", "description": "Behold"}, "no": {"description": "Smid ud"}}
-    titled = registry.with_titles(nodes={"pick": {"outputs": {"result": {"choices": danish}}}})
+    words = {"title": "På dansk", "description": "Mere på dansk"}
+    danish = {"choices": {"yes": words, "no": words, "ask": words}}
+    titled = registry.with_titles(nodes={"pick": {"outputs": {"result": danish}}})
     run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run_sync()
 
     (question,) = run.waiting[0].questions
-    assert _words(question.choices) == [("Ja", "Keep all 3 pages"), ("No", "Smid ud")]
+    assert _words(question.choices) == [
+        ("Yes", "Keep all 3 pages"),
+        ("Never", None),
+        ("På dansk", "Mere på dansk"),
+    ]
+
+
+def test_the_message_of_a_wrong_title_names_the_place():
+    with pytest.raises(
+        NodeDeclarationError, match=r"nodes\.case\.inputs\.mode\.choices\.upper: Input should be"
+    ):
+        _registry().with_titles(
+            nodes={"case": {"inputs": {"mode": {"choices": {"upper": "Store"}}}}}  # type: ignore[dict-item]
+        )
 
 
 def _categorized() -> NodeRegistry[None]:
