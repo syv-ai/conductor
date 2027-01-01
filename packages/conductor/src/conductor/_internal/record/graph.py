@@ -11,7 +11,7 @@ from typing import Annotated, Any, Final, Self
 from pydantic import MISSING, Field, JsonValue, model_validator
 
 from conductor._internal.base import ConductorModel, Name, Source
-from conductor._internal.problem import conductor_error
+from conductor._internal.problem import ConstantMessage, conductor_error
 from conductor._internal.types import NotBlank
 
 from .declared_type import DeclaredColumns, DeclaredType, names_a_table
@@ -101,7 +101,7 @@ class GraphInputRecord(_GraphPortRecord):
         if self.columns is not None and (self.type is None or not names_a_table(self.type)):
             raise conductor_error(
                 "columns_without_a_table",
-                "columns are those of a Table, and the graph input's type names none",
+                ConstantMessage.COLUMNS_WITHOUT_A_TABLE,
             )
         return self
 
@@ -136,7 +136,7 @@ class GraphOutputRecord(_GraphPortRecord):
         if data["field"] is not None:
             raise conductor_error(
                 "output_has_field",
-                "a graph output names a field, and a graph output can only be a whole output",
+                ConstantMessage.OUTPUT_HAS_FIELD,
             )
         return {key: value for key, value in data.items() if key != "field"}
 

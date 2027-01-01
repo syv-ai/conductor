@@ -8,7 +8,7 @@ from typing import Any
 import polars as pl
 
 from conductor._internal.base import fields_of
-from conductor._internal.problem import CellFault, cell_not_kept, no_json_form
+from conductor._internal.problem import CellFault, ConstantMessage, cell_not_kept, no_json_form
 
 from .cells import CellType, cell_type, cells_given, column_of, rows_of
 from .read import as_saved
@@ -30,9 +30,7 @@ def given_as_json(value: Any, columns: Mapping[str, CellType]) -> Any:
     """
     if not isinstance(value, pl.DataFrame):
         if (given := _columns_given(value, columns)) is None:
-            raise no_json_form(
-                "a check made the table of a value that is neither its rows nor its JSON, and that JSON would change"
-            )
+            raise no_json_form(ConstantMessage.JSON_WOULD_CHANGE)
         return {"columns": [_written(*column) for column in given]}
     named = value.select(name for name in value.columns if not columns or name in columns)
     held = named.select(pl.exclude(pl.Object))

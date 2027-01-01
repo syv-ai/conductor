@@ -25,6 +25,7 @@ from pydantic_core import PydanticSerializationError, to_json
 
 from conductor._internal.base import ConductorModel, Name, Source
 from conductor._internal.problem import (
+    ConstantMessage,
     conductor_error,
     in_conductors_words,
     no_json_form,
@@ -89,7 +90,7 @@ def _sorted_once(sources: tuple[Source, ...]) -> tuple[Source, ...]:
         PydanticCustomError: ``no_sources`` if the list is empty, ``repeated_source`` if a source is listed twice.
     """
     if not sources:
-        raise conductor_error("no_sources", "an input's sources must list at least one output")
+        raise conductor_error("no_sources", ConstantMessage.NO_SOURCES)
     seen: set[Source] = set()
     for source in sources:
         if source in seen:
@@ -155,7 +156,7 @@ type InputEntry = Annotated[
     ConstantEntry | GraphInputEntry | SourcesEntry,
     KindByKey(
         "one_of_constant_graph_input_sources",
-        "an input must get exactly one of a constant, a graph input or sources",
+        ConstantMessage.NOT_ONE_KIND_OF_ENTRY,
     ),
 ]
 

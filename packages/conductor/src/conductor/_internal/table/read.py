@@ -45,7 +45,7 @@ from pydantic_core import (
 
 from conductor._internal.base import READ_BY_NAME, json_text, json_typed_dict_schema
 from conductor._internal.problem import (
-    OWN_MESSAGE,
+    ConstantMessage,
     NodeDeclarationError,
     cell_not_kept,
     cell_type_not_kept,
@@ -54,6 +54,7 @@ from conductor._internal.problem import (
     in_conductors_words,
     raised_again,
     shape_error,
+    value_free_errors,
 )
 from conductor._internal.types import (
     FRAMES_INSIDE,
@@ -110,7 +111,7 @@ def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
     except PolarsError:
         raise conductor_error(
             "not_a_table",
-            "the columns don't make a table: a name may be used twice, or the columns may differ in length",
+            ConstantMessage.COLUMNS_MAKE_NO_TABLE,
         ) from None
 
 
@@ -623,12 +624,14 @@ def _read(
                 faults.append(raised_again(fault, loc))
                 continue
             dtype, kept = dtypes[column]
-            said = fault["msg"].replace("{", "{{").replace("}", "}}")
+            # freed of the value before it is put in conductor's words: a host's own check may quote it
+            [freed] = value_free_errors([fault])
+            said = freed["msg"].replace("{", "{{").replace("}", "}}")
             named = in_conductors_words(
                 fault["type"],
                 said
                 + " (the column is {column_type}, where a {kept_type} column is taken as it is)",
-                {**fault.get("ctx", {}), "column_type": str(dtype), "kept_type": str(kept)},
+                {**freed.get("ctx", {}), "column_type": str(dtype), "kept_type": str(kept)},
             )
             faults.append({"type": named, "loc": loc, "input": fault["input"]})
         raise ValidationError.from_exception_data(error.title, faults) from None
@@ -1009,6 +1012,7 @@ def _table_schemas(
     )
 
     rows = core_schema.list_schema(one_row)
+    no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
         written = core_schema.no_info_after_validator_function(
@@ -1023,9 +1027,9 @@ def _table_schemas(
                 ),
             },
             discriminator=_table_form,
-            custom_error_type="not_a_table",
-            custom_error_message="a table must be a frame, or a list with one object per row",
-            custom_error_context=dict(OWN_MESSAGE),
+            custom_error_type=no_table.type,
+            custom_error_message=no_table.message_template,
+            custom_error_context=no_table.context,
         )
         return core_schema.no_info_after_validator_function(
             lambda read: (as_saved(read[0], typed), read[1]), any_form

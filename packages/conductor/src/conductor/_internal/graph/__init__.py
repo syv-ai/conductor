@@ -49,16 +49,18 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
 )
-from .type import Graph
-from .validator import LimitsValidator, check_limits
+from .type import Definitions, Graph
+from .validator import INPUTS_MAPPING, InstanceValidator, LimitsValidator, check_limits
 
 __all__ = [
     "GRAPH",
+    "INPUTS_MAPPING",
     "CollectingInput",
     "CompiledFunctionNode",
     "CompiledNode",
     "CompiledSubgraphNode",
     "ConstantInput",
+    "Definitions",
     "Edge",
     "EdgeInput",
     "Graph",
@@ -66,6 +68,7 @@ __all__ = [
     "GraphNodeDescription",
     "Input",
     "InputSource",
+    "InstanceValidator",
     "LimitsValidator",
     "MissingInput",
     "NodeInputDescription",

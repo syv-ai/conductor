@@ -9,7 +9,7 @@ from typing import Self, TypedDict
 from pydantic import MISSING, ConfigDict, Field, JsonValue, model_validator, with_config
 
 from conductor._internal.base import ConductorModel
-from conductor._internal.problem import conductor_error
+from conductor._internal.problem import ConstantMessage, conductor_error
 from conductor._internal.types import Choice, NotBlank
 
 
@@ -136,6 +136,6 @@ class PortDescription(ConductorModel):
         if self.loops and not self.is_series:
             raise conductor_error(
                 "loops_without_series",
-                "a port with loops must be a list (is_series), with one level of list per loop",
+                ConstantMessage.LOOPS_WITHOUT_SERIES,
             )
         return self
