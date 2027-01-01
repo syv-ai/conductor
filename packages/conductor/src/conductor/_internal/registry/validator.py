@@ -49,7 +49,7 @@ from conductor._internal.problem import (
 from conductor._internal.types import NotBlank, choice_key
 
 #: How the method that takes the titles is named in a message.
-_DECLARED_WITH = "registry.with_titles"
+_DECLARED_WITH = "registry.reword"
 
 
 def _a_registry(given: Any) -> Any:
@@ -86,7 +86,7 @@ REGISTRY_ARGUMENTS = TypeAdapter(RegistryArguments)
 
 @with_config(ConfigDict(strict=True))
 class TitlesArguments(TypedDict):
-    """The arguments of ``registry.with_titles``, by name, as its signature declares them. No title is blank."""
+    """The arguments of ``registry.reword``, by name, as its signature declares them. No title is blank."""
 
     nodes: Mapping[StrictStr, NodeTitles]
     types: Mapping[StrictStr, NotBlank]
@@ -97,7 +97,7 @@ _TITLES_ARGUMENTS = TypeAdapter(TitlesArguments)
 
 
 class GivenTitles(NamedTuple):
-    """The titles ``registry.with_titles`` was given, once checked.
+    """The titles ``registry.reword`` was given, once checked.
 
     Attributes:
         nodes: A ``NodeTitles`` for each node, by its id.
@@ -113,7 +113,7 @@ class GivenTitles(NamedTuple):
 class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
     """A validator for the titles a host gives a registry's nodes, types and categories.
 
-    It is called with every argument of ``with_titles`` by name, ``{"nodes": ..., "types": ..., "categories": ...}``,
+    It is called with every argument of ``reword`` by name, ``{"nodes": ..., "types": ..., "categories": ...}``,
     always all three, and returns them checked as ``GivenTitles``. Each key must name something the registry has. Under
     ``nodes`` that is a node by its id, under it a port some function version of the node declares, and under that a
     choice or a suggestion of the port by its key (``choice_key``). A version with a hook may get a port of any other name once a graph
@@ -150,7 +150,7 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
         self._categories = categories
 
     def __call__(self, arguments: Mapping[str, Any]) -> GivenTitles:
-        """Checks ``arguments``, what ``with_titles`` was given, and returns them.
+        """Checks ``arguments``, what ``reword`` was given, and returns them.
 
         Raises:
             NodeDeclarationError: See the class.

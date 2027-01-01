@@ -722,6 +722,40 @@ async def test_a_resume_with_a_higher_item_limit_of_an_unreadable_saved_run_is_r
         ] and store.rows[run_id] == unreadable
 
 
+@pytest.mark.parametrize("ends", ["admitted", "cancelled"])
+async def test_an_item_limit_raised_before_any_resume_call_is_kept_by_the_row(ends: str) -> None:
+    """Under ``hold_runs`` no resume call follows the resume until the host admits the run, and none may ever."""
+    registry, store = NodeRegistry(), MemoryStore()
+
+    @registry.node("split", title="Split", description="For a test.")
+    def split(text: str) -> Series[str]:
+        return text.split(",")
+
+    @registry.node("up", title="Up", description="For a test.")
+    def up(text: str) -> str:
+        return text.upper()
+
+    worker = _worker(store, registry, max_items=1, hold_runs=True)
+    async with worker.serving():
+        run_id = await _started(worker, make_graph(split, up), {"text": "a,b"})
+        await worker.admit(run_id, allows=EVERY_RUN)
+        assert (await store.ended(run_id)).status == "stopped"
+
+        for wrong in (0, True):
+            with pytest.raises(InvalidCallError) as refused:
+                await worker.resume(run_id, max_items=wrong, allows=EVERY_RUN)
+            assert [(p.type, p.loc) for p in refused.value.problems] == [
+                ("invalid_limit", ("max_items",))
+            ]
+        assert (await worker.resume(run_id, max_items=2, allows=EVERY_RUN)).status == "running"
+        assert (await worker.load(run_id, allows=EVERY_RUN)).max_items == 2
+        if ends == "cancelled":
+            await worker.cancel(run_id, allows=EVERY_RUN)
+            run_id = (await worker.again(run_id, {}, ANNA, allows=EVERY_RUN)).id
+        await worker.admit(run_id, allows=EVERY_RUN)
+        assert (await store.ended(run_id)).outputs == {"result": ["A", "B"]}
+
+
 @pytest.mark.parametrize(
     ("status", "max_items", "refusal"),
     [
@@ -772,9 +806,7 @@ async def test_a_takeover_logs_one_line_with_the_runs_id_and_a_run_handed_back_l
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
-    left = left_running(
-        "r1", graph, Graph.compile(graph, registry).with_inputs(inputs), owner=owner
-    )
+    left = left_running("r1", graph, Run(Graph.compile(graph, registry), inputs), owner=owner)
     await store.create(left)
 
     async with _worker(store, registry).serving():
@@ -907,7 +939,7 @@ async def test_a_cancel_sent_while_a_dead_worker_held_the_run_is_kept_when_anoth
     for gate in gates.values():
         gate.set()
     run = Graph.compile(graph, registry).run_sync({"csv": "a,b", "text": "x", "question": "y"})
-    answered = run.with_answers({run.waiting[0].id: True})
+    answered = run.answer({run.waiting[0].id: True})
     calls.clear()
     store = MemoryStore()
     worker = _worker(store, registry)
@@ -930,7 +962,7 @@ async def test_a_pending_cancels_reason_reaches_the_cause_and_the_run_end_and_a_
     for gate in gates.values():
         gate.set()
     run = Graph.compile(graph, registry).run_sync({"csv": "a,b", "text": "x", "question": "y"})
-    answered = run.with_answers({run.waiting[0].id: True})
+    answered = run.answer({run.waiting[0].id: True})
     store = MemoryStore()
     worker = _worker(store, registry)
     await store.create(left_running("taken", graph, answered, owner="a-dead-worker"))
@@ -953,7 +985,7 @@ async def test_a_pending_cancels_reason_reaches_the_cause_and_the_run_end_and_a_
 async def test_a_cancel_whose_reason_is_not_text_json_can_write_is_refused_and_leaves_the_run_as_it_was() -> (
     None
 ):
-    """A cancel's reason is checked as ``run.with_cancel`` checks it before anything is written, and refused in the name of
+    """A cancel's reason is checked as ``run.cancel`` checks it before anything is written, and refused in the name of
     ``cancel``, the method the host called."""
     registry, graph, gate, inputs, _ = asking()
     gate.set()
@@ -1067,7 +1099,7 @@ async def test_a_cancel_of_a_run_free_for_any_worker_ends_it_cancelled_at_once_w
 async def test_a_cancel_of_a_run_that_ended_early_ends_it_for_good_so_no_resume_makes_its_calls_again(
     status: str, written_by: str
 ) -> None:
-    """``run.with_cancel()`` cancels such a run, and so does the worker, with the reason, in one write with its
+    """``run.cancel()`` cancels such a run, and so does the worker, with the reason, in one write with its
     ``run_end``. A worker that never served takes it. A new run made from it reuses the call that finished."""
     registry, store, calls = NodeRegistry(), MemoryStore(), []
 
@@ -1628,7 +1660,7 @@ async def test_an_answer_to_a_complete_run_is_refused_by_conductor_as_not_waitin
 
 
 async def test_an_answer_and_a_decline_given_through_the_worker_are_in_the_rows_run_asked() -> None:
-    """The worker gives the run a reply as ``run.with_answers`` and ``run.with_decline`` do, so the row's saved run
+    """The worker gives the run a reply as ``run.answer`` and ``run.decline`` do, so the row's saved run
     reads back with what the person was shown and what they replied, as a run saved in the engine does."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
@@ -1817,8 +1849,8 @@ async def test_a_decline_ends_every_question_so_a_decline_of_another_is_not_wait
 
 
 async def test_one_call_that_answers_one_waiting_call_twice_is_refused_on_a_stopped_run() -> None:
-    """``run.with_answers`` refuses a mapping that answers one call by its id and by its node id, and nothing is
-    answered; the worker gives a stopped run's answers to ``run.with_answers`` as they came."""
+    """``run.answer`` refuses a mapping that answers one call by its id and by its node id, and nothing is
+    answered; the worker gives a stopped run's answers to ``run.answer`` as they came."""
     registry, graph, inputs, ids = _two_questions()
     store = MemoryStore()
     worker = _worker(store, registry)
@@ -2526,7 +2558,7 @@ async def test_a_run_taken_over_with_a_decline_it_cant_take_yet_is_resumed_and_g
     worker = _worker(store, registry)
     never_asked = waiting_id.replace("confirm", "after", 1)
     for run_id, declined in (("asked", waiting_id), ("never", never_asked)):
-        ready = Graph.compile(graph, registry).with_inputs(inputs)
+        ready = Run(Graph.compile(graph, registry), inputs)
         await store.create(left_running(run_id, graph, ready, owner="a-dead-worker"))
         assert (await worker.decline(run_id, declined, allows=EVERY_RUN)).status == "running"
 
@@ -2812,7 +2844,7 @@ async def test_a_reply_queued_for_a_run_whose_saved_run_cant_be_loaded_is_refuse
     store = MemoryStore()
     worker = _worker(store, registry)
     left = left_running(
-        "left", graph, Graph.compile(graph, registry).with_inputs(inputs), owner="a-dead-worker"
+        "left", graph, Run(Graph.compile(graph, registry), inputs), owner="a-dead-worker"
     )
     await store.create(dataclasses.replace(left, run='{"format": 1, "graph": "not this graph"}'))
     assert (await worker.answer("left", {waiting_id: True}, allows=EVERY_RUN)).status == "running"
@@ -2834,7 +2866,7 @@ async def test_the_replies_queued_for_a_running_run_are_stored_one_per_waiting_i
     store = MemoryStore()
     worker = _worker(store, registry)
     left = left_running(
-        "left", graph, Graph.compile(graph, registry).with_inputs(inputs), owner="a-dead-worker"
+        "left", graph, Run(Graph.compile(graph, registry), inputs), owner="a-dead-worker"
     )
     await store.create(left)
 
@@ -2868,7 +2900,7 @@ async def test_an_answer_queued_for_a_question_the_checkpoint_hasnt_asked_is_ref
     store = MemoryStore()
     worker = _worker(store, registry, context=fails_on_the_first_resume_call)
     left = left_running(
-        "left", graph, Graph.compile(graph, registry).with_inputs(inputs), owner="a-dead-worker"
+        "left", graph, Run(Graph.compile(graph, registry), inputs), owner="a-dead-worker"
     )
     await store.create(left)
     assert (await worker.answer("left", {waiting_id: True}, allows=EVERY_RUN)).status == "running"
@@ -4659,7 +4691,7 @@ async def test_a_sweep_that_raises_is_logged_and_the_next_one_takes_the_run(
     store = SweepFailsOnce()
     worker = _worker(store, registry, lease=0.15)
     left = left_running(
-        "left", graph, Graph.compile(graph, registry).with_inputs({"text": "a"}), owner=None
+        "left", graph, Run(Graph.compile(graph, registry), {"text": "a"}), owner=None
     )
     if fails == "a row that can't be read":
         await store.create(dataclasses.replace(left, id="broken", state="{"))
@@ -4764,7 +4796,7 @@ async def test_a_run_whose_worker_died_is_taken_by_one_of_two_workers_and_finish
     for gate in gates.values():
         gate.set()
     run = Graph.compile(graph, registry).run_sync({"csv": "a,b", "text": "x", "question": "y"})
-    checkpoint = run.with_answers({run.waiting[0].id: True})
+    checkpoint = run.answer({run.waiting[0].id: True})
     calls.clear()
     store = MemoryStore()
     one, other = _worker(store, registry), _worker(store, registry)
@@ -4832,9 +4864,7 @@ async def test_a_run_taken_over_whose_metadata_the_type_refuses_is_failed_once_w
     registry, graph, gate, inputs, _ = asking()
     gate.set()
     store = MemoryStore()
-    left = left_running(
-        "bad", graph, Graph.compile(graph, registry).with_inputs(inputs), owner="dead"
-    )
+    left = left_running("bad", graph, Run(Graph.compile(graph, registry), inputs), owner="dead")
     await store.create(dataclasses.replace(left, metadata='{"user": 5}'))
     worker = Worker(store, nodes_for=lambda metadata: registry, poll=0.01, lease=0.15)
 
@@ -5410,7 +5440,7 @@ async def test_an_at_once_cancel_of_a_free_run_and_a_sweeps_claim_end_it_cancell
 
     store = CancelBesideTheClaim()
     worker = _worker(store, registry, lease=0.3)
-    ready = Graph.compile(graph, registry).with_inputs(inputs)
+    ready = Run(Graph.compile(graph, registry), inputs)
     await store.create(left_running("run", graph, ready, owner=None))
 
     async with worker.serving():

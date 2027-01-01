@@ -17,7 +17,7 @@ from conductor._internal.types import Choice, ChoiceTitles, NotBlank
 class PortTitles(TypedDict, total=False):
     """A host's own title and description for one input or output of a node, and for its choices.
 
-    ``registry.with_titles`` gives them to a port, as in another language. The port's description shows each one in
+    ``registry.reword`` gives them to a port, as in another language. The port's description shows each one in
     place of the node's own, and what it leaves out keeps the node's words::
 
         {"title": "Tekst", "choices": {"upper": {"title": "Store bogstaver"}}}
@@ -72,7 +72,7 @@ class PortDescription(ConductorModel):
     Attributes:
         name: The parameter's name, or the output's.
         title: The name a person reads, from ``Param(title=)``, or for a graph's input or output from its graph
-            record. A registry's own title for the port (``registry.with_titles``) comes first. ``None`` when there is
+            record. A registry's own title for the port (``registry.reword``) comes first. ``None`` when there is
             none.
         description: A longer help text, from the same places as ``title``.
         is_series: Whether the value is a list the graph can loop over. That is an output declared ``Series[T]``, an
@@ -94,7 +94,7 @@ class PortDescription(ConductorModel):
             copies it into a graph input only when the port isn't ``required``.
         choices: The values the port takes, when it names them. They come from a ``Literal``, from
             ``Param(choices=)`` or, on a question, from the ``Ask``. Each is a ``Choice`` with every keyword a host
-            gave it, and the registry's own title and description for it, where ``registry.with_titles`` gives them.
+            gave it, and the registry's own title and description for it, where ``registry.reword`` gives them.
         suggestions: Values to propose, from ``Param(suggestions=)`` or, on a question, from the ``Ask``, each a
             ``Choice`` as in ``choices``. They limit nothing: an editor shows them beside a box for any other value
             the type takes. Where ``choices`` is set too, only a choice is taken, and the suggestions are some of them. ``None`` when there are none.
@@ -119,7 +119,7 @@ class PortDescription(ConductorModel):
             the graph made of the type, so ``value: T`` is ``false`` where something binds ``T``. ``graph.values_of`` may
             not find a host's class in such a constant.
         loops: For an output of a subgraph that comes from inside loops: the lists it loops over, outermost first,
-            each named as the subgraph's own graph names it (``GraphNodeDescription.per_item_of``). If the node inside returns a ``Series``, that list comes
+            each named as the subgraph's own graph names it (``GraphNodeDescription.loops_over``). If the node inside returns a ``Series``, that list comes
             last. Empty for every other port.
 
             Say a subgraph loops over ``documents``, then over the ``lines`` of each one, and ``shout`` returns one

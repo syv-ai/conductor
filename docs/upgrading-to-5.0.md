@@ -214,22 +214,52 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
     async for event in run.stream(cancel=cancelled, hand_back=shutting_down):
         if isinstance(event, (RunCheckpoint, RunEnd)):
             run = event.run
-    return run.with_cancel() if cancelled.is_set() else run
+    return run.cancel() if cancelled.is_set() else run
 ```
 
-`with_cancel` leaves a run that has ended for good as it is. The worker does all this itself.
+`cancel` leaves a run that has ended for good as it is. The worker does all this itself.
+
+### What a run is made by, and its new names
+
+`Run(graph, inputs)` makes a run, and `graph.run(inputs)` makes one and runs it. The old names are gone, so a type checker finds each:
+
+| 4.7 | 5.0 |
+|---|---|
+| `graph.with_inputs(inputs, ...)` | `Run(graph, inputs, ...)`, with the same arguments. Left out, `max_items` is now that of `previous`, see below |
+| `run.with_answers(waiting, value)`, `run.with_answers({id: value})` | `run.answer(waiting, value)`, `run.answer({id: value})` |
+| `run.with_decline(waiting, reason=...)` | `run.decline(waiting, reason=...)` |
+| `run.with_cancel(reason=...)` | `run.cancel(reason=...)` |
+| `run.with_max_items(n).resume()` | `run.resume_sync(max_items=n)`. `stream` and `again` take it too. Left out, the run keeps its limit, and `None` removes it. To change it with no call, as on a run you save: `Run.from_json(saved, graph, max_items=n)` |
+| `run.with_inputs(changed)` | `Run(run.graph, {**run.inputs, **changed}, previous=run)`, which keeps the run's limit |
+| `run.with_inputs(changed).resume()` | `run.again_sync(changed)` |
+| `run.none_input_calls`, of `NoneInputCall` | `run.left_out`, of `LeftOut` |
+| `run.progress.none_input`, and that of each node | `left_out` |
+| `registry.with_titles(...)` | `registry.reword(...)` |
+| `PROBLEMS.with_sentences(...)` | `PROBLEMS.reword(...)` |
+
+**No error:** a run never changes in place, as before, and `run.cancel()` alone on a line changes nothing. Keep what each gives back:
+
+```diff
+-run = run.with_cancel()
++run = run.cancel()
+```
+
+- **No error:** `graph.run(..., previous=old)` and `Run(..., previous=old)` keep the item limit of `old`, where `graph.run` and `graph.with_inputs` had none. So a run may end `stopped` where it was `complete`. Give `max_items=None` for no limit.
+- A refusal of what `graph.with_inputs` was given has the `ctx.function` `Run`, also from `graph.run` and `run.again`. Those of a reply or a cancel have `run.answer`, `run.decline` or `run.cancel`.
+- **No error:** if a caller gave a dict equal to the input's default but with its keys in another order, `Run(run.graph, {**run.inputs, **changed}, previous=run)` and `worker.again` give the node the default's order, where `run.with_inputs` and `worker.again` kept the caller's. `run.again` still does.
+- Saved runs read back. So do a worker's rows and the events you stored, though 4.7 wrote `none_input` in them.
 
 ### An estimate is a call of its own
 
 ```diff
 -progress = graph.run(inputs, context=ctx, only_costs_nothing=True).progress
-+progress = graph.with_inputs(inputs).estimate_sync()
++progress = graph.estimate_sync(inputs)
 
 -progress = run.again(changed, context=ctx, only_costs_nothing=True).progress
-+progress = run.with_inputs(changed).estimate_sync()
++progress = graph.estimate_sync({**run.inputs, **changed}, previous=run)
 ```
 
-It takes no context, and leaves the run as it was. In an `async def`, `await` `estimate()`.
+It gives the progress, not a run. It takes no context, and the other arguments of `graph.run` that an estimate can use. In an `async def`, `await graph.estimate(...)`. For a run you have already, `run.estimate()` does the same.
 
 ### A run that has no outputs raises `RunError`
 
@@ -289,9 +319,9 @@ Inputs a graph refuses are an `InvalidCallError`, as before.
 | 4.7 | 5.0 |
 |---|---|
 | `control.decision`, and places such as `"control-decide.if_true"` in `make_graph` | `control.if_` and `"control-if.then"`. `control.Decided` is gone |
-| titles for `control-decide` in `with_titles` | `control-if`, with the names of [the table above](#rewrite-the-graphs). **No error** for an input still called `when`: it titles nothing. The palette doesn't show the titles of `then` and `else`, so a test reads them in [the compiled graph](#the-ports-of-control-if) |
+| titles for `control-decide` in `reword` | `control-if`, with the names of [the table above](#rewrite-the-graphs). **No error** for an input still called `when`: it titles nothing. The palette doesn't show the titles of `then` and `else`, so a test reads them in [the compiled graph](#the-ports-of-control-if) |
 | titles for `if_true` and `if_false` of `control-choose` | `then` and `otherwise` |
-| `{"choices": {"upper": "Store"}}` in `with_titles` | `{"choices": {"upper": {"title": "Store"}}}`, which takes a `description` too |
+| `{"choices": {"upper": "Store"}}` in the titles | `{"choices": {"upper": {"title": "Store"}}}`, which takes a `description` too |
 | a `Choice` with a `description` that isn't text, such as `description=7` | Text or `None`, or give the keyword another name. A saved run that asked with such a choice is `saved_run_unreadable`, also once it was answered |
 | `definition.outputs`, `.return_shape`, `.compute_added_inputs` and `.compute_outputs` | `definition.describe()`: its `outputs`, `takes_added_inputs` and `computes_outputs` |
 | a node that gives `emit` a value its registry's `event_type` refuses | fails in every run with `invalid_event`, where it failed only in a stream |
@@ -306,7 +336,7 @@ Nothing else in a node has to change. New, if you want it: a node may be an [`as
 
 ## Your own words for problems
 
-`with_sentences` refuses a type or a `{key}` that is gone, so it finds these for you. **No error** where your code compares `problem.type` or reads `problem.ctx`.
+`reword`, which was `with_sentences`, refuses a type or a `{key}` that is gone, so it finds these for you. **No error** where your code compares `problem.type` or reads `problem.ctx`.
 
 | 4.7 | 5.0 |
 |---|---|
@@ -317,7 +347,7 @@ Nothing else in a node has to change. New, if you want it: a node may be an [`as
 | `graph_input_not_declared` | `unknown_graph_input`, with `{graph_input}` |
 | `case_named_other` | `case_name_taken`, with `{case}` |
 | `invalid_value`, of a graph input's default | `graph_input_default_invalid`, with `{graph_input}` and `{reason}` |
-| `invalid_record` | gone. Each fault is a problem of its own type, such as `extra_forbidden`. Give its words under `errors=`: `with_sentences({}, errors={"extra_forbidden": "..."})` |
+| `invalid_record` | gone. Each fault is a problem of its own type, such as `extra_forbidden`. Give its words under `errors=`: `reword({}, errors={"extra_forbidden": "..."})` |
 | `host_type_not_supported` | `type_not_supported_by_pydantic`, with no `{id}` |
 | `run_not_complete_ended` | gone. The problem is the run's own `cause` |
 | `{name}` in `invalid_input`, `invalid_input_list_for_one_value`, `missing_input`, `unknown_graph_input`, `graph_inputs_share_a_name` and `graph_input_given_two_defaults` | `{graph_input}` |
@@ -366,9 +396,11 @@ The palette no longer lists them, since its `cases` decide them: `takes_added_in
 | `json_schema` of `separator` of `text-join` | `{"type": "string"}` | has an `enum` of the five, and the port has `choices` |
 | `json_schema` of a `Decimal` output | a number or a text | a text |
 | `json_schema` of a graph output that may be skipped | never `null` | takes `null` too |
-| `per_item_of`, `source.series` and each of `loops` | `"lines.result"` | `{"node": "lines", "output": "result"}` |
+| `per_item_of` of a node | `per_item_of` | `loops_over`, `null` for a node called once. **No error:** JavaScript reads the old key as `undefined` |
+| its value, and that of `source.series` and each of `loops` | `"lines.result"` | `{"node": "lines", "output": "result"}` |
 | | `"per-word/split.result"`, inside a subgraph | `{"node": "per-word", "inside": {"node": "split", "output": "result"}}` |
 | | never a graph input | `{"graph_input": "texts"}`, since a list given to a graph may be looped over |
+| `none_input`, in the `progress` of a run and the `count` of an event | `none_input` | `left_out`. **No error:** JavaScript reads the old key as `undefined`. The worker sends an event a 4.7 worker stored as it was stored, so read both until those runs are gone |
 | `deprecation`, with `header` and more | an object or `null` | `deprecated`, a text or `null` |
 | `description` of a node | a text | a text or `null` |
 | `problems` of a node in a graph | its problems | gone. They are in the graph's `problems`, where `loc` starts with `["nodes", id]` |
@@ -438,7 +470,7 @@ Over HTTP, `body` is in front, or `path` for the id in the address:
 
 ### Stop the 4.x workers first
 
-Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can't read every run that 5.0 wrote. Where the two share a table, each ends a run as `failed` if it takes up one with a node that only the other has, such as `control-if` or `control-decide`.
+Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can't read a run that 5.0 wrote. Where the two share a table, each ends a run as `failed` if it takes up one with a node that only the other has, such as `control-if` or `control-decide`.
 
 ### The worker's `context` is an async context manager
 

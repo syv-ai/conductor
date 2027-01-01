@@ -1,7 +1,7 @@
 """Tests for ``graph.inputs_up_to``: the graph inputs that a run up to some nodes takes.
 
 An editor shows these fields for the node a person is about to run. They go by the rule ``up_to=`` goes by, so a value
-for each that is required is enough for ``graph.with_inputs(..., up_to=)``.
+for each that is required is enough for ``Run(graph, ..., up_to=)``.
 """
 
 from collections.abc import Callable, Collection, Iterator
@@ -9,7 +9,7 @@ from random import Random
 from typing import Any
 
 import pytest
-from conductor import Graph, InvalidCallError, NodeRegistry, Series, subgraph
+from conductor import Graph, InvalidCallError, NodeRegistry, Run, Series, subgraph
 
 
 def _registry() -> NodeRegistry[None]:
@@ -172,9 +172,7 @@ def test_a_node_switched_off_inside_a_loop_needs_the_list_it_runs_per_item_of() 
     )
 
     assert _names(graph, "off") == ["x"]
-    assert _refused(lambda: graph.with_inputs(up_to=["off"])) == [
-        ("missing_input", ("inputs", "x"))
-    ]
+    assert _refused(lambda: Run(graph, up_to=["off"])) == [("missing_input", ("inputs", "x"))]
 
 
 @pytest.mark.parametrize("name", ["pair", "nested"])
@@ -189,7 +187,7 @@ def test_only_the_part_of_a_subgraph_that_is_read_takes_its_inputs(name: str) ->
 
     assert _names(graph, "reads") == ["l"]
     assert _names(graph, "s") == list(graph.inputs)
-    assert graph.with_inputs({"l": "x"}, up_to=["reads"]).status == "ready"
+    assert Run(graph, {"l": "x"}, up_to=["reads"]).status == "ready"
 
 
 # -- a graph with problems ----------------------------------------------------------------------------------------
@@ -225,7 +223,7 @@ def test_a_node_that_cant_be_called_takes_what_its_record_names_and_those_it_rea
         }
     )
 
-    assert _refused(lambda: graph.with_inputs(up_to=["after"])) == [
+    assert _refused(lambda: Run(graph, up_to=["after"])) == [
         ("unknown_input", ("nodes", "broken", "inputs", "gone"))
     ]
     assert set(_names(graph, "broken")) == {"url", "l", "q"}
@@ -342,7 +340,7 @@ def test_it_refuses_what_up_to_refuses_in_the_same_way(up_to: Any) -> None:
         }
     )
     refusals = []
-    for call in (lambda: graph.inputs_up_to(up_to), lambda: graph.with_inputs(up_to=up_to)):
+    for call in (lambda: graph.inputs_up_to(up_to), lambda: Run(graph, up_to=up_to)):
         with pytest.raises(InvalidCallError) as refused:
             call()
         refusals.append(refused.value.problems)
@@ -399,10 +397,10 @@ def test_a_value_for_each_required_one_is_what_up_to_asks_for() -> None:
             assert "missing_input" not in problems
             continue
         pressed += 1
-        assert graph.with_inputs(required, up_to=up_to).status == "ready"
+        assert Run(graph, required, up_to=up_to).status == "ready"
         for name in required:
             rest = {other: "x" for other in required if other != name}
-            assert _refused(lambda rest=rest: graph.with_inputs(rest, up_to=up_to)) == [
+            assert _refused(lambda rest=rest: Run(graph, rest, up_to=up_to)) == [
                 ("missing_input", ("inputs", name))
             ]
     assert pressed > 100 and refused > 20
@@ -411,7 +409,7 @@ def test_a_value_for_each_required_one_is_what_up_to_asks_for() -> None:
 def _problems_up_to(graph: Graph[None], up_to: list[str]) -> list[str]:
     """Returns the kinds of problem ``up_to=`` refuses when every graph input has a value."""
     try:
-        graph.with_inputs(dict.fromkeys(graph.inputs, "x"), up_to=up_to)
+        Run(graph, dict.fromkeys(graph.inputs, "x"), up_to=up_to)
     except InvalidCallError as refused:
         return [problem.type for problem in refused.problems]
     return []

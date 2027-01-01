@@ -192,7 +192,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
         inside its graph changes the hash too, even when the node that returns the list keeps its id. A node with
         no loops around its subgraph writes its own loops alone, so its hash is the same in every place it's used.
 
-        A run can reuse calls from an earlier run (``with_inputs(previous=run)``), but only while this hash is the
+        A run can reuse calls from an earlier run (``Run(graph, previous=run)``), but only while this hash is the
         same. So the node is called again if it's redeclared under the same id and version with other code, an
         input or output of another type, limit or choice, other branches, other loops, or ``asks`` turned on or off.
         Branches are in it because an outcome that gave two outputs a value can't be reused once they are branches.

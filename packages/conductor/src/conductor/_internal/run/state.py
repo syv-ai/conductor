@@ -52,7 +52,7 @@ _EndedForGood = Literal["complete", "cancelled", "declined"]
 
 #: The status of a run, as ``run.status`` gives it. ``ready``, ``waiting`` and ``complete`` come from its outcomes.
 #: ``running`` is a copy made while a ``resume()`` is still going. ``cancelled`` is a run the host cancelled, and
-#: ``declined`` one a person ended with ``run.with_decline``. The other three say how the last ``resume()`` ended the
+#: ``declined`` one a person ended with ``run.decline``. The other three say how the last ``resume()`` ended the
 #: run early. Each status is in one of three groups: ``RUN_GOING_ON``, ``RUN_ENDED_EARLY`` and
 #: ``RUN_ENDED_FOR_GOOD``.
 RunStatus = Literal[_GoingOn, _EndedEarly, _EndedForGood]
@@ -72,7 +72,7 @@ RUN_ENDED_FOR_GOOD: tuple[RunStatus, ...] = get_args(_EndedForGood)
 class Declined:
     """A call a person declined to answer: where it is, what it asked, and the reason they gave.
 
-    ``run.with_decline`` keeps it with the run, so ``run.asked`` can list the decline, and a saved run writes it. Say
+    ``run.decline`` keeps it with the run, so ``run.asked`` can list the decline, and a saved run writes it. Say
     ``approve`` waited for its second line and the person declined it as "Over budget". It is
     ``Declined(("approve",), (1,), Unanswered("Approve b?", fingerprint=None), "Over budget")``.
 
@@ -107,7 +107,7 @@ class EndedEarly(ConductorModel):
     """How a run ended before it was complete, and why.
 
     A ``resume()`` ends a run early as ``failed``, ``stopped`` or ``timed_out``, and the next ``resume()`` goes on from
-    where it stopped. A cancel ends it as ``cancelled`` and ``run.with_decline`` as ``declined``, and both are final
+    where it stopped. A cancel ends it as ``cancelled`` and ``run.decline`` as ``declined``, and both are final
     (``for_good``).
 
     A decline keeps the call declined, in ``declined``, and no ``cause``: its ``answer_declined`` is made from the
@@ -123,7 +123,7 @@ class EndedEarly(ConductorModel):
     Attributes:
         status: ``failed`` when a node raised, ``stopped`` when a series had more items than ``max_items``,
             ``cancelled`` when the run's ``cancel`` (given to ``resume``, ``graph.run`` or ``stream``) was set, or by
-            ``run.with_cancel``,
+            ``run.cancel``,
             ``timed_out`` when the ``timeout`` passed, and ``declined`` when a person declined to answer a question.
         cause: The problem that ended the run, with its ``loc`` and type. ``None`` for a ``declined`` run.
         declined: For a ``declined`` run, the call declined. ``None`` for any other status.
@@ -217,8 +217,8 @@ def _traceback_text(raised: BaseException) -> str:
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a
-#: checkpoint or the run a stream hands back. An ``EndedEarly`` when it ended early, or when ``run.with_cancel`` or
-#: ``run.with_decline`` ended it. ``None`` when it made every call that was ready.
+#: checkpoint or the run a stream hands back. An ``EndedEarly`` when it ended early, or when ``run.cancel`` or
+#: ``run.decline`` ended it. ``None`` when it made every call that was ready.
 LastResume = EndedEarly | Literal["running"] | None
 
 
@@ -248,7 +248,7 @@ def status_of(outcomes: RunOutcomes, last_resume: LastResume) -> tuple[RunStatus
 def cause_of(ended_early: EndedEarly, outcomes: RunOutcomes) -> Problem:
     """Returns the problem that ended a run early.
 
-    A decline's is ``answer_declined`` at the call declined, with the reason given, as ``run.with_decline`` makes it.
+    A decline's is ``answer_declined`` at the call declined, with the reason given, as ``run.decline`` makes it.
     Any other is the ``cause`` it keeps.
 
     Raises:

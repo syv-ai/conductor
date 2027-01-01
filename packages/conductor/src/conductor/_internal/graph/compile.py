@@ -1113,7 +1113,7 @@ def _graph_port(
     It has the type of ``of_type``, so it reads and writes the same values, and the widget the ports ``typed`` agree on,
     if any. Its title is the record's, when the record gives one. Otherwise it is the title that every port in
     ``shown_by`` has, and none when they differ, so an editor shows the name. Its description follows the same rule.
-    So do each choice's title and description, which a registry may give (``registry.with_titles``): the one that every
+    So do each choice's title and description, which a registry may give (``registry.reword``): the one that every
     port with that choice shows, or else the type's own. The suggestions are those the ports ``typed`` agree on, as
     the widget is.
 

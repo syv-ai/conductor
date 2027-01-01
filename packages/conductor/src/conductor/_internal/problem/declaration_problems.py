@@ -901,7 +901,7 @@ def invalid_declaration_argument(
     ``.``, ``/``, ``@`` or ``~``, since sources, node paths and waiting ids are written with them (``not_a_name``). A type's id, given to ``@host_type``, is one word of letters, digits, ``_``, ``.`` or ``-`` that starts with a letter
     or ``_``, since it is written inside other ids such as ``list[money]`` (``type_id_not_one_word``). It isn't the id
     of one of conductor's own types, such as ``str`` (``conductors_own_type_id``). A key of what
-    ``registry.with_titles`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a
+    ``registry.reword`` is given names something in the registry (``not_in_registry``): under ``nodes`` a node, a
     port that node declares or a hook of it may give, or one choice of a port it declares, under ``types`` a type, and under ``categories`` the category
     of a node. A title, a description and ``deprecated`` are what a person reads in a palette, so none is empty or only
     whitespace (``blank_text``), and neither is a ``Param``'s. ``@host_type`` put above a class conductor names itself, such as ``HttpUrl``, is refused too

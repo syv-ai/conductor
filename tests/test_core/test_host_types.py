@@ -932,11 +932,11 @@ def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> N
     graph = Graph.compile(make_graph(pick), registry)
     run = graph.run_sync({"name": "home"})
     (waiting,) = run.waiting
-    queued = run.with_answers({waiting.id: Point(3, 4)})
+    queued = run.answer({waiting.id: Point(3, 4)})
 
     assert [question.name for question in waiting.questions] == ["result"]
     assert queued.resume_sync().outputs == {"result": Point(3, 4)}
-    assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume_sync().outputs == {
+    assert run.answer({waiting.id: {"x": 3, "y": 4}}).resume_sync().outputs == {
         "result": Point(3, 4)
     }
     assert Run.from_json(queued.to_json(), graph).resume_sync().outputs == {"result": Point(3, 4)}
@@ -993,7 +993,7 @@ def test_a_series_of_rows_with_a_hosts_class_in_a_cell_runs_and_its_saved_run_re
     graph = Graph.compile(make_graph(rows), registry)
     run = graph.run_sync({})
     if given == "answered":
-        run = run.with_answers(run.waiting[0], [value]).resume_sync()
+        run = run.answer(run.waiting[0], [value]).resume_sync()
 
     assert run.outputs == {"result": [value]}
     assert Run.from_json(run.to_json(), graph).outputs == {"result": [value]}
@@ -1817,7 +1817,7 @@ def test_a_plain_dataclass_in_a_row_is_read_by_the_rows_config_and_its_saved_run
     registry = registry_of(labels)
     graph = Graph.compile(make_graph(labels), registry)
     run = graph.run_sync({})
-    run = run.with_answers(run.waiting[0], [{"label": {"text": "  a  "}}]).resume_sync()
+    run = run.answer(run.waiting[0], [{"label": {"text": "  a  "}}]).resume_sync()
 
     assert run.outputs == {"result": [{"label": Label("a")}]}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs

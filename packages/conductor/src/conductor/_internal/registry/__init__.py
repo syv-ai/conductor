@@ -6,7 +6,7 @@ to a ``NodeRegistry``, much like routes go on a FastAPI router. A graph is then 
 ``type.py`` has ``NodeRegistry``. ``describe.py`` has what an editor's palette is shown of it: every node, every
 category and every type. ``upgrade.py`` moves the nodes of a graph record to newer versions, for
 ``registry.upgrade``. ``validator.py`` checks the titles a host gives the nodes, types and categories, for
-``registry.with_titles``.
+``registry.reword``.
 
 This package stands above ``graph/``: to describe a subgraph's inputs and outputs, ``describe()`` compiles it.
 """

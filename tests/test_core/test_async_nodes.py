@@ -126,7 +126,7 @@ async def test_awaited_an_async_node_runs_on_the_callers_loop():
 
 async def test_resume_goes_on_with_a_run_and_leaves_the_old_one():
     seen = Seen()
-    run = _graph(translate).with_inputs({"page": "a"})
+    run = Run(_graph(translate), {"page": "a"})
     assert (await run.resume(context=seen)).outputs == {"result": "A"}
     assert run.status == "ready", "the run it was called on is left as it was"
     assert seen.loops == [asyncio.get_running_loop()]
@@ -136,9 +136,7 @@ async def test_iterated_an_async_node_runs_on_the_loop_that_iterates():
     seen = Seen()
     events = [
         event
-        async for event in _graph(pages, translate, join)
-        .with_inputs({"count": 2})
-        .stream(context=seen)
+        async for event in Run(_graph(pages, translate, join), {"count": 2}).stream(context=seen)
     ]
     assert isinstance(events[-1], RunEnd)
     assert events[-1].run.outputs == {"result": "P0+P1"}
@@ -191,9 +189,7 @@ async def test_a_client_made_on_the_apps_loop_works_in_every_call():
         assert (await client.get("/before")).text == "/before"
         first = await graph.run({"text": "a b c d e f"}, context=client)
         assert first.outputs == {"result": "/a+/b+/c+/d+/e+/f"}
-        assert (await first.with_inputs({"text": "g a"}).resume(context=client)).outputs == {
-            "result": "/g+/a"
-        }
+        assert (await first.again({"text": "g a"}, context=client)).outputs == {"result": "/g+/a"}
         assert (await client.get("/after")).text == "/after"
 
 
@@ -241,7 +237,7 @@ async def test_it_may_ask_a_person():
     run = await _both_ways(_graph(approve, write), {"line": "a"})
     (waiting,) = run.waiting
     assert (run.status, waiting.prompt) == ("waiting", "Approve a?")
-    answered = await run.with_answers(waiting, True).resume()
+    answered = await run.answer(waiting, True).resume()
     assert answered.outputs == {"result": "approved: True"}
 
 
@@ -353,7 +349,7 @@ async def test_what_it_emits_comes_between_its_start_and_its_outcome():
     graph = Graph.compile(make_graph(count), registry)
     told = [
         event.event if isinstance(event, NodeEmitted) else type(event)
-        async for event in graph.with_inputs({"to": 2}).stream()
+        async for event in Run(graph, {"to": 2}).stream()
         if isinstance(event, NodeStart | NodeEmitted | NodeComplete)
     ]
     assert told == [NodeStart, 0, 1, 2, NodeComplete]
@@ -653,7 +649,7 @@ async def test_a_cancelled_run_keeps_what_the_other_calls_gave():
 async def test_a_cancelled_call_is_not_told_as_a_failure():
     seen, cancel = Seen(), AsyncioEvent()
     told = []
-    async for event in _graph(wait).with_inputs({"text": "a"}).stream(context=seen, cancel=cancel):
+    async for event in Run(_graph(wait), {"text": "a"}).stream(context=seen, cancel=cancel):
         told.append(type(event).__name__)
         if isinstance(event, NodeStart):
             await _started(seen)
@@ -692,7 +688,7 @@ async def test_a_cancel_also_ends_the_calls_a_failed_run_waits_for():
         inputs={"text": ["wait.text", "fail.text"]},
         outputs={"a": "wait.result", "b": "fail.result"},
     )
-    async for event in graph.with_inputs({"text": "a"}).stream(context=seen, cancel=cancel):
+    async for event in Run(graph, {"text": "a"}).stream(context=seen, cancel=cancel):
         if isinstance(event, NodeFailed):
             cancel.set()
         if isinstance(event, RunEnd):
@@ -710,10 +706,8 @@ async def test_a_hand_back_waits_for_the_call_and_keeps_its_outcome():
         return text.upper()
 
     seen, last = Seen(), None
-    stream = (
-        _graph(slow, translate)
-        .with_inputs({"text": "a"})
-        .stream(context=seen, hand_back=hand_back, checkpoint_every=_FOR_EVER)
+    stream = Run(_graph(slow, translate), {"text": "a"}).stream(
+        context=seen, hand_back=hand_back, checkpoint_every=_FOR_EVER
     )
     async for event in stream:
         if isinstance(event, NodeStart):
@@ -731,10 +725,8 @@ async def test_a_hand_back_waits_for_the_call_and_keeps_its_outcome():
 
 async def test_a_cancel_after_a_hand_back_ends_the_call_and_the_run_still_goes_on_later():
     seen, hand_back, cancel, last = Seen(), ThreadEvent(), ThreadEvent(), None
-    stream = (
-        _graph(wait)
-        .with_inputs({"text": "a"})
-        .stream(context=seen, hand_back=hand_back, cancel=cancel, checkpoint_every=_FOR_EVER)
+    stream = Run(_graph(wait), {"text": "a"}).stream(
+        context=seen, hand_back=hand_back, cancel=cancel, checkpoint_every=_FOR_EVER
     )
     async for event in stream:
         if isinstance(event, NodeStart):
@@ -790,7 +782,7 @@ async def test_cancelling_the_task_that_awaits_a_run_cancels_its_calls():
 async def test_a_break_out_of_a_stream_cancels_an_async_call_at_once():
     """Nothing else holds the stream, so Python closes it as the loop is left."""
     seen, before = Seen(), _scheduler_threads()
-    async for event in _graph(wait).with_inputs({"text": "a"}).stream(context=seen):
+    async for event in Run(_graph(wait), {"text": "a"}).stream(context=seen):
         if isinstance(event, NodeStart):
             await _started(seen)
             break
@@ -807,7 +799,7 @@ async def test_a_break_out_of_a_stream_lets_a_def_call_end_and_starts_no_other()
         may_return.wait(_FOR_EVER)
         return page
 
-    run = _graph(pages, slow).with_inputs({"count": 5})
+    run = Run(_graph(pages, slow), {"count": 5})
     async for event in run.stream(context=Seen()):
         if isinstance(event, NodeStart) and event.loc == ("slow",):
             break
@@ -821,7 +813,7 @@ async def test_a_break_out_of_a_stream_lets_a_def_call_end_and_starts_no_other()
 
 async def test_a_stream_kept_in_a_variable_runs_on_after_a_break_until_it_is_closed():
     seen = Seen()
-    events = _graph(wait).with_inputs({"text": "a"}).stream(context=seen)
+    events = Run(_graph(wait), {"text": "a"}).stream(context=seen)
     async for event in events:
         if isinstance(event, NodeStart):
             await _started(seen)
@@ -1187,7 +1179,7 @@ async def test_an_estimate_calls_async_nodes_that_cost_nothing_and_has_a_plain_t
         seen.append(asyncio.get_running_loop())
         return [f"f{number}" for number in range(most)]
 
-    ready = _graph(files, translate).with_inputs({"most": 2})
+    ready = Run(_graph(files, translate), {"most": 2})
     progress = await ready.estimate()
     assert progress.nodes["translate"].total == 2
     assert await asyncio.to_thread(ready.estimate_sync) == progress

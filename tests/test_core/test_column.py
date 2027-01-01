@@ -26,6 +26,7 @@ from conductor import (
     NodeDeclarationError,
     NodeDefinition,
     Param,
+    Run,
     Series,
     Table,
     node,
@@ -184,7 +185,7 @@ def test_a_graph_input_that_gives_a_column_takes_and_describes_the_columns() -> 
     assert schema["properties"]["by"]["enum"] == ["region", "amount"]
     assert graph.run_sync({"by": "region"}).status == "complete"
     with pytest.raises(Exception, match="'region' or 'amount'"):
-        graph.with_inputs({"by": "amuont"})
+        Run(graph, {"by": "amuont"})
 
 
 def test_a_table_given_as_a_graph_input_has_the_columns_another_input_names() -> None:
