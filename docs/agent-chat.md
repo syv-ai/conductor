@@ -221,7 +221,7 @@ print(wrong.status_code)  # 422
 right = {"answers": {question["id"]: True}}
 print(client.post("/chats/c1/calls/call-1", json=right).json()["questions"])  # {}
 print(client.post("/chats/c1/calls/call-1", json=right).status_code)  # 422
-print(client.post("/chats/c1", json={}).json()["text"])  # {'result': 'paid 50'}
+print(client.post("/chats/c1", json={}).json()["text"])  # {'outputs': {'result': 'paid 50'}, 'failed_calls': []}
 print(payments)  # ['50 for A1, by ida']
 ```
 

@@ -54,3 +54,8 @@ def told(result: AgentRunResult[Any]) -> list[tuple[str, Any]]:
         for part in message.parts
         if isinstance(part, ToolReturnPart)
     ]
+
+
+def succeeded(outputs: Mapping[str, Any]) -> tuple[str, Any]:
+    """Returns what ``told`` gives of a call that succeeded with those outputs, and no failed call."""
+    return ("success", {"outputs": outputs, "failed_calls": []})

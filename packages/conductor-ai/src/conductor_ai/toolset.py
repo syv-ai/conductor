@@ -32,7 +32,7 @@ from pydantic_ai import (
 )
 
 from conductor_ai.names import tool_name
-from conductor_ai.result import tool_result
+from conductor_ai.result import result_schema, tool_result
 
 #: The metadata key by which pydantic-ai-harness keeps a tool out of the code a model writes. A question there would be
 #: an error to that code, and the saved run would be lost.
@@ -55,7 +55,7 @@ class NodeToolset[D](FunctionToolset[D]):
     ``NodeRegistry(context_type=Services)``, or those of a registry that names no context.
 
     A call's arguments are checked before anything else happens, and a wrong one goes back to the model to mend. What
-    the model is told of the call is what ``tool_result`` says. A node that raises ``Ask`` defers the call, with
+    the model is told of the call is what ``tool_result`` says, and the tool's ``return_schema`` describes it. A node that raises ``Ask`` defers the call, with
     ``kind="question"``. Its metadata has the run that waits: ``graph``, the record of the tool's graph, and ``run``,
     the saved run.
 
@@ -157,7 +157,7 @@ def _tool(
         # Its InvalidCallError is a pydantic ValidationError, which Pydantic AI sends back to the model to mend.
         Run(graph, arguments)
 
-    async def call(ctx: RunContext[Any], /, **arguments: Any) -> JsonValue:
+    async def call(ctx: RunContext[Any], /, **arguments: Any) -> dict[str, JsonValue]:
         run = await _run(graph, arguments, ctx, context=ctx.deps if takes_context else None)
         if run.status == "waiting":
             held = {"graph": graph.record.model_dump(mode="json"), "run": run.to_json()}
@@ -167,7 +167,7 @@ def _tool(
             raise result
         return result
 
-    return Tool.from_schema(
+    tool = Tool.from_schema(
         call,
         name=tool_name(node.id),
         description=_lines(node.title, node.description),
@@ -181,6 +181,9 @@ def _tool(
             _NATIVE_IN_CODE_MODE: node.asks,
         },
     )
+    # from_schema takes no schema of what the tool returns
+    tool.function_schema.return_schema = result_schema(graph)
+    return tool
 
 
 async def _run(

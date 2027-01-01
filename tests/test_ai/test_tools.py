@@ -14,7 +14,7 @@ from pydantic import BaseModel, Discriminator
 from pydantic_ai import Agent, ToolDefinition, UserError
 from pydantic_ai.models.test import TestModel
 
-from tests.test_ai.scripted import agent_of, told
+from tests.test_ai.scripted import agent_of, succeeded, told
 
 Customer = Annotated[
     str,
@@ -158,7 +158,7 @@ def test_a_table_is_offered_as_rows_first() -> None:
     schema = definitions(toolset)["greet"].parameters_json_schema
     assert schema["properties"]["people"]["anyOf"][0]["type"] == "array"
     calls = [("greet", {"people": [{"name": "Ida"}, {"name": "Bo"}]})]
-    assert told(agent_of(toolset, calls).run_sync("x")) == [("success", {"result": "Ida Bo"})]
+    assert told(agent_of(toolset, calls).run_sync("x")) == [succeeded({"result": "Ida Bo"})]
 
 
 # --- names -------------------------------------------------------------------
@@ -216,7 +216,7 @@ def test_an_inputs_name_is_one_every_provider_takes_and_its_own_name_is_describe
     assert "description" not in schema["properties"]["efternavn"]
 
     calls = [("greet", {"f_rste_navn": "Ida"})]
-    assert told(agent_of(toolset, calls).run_sync("x")) == [("success", {"result": "Ida !"})]
+    assert told(agent_of(toolset, calls).run_sync("x")) == [succeeded({"result": "Ida !"})]
 
 
 def test_a_refused_input_is_named_as_the_model_knows_it() -> None:
@@ -265,7 +265,7 @@ def test_an_input_may_have_any_name_a_python_parameter_has(name: str) -> None:
 
     calls = [("sub", {name: "abc"})]
     result = agent_of(NodeToolset(registry, registry), calls).run_sync("x")
-    assert told(result) == [("success", {"result": 3})]
+    assert told(result) == [succeeded({"result": 3})]
 
 
 # --- which nodes are tools ---------------------------------------------------
@@ -287,7 +287,14 @@ def test_only_the_nodes_named_are_offered_and_a_subgraph_still_runs_the_others()
     toolset = NodeToolset(guarded(), ["upper"])
     assert set(toolset.tools) == {"upper"}
     result = agent_of(toolset, [("upper", {"text": "a"})]).run_sync("x")
-    assert told(result) == [("success", {"result": "A"})]
+    assert told(result) == [succeeded({"result": "A"})]
+
+
+def test_a_registrys_filter_picks_the_tools_and_a_subgraph_still_finds_its_nodes() -> None:
+    registry = guarded()
+    toolset = NodeToolset(registry, registry.filter(lambda node: node.id.startswith("up")))
+    result = agent_of(toolset, [("upper", {"text": "a"})]).run_sync("x")
+    assert told(result) == [succeeded({"result": "A"})]
 
 
 def test_a_named_node_that_cannot_be_a_tool_is_refused_where_the_toolset_is_made() -> None:

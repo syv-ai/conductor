@@ -77,3 +77,25 @@ def test_a_node_that_asks_stops_the_agent_and_nothing_is_done_twice(asking: str)
     assert last.output == "done"
     assert told(last)[-1][0] == "success"
     assert done == (["reserved A1"] if asking == "approve" else ["reserved A1", "paid A1"])
+
+
+def test_the_models_code_reads_a_result_by_the_shape_every_tool_has() -> None:
+    agent = agent_of(
+        NodeToolset(registry, ["reserve"]),
+        [code("held = await reserve(order='A1')\nheld['outputs']['result'] + '!'")],
+        capabilities=[CodeMode()],
+    )
+    assert told(agent.run_sync("x")) == [("success", "A1!")]
+
+
+def test_a_tool_a_person_approves_is_kept_out_of_the_code_by_its_metadata() -> None:
+    toolset = NodeToolset(registry, ["reserve"]).approval_required()
+    agent = agent_of(
+        toolset.with_metadata(native_in_code_mode=True),
+        [("reserve", {"order": "A1"})],
+        capabilities=[CodeMode()],
+    )
+    stopped = agent.run_sync("x")
+    assert isinstance(stopped.output, DeferredToolRequests)
+    assert [call.tool_name for call in stopped.output.approvals] == ["reserve"]
+    assert done == []

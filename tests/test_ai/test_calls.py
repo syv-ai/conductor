@@ -1,6 +1,7 @@
 """How a call of a node's tool ends, and what the model is told of it."""
 
 import asyncio
+import json
 import time
 from asyncio import CancelledError, Event
 from collections.abc import Iterator
@@ -26,6 +27,7 @@ from conductor import (
     make_graph,
 )
 from conductor_ai import NodeToolset, tool_result
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel
 from pydantic_ai import Agent, CustomEvent, RunContext, ToolDefinition, UserError
 from pydantic_ai.exceptions import ToolRetriesExceeded
@@ -33,7 +35,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from tests.test_ai.scripted import agent_of, calling, told
+from tests.test_ai.scripted import agent_of, calling, succeeded, told
 
 SECRET = "S3CRET-4711"
 
@@ -130,7 +132,7 @@ def test_a_wrong_argument_goes_back_to_the_model_with_no_value_quoted() -> None:
         ("invalid_input", ["inputs", "number"]),
     ]
     assert SECRET not in str(problems)
-    assert last == ("success", {"result": 4})
+    assert last == succeeded({"result": 4})
 
 
 def test_wrong_arguments_count_against_the_agents_retries() -> None:
@@ -163,7 +165,7 @@ def test_every_output_is_told_by_its_name_as_json() -> None:
 
     registry.node("split")(split)
     result = agent_of(NodeToolset(registry, registry), [("split", {"text": "ab"})]).run_sync("x")
-    assert told(result) == [("success", {"head": "a", "sizes": [1.5, "Infinity"]})]
+    assert told(result) == [succeeded({"head": "a", "sizes": [1.5, "Infinity"]})]
 
 
 def test_a_graph_is_a_tool_that_runs_per_item() -> None:
@@ -181,7 +183,7 @@ def test_a_graph_is_a_tool_that_runs_per_item() -> None:
     result = agent_of(NodeToolset(registry, registry), [("shout-all", {"text": "a\nb"})]).run_sync(
         "x"
     )
-    assert told(result) == [("success", {"result": ["A", "B"]})]
+    assert told(result) == [succeeded({"result": ["A", "B"]})]
 
 
 def test_there_is_nothing_to_tell_of_a_run_with_calls_left() -> None:
@@ -214,7 +216,7 @@ def test_the_agents_deps_is_the_runs_context() -> None:
         toolsets=[NodeToolset(signing(), ["sign"])],
     )
     result = agent.run_sync("x", deps=Services("Ida"))
-    assert told(result) == [("success", {"result": "Done, Ida"})]
+    assert told(result) == [succeeded({"result": "Done, Ida"})]
 
 
 def test_a_registry_with_no_context_is_for_an_agent_with_any_deps() -> None:
@@ -226,7 +228,7 @@ def test_a_registry_with_no_context_is_for_an_agent_with_any_deps() -> None:
         toolsets=[NodeToolset(registry, registry)],
     )
     result = agent.run_sync("x", deps=Services("Ida"))
-    assert told(result) == [("success", {"result": 2})]
+    assert told(result) == [succeeded({"result": 2})]
 
 
 @pytest.mark.parametrize("deps", [None, "Ida"])
@@ -264,7 +266,7 @@ def test_a_nodes_concurrency_holds_across_the_calls_of_one_response(concurrency:
 
     calls = [("read", {"page": page}) for page in range(4)]
     result = agent_of(NodeToolset(registry, registry), calls).run_sync("x")
-    assert told(result) == [("success", {"result": page}) for page in range(4)]
+    assert told(result) == [succeeded({"result": page}) for page in range(4)]
     assert most == concurrency
 
 
@@ -380,7 +382,7 @@ def test_a_person_approves_only_arguments_the_node_takes() -> None:
 
     approved = first.output.build_results(approve_all=True)
     last = agent.run_sync(message_history=first.all_messages(), deferred_tool_results=approved)
-    assert told(last)[-1] == ("success", {"result": "paid 5"})
+    assert told(last)[-1] == succeeded({"result": "paid 5"})
 
 
 def test_tools_may_be_left_for_the_model_to_search_for() -> None:
@@ -394,3 +396,40 @@ def test_tools_may_be_left_for_the_model_to_search_for() -> None:
         "x"
     )
     assert offered[0].isdisjoint({"look-up", "refund"})
+
+
+def test_a_tool_says_what_it_returns_and_a_model_is_told_it_when_asked_to() -> None:
+    offered = list[ToolDefinition]()
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        offered.extend(info.function_tools)
+        return ModelResponse([TextPart("done")])
+
+    toolset = NodeToolset(shop(), ["refund"])
+    Agent(FunctionModel(reply), toolsets=[toolset.include_return_schemas()]).run_sync("x")
+    [tool] = offered
+    assert tool.description is not None
+    told_of, _, returns = tool.description.partition("Return schema:")
+    assert told_of.strip() == "Refund\nPays an amount back."
+    assert json.loads(returns) == toolset.tools["refund"].tool_def.return_schema
+
+
+class Invoice(BaseModel):
+    number: str
+    corrects: "Invoice | None" = None
+
+
+def test_what_a_model_is_told_fits_the_tools_return_schema() -> None:
+    registry = NodeRegistry()
+
+    @registry.node("find")
+    def find(number: str) -> Invoice:
+        return Invoice(number=number, corrects=Invoice(number="A0"))
+
+    registry.add(failing["skipping"])
+    toolset = NodeToolset(registry, registry)
+    calls = [("find", {"number": "A1"}), ("skipping", {"customer": "Ida"})]
+    result = agent_of(toolset, calls).run_sync("x")
+    for (name, _), (outcome, content) in zip(calls, told(result), strict=True):
+        assert outcome == "success"
+        Draft202012Validator(toolset.tools[name].tool_def.return_schema).validate(content)

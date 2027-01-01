@@ -1,6 +1,6 @@
 # Nodes as an agent's tools
 
-An agent is a language model that calls tools until it has an answer. `syv-conductor-ai` makes your nodes the tools of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent. The model fills in a node's inputs, conductor checks them and runs the node, and the model is told what came of it.
+An agent is a language model that calls tools until it has an answer. `syv-conductor-ai` is built on [Pydantic AI](https://pydantic.dev/docs/ai/), and makes your nodes the tools of its agents. The model fills in a node's inputs, conductor checks them and runs the node, and the model is told what came of it.
 
 ```bash
 uv add syv-conductor-ai "pydantic-ai-slim[anthropic]"
@@ -47,7 +47,7 @@ def refund(ctx: Context[Services], order: str, amount: Annotated[int, Param(ge=1
 model = TestModel()  # yours: "anthropic:claude-sonnet-5-6"
 agent = Agent(model, deps_type=Services, toolsets=[NodeToolset(registry, ["price", "refund"])])
 result = agent.run_sync("What did A1 cost?", deps=Services("ida"))
-print(result.output)  # {"price":{"result":250},"refund":{"result":"ida paid 1 back for a"}}
+print(result.output)  # {"price":{"outputs":{"result":250},"failed_calls":[]},"refund":{"outputs":{"result":"ida paid 1 back for a"},"failed_calls":[]}}
 ```
 
 `TestModel` is Pydantic AI's model for tests. It calls every tool once, with arguments made up from the schema, and no request is sent.
@@ -97,12 +97,13 @@ The name is made from the id alone, so a saved conversation finds its tool again
 | The run | The model is told |
 |---|---|
 | a wrong argument | what is wrong with each, so it can try again; it counts against the agent's `retries`, which is 1 unless you set it |
-| complete | the outputs by name: `{"result": 250}` |
-| complete, and a call failed under `Policy(on_failure="skip")` | the outputs, and the message of each failed call: `{"outputs": {"result": null}, "failed_calls": ["..."]}` |
+| complete | the outputs by name: `{"outputs": {"result": 250}, "failed_calls": []}` |
+| complete, and a call failed under `Policy(on_failure="skip")` | the same, with the message of each failed call: `{"outputs": {"result": null}, "failed_calls": ["..."]}` |
 | waiting for a person | nothing yet: the agent stops ("A node that asks a person") |
 | declined | that the call failed, since a person was asked and said no, with the reason they gave |
 | failed, or ended early in another way | that the call failed, with the message of `run.cause` |
 
+- A tool has a schema of what it returns, as its `return_schema`. To send it to the model too, write `toolset.include_return_schemas()`.
 - Conductor makes its own retries first, as the node's `Policy` says. A failure the model is told of is final, and isn't counted as one of its retries.
 - To give a node a time limit, use `Policy(attempt_timeout=)`. A `timeout` you set on the tool itself, as Pydantic AI lets you, tells the model to try again, while a `def` node runs on to its end on its thread. So a node that pays could pay twice.
 - A large table goes to the model whole. Return what it needs.
@@ -111,27 +112,55 @@ The name is made from the id alone, so a saved conversation finds its tool again
 
 ## Which tools, and when
 
-Pydantic AI's own wrappers do this. `tool.metadata` has the node's `id`, `version`, `category`, `tags`, `extra` and `asks`:
+**Pick by the node.** `registry.filter` takes a predicate on the node and gives a registry, and a registry gives its ids:
 
 ```python
-from typing import Any
+readers = NodeToolset(registry, registry.filter(lambda node: "read" in node.tags))
+print(list(readers.tools))  # ['price']
+```
 
+The first argument is the whole registry, so a subgraph you pick still finds the nodes it is made of.
+
+**Pick by the user, at each step.** The rest are Pydantic AI's own, and work on a `NodeToolset` as on any toolset. `filtered` is asked before each request to the model. `tool.metadata` has the node's `id`, `version`, `category`, `tags`, `extra` and `asks`:
+
+```python
 from pydantic_ai import RunContext, ToolDefinition
 
 
-def writes(ctx: RunContext[Services], tool: ToolDefinition, arguments: dict[str, Any]) -> bool:
-    return "write" in (tool.metadata or {})["tags"]
+def allowed(ctx: RunContext[Services], tool: ToolDefinition) -> bool:
+    return ctx.deps.user == "ida" or "read" in (tool.metadata or {})["tags"]
 
 
-toolset = NodeToolset(registry, ["price", "refund"])
-readers = toolset.filtered(lambda ctx, tool: "read" in (tool.metadata or {})["tags"])
-careful = toolset.approval_required(writes)  # a person approves each call of a node that writes
-searched = toolset.defer_loading()  # hundreds of nodes: the model searches for the tools it needs
+toolset = NodeToolset(registry, ["price", "refund"]).filtered(allowed)
 ```
 
-A wrong argument is refused before a person is asked to approve the call. A call that waits for approval is in the `approvals` of the agent's `DeferredToolRequests`, and has no run yet.
+**Ask for approval.** A person approves each call of these tools before it runs:
 
-**With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/),** `CodeMode()` has the model write Python that calls your nodes as functions. A node that may ask a person is left out of that code, by `native_in_code_mode` in its metadata, and stays a tool the model calls by itself. So its question stops the agent as it does anywhere. Inside the code it would be an error, and the model would try again, with whatever the code had already done.
+```python
+writers = NodeToolset(registry, registry.filter(lambda node: "write" in node.tags))
+careful = Agent(model, deps_type=Services, toolsets=[readers, writers.approval_required()], output_type=[str, DeferredToolRequests])
+stopped = careful.run_sync("Refund A1.", deps=Services("ida"))
+assert isinstance(stopped.output, DeferredToolRequests)
+print([call.tool_name for call in stopped.output.approvals])  # ['refund']
+
+approved = stopped.output.build_results(approve_all=True)
+last = careful.run_sync(message_history=stopped.all_messages(), deferred_tool_results=approved, deps=Services("ida"))
+print(isinstance(last.output, str))  # True
+```
+
+A wrong argument is refused before a person is asked. A call that waits for approval has no run yet. When it is approved, a node in it may still ask its own question.
+
+**Change the names.** `prefixed` keeps two toolsets apart, and `renamed` gives a tool another name, by the name it has:
+
+```python
+shop = NodeToolset(registry, ["price", "refund"]).renamed({"pay_back": "refund"}).prefixed("shop")  # shop_price, shop_pay_back
+```
+
+**Hundreds of nodes.** With `toolset.defer_loading()` the model searches for the tools it needs.
+
+`prepared` changes a tool's definition at each step, and `with_metadata` adds to its metadata. [Pydantic AI's page on toolsets](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) has them all.
+
+**With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/),** `CodeMode()` has the model write Python that calls your nodes as functions, typed by their schemas. A node that may ask a person is left out of that code, by `native_in_code_mode` in its metadata, and stays a tool the model calls by itself. So its question stops the agent as it does anywhere. Inside the code it would be an error, and the model would try again, with whatever the code had already done. An approval is an error there too, so keep those tools out yourself: `writers.approval_required().with_metadata(native_in_code_mode=True)`.
 
 **Nodes that differ from one run to the next,** such as those a user wrote, go in a function that makes the toolset. With `per_run_step=False` it is made once for a run, and not again for each request to the model:
 
@@ -152,7 +181,7 @@ def nodes_of_the_user(ctx: RunContext[Services]) -> NodeToolset[Services]:
     return NodeToolset(nodes_of(ctx.deps.user), offered_to(ctx.deps.user))
 
 
-print(helper.run_sync("What did A1 cost?", deps=Services("ida")).output)  # {"price":{"result":250}}
+print(helper.run_sync("What did A1 cost?", deps=Services("ida")).output)  # {"price":{"outputs":{"result":250},"failed_calls":[]}}
 ```
 
 Offer only ids the user's registry has. Any other is a `KeyError`, which ends the agent's run.
@@ -184,7 +213,7 @@ print(run.waiting[0].prompt)  # Approve 0?
 run = run.answer(run.waiting[0], True).resume_sync()
 results = stopped.output.build_results(calls={call.tool_call_id: tool_result(run)})
 last = clerk.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results)
-print(last.output)  # {"approve":{"result":true}}
+print(last.output)  # {"approve":{"outputs":{"result":true},"failed_calls":[]}}
 ```
 
 - The question is a `Waiting`, as in any run, so the form you draw for a graph's questions works here. [A chat with an agent over HTTP](agent-chat.md) has the whole of it.

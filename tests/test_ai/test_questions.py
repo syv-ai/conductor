@@ -3,7 +3,7 @@
 import json
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -21,10 +21,11 @@ from conductor import (
 )
 from conductor_ai import NodeToolset, tool_result
 from pydantic import TypeAdapter
-from pydantic_ai import AgentRunResult, DeferredToolRequests
+from pydantic_ai import AgentRunResult, DeferredToolRequests, RunContext, ToolDefinition
 from pydantic_ai.messages import ModelMessagesTypeAdapter
+from pydantic_ai.toolsets import AbstractToolset
 
-from tests.test_ai.scripted import Call, agent_of, told
+from tests.test_ai.scripted import Call, agent_of, succeeded, told
 
 REQUESTS = TypeAdapter(DeferredToolRequests)
 
@@ -133,12 +134,12 @@ def test_a_question_stops_the_agent_and_the_answer_is_the_tools_result() -> None
     assert (question.prompt, question.inputs) == ("Approve 500?", {"amount": 500})
 
     run = run.answer(question, True).resume_sync()
-    assert gone_on(result, requests, c0=tool_result(run)) == [("success", {"result": True})]
+    assert gone_on(result, requests, c0=tool_result(run)) == [succeeded({"result": True})]
 
 
 def test_a_call_that_needs_no_answer_does_not_stop_the_agent() -> None:
     result = agent_of(toolset, [("approve", {"amount": 5})]).run_sync("x")
-    assert told(result) == [("success", {"result": True})]
+    assert told(result) == [succeeded({"result": True})]
 
 
 def test_a_form_is_answered_with_what_it_does_not_propose() -> None:
@@ -147,7 +148,7 @@ def test_a_form_is_answered_with_what_it_does_not_propose() -> None:
     assert [question.name for question in run.waiting[0].questions] == ["amount", "reason"]
 
     run = run.answer(run.waiting[0], {"reason": "late"}).resume_sync()
-    assert tool_result(run) == {"amount": 50, "reason": "late"}
+    assert tool_result(run) == succeeded({"amount": 50, "reason": "late"})[1]
 
 
 def test_a_question_has_its_suggestions_and_its_choices_descriptions_after_it_is_stored() -> None:
@@ -158,7 +159,7 @@ def test_a_question_has_its_suggestions_and_its_choices_descriptions_after_it_is
     assert size.choices == (Choice("s", "Small", "Up to 10 GB"), Choice("l", "Large"))
 
     run = run.answer(run.waiting[0], {"store": "duckdb", "size": "s"}).resume_sync()
-    assert tool_result(run) == {"store": "duckdb", "size": "s"}
+    assert tool_result(run) == succeeded({"store": "duckdb", "size": "s"})[1]
 
 
 def test_a_subgraph_asks_twice_before_the_agent_goes_on() -> None:
@@ -170,7 +171,7 @@ def test_a_subgraph_asks_twice_before_the_agent_goes_on() -> None:
     requests.metadata["0-0"]["run"] = run.to_json()
     run = waiting_run(REQUESTS.validate_json(REQUESTS.dump_json(requests)))
     run = run.answer(run.waiting[0], "thanks").resume_sync()
-    assert gone_on(result, requests, c0=tool_result(run)) == [("success", {"result": "thanks"})]
+    assert gone_on(result, requests, c0=tool_result(run)) == [succeeded({"result": "thanks"})]
 
 
 @pytest.mark.parametrize(
@@ -210,9 +211,9 @@ def test_each_question_of_one_response_waits_and_the_other_calls_are_made() -> N
         answers[f"c{call_id[2:]}"] = tool_result(run)
     assert sorted(map(str, gone_on(result, requests, **answers))) == sorted(
         [
-            "('success', {'result': 250})",
-            "('success', {'result': True})",
-            "('success', {'result': False})",
+            str(succeeded({"result": 250})),
+            str(succeeded({"result": True})),
+            str(succeeded({"result": False})),
         ]
     )
 
@@ -257,7 +258,7 @@ def test_a_question_is_answered_in_another_process_from_json_alone() -> None:
         cwd=Path(__file__).parents[2],
     )
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == [["success", {"result": True}]]
+    assert json.loads(done.stdout) == [list(succeeded({"result": True}))]
 
 
 def test_a_question_outlives_a_deploy_with_a_new_version_of_its_node() -> None:
@@ -278,6 +279,49 @@ def test_a_question_outlives_a_deploy_with_a_new_version_of_its_node() -> None:
 
     run = waiting_run(requests, nodes=deployed)
     run = run.answer(run.waiting[0], True).resume_sync()
-    assert tool_result(run) == {"result": True}
+    assert tool_result(run) == succeeded({"result": True})[1]
     [tool] = NodeToolset(deployed, deployed).tools.values()
     assert list(tool.tool_def.parameters_json_schema["properties"]) == ["total"]
+
+
+def described(ctx: RunContext[Any], tools: list[ToolDefinition]) -> list[ToolDefinition]:
+    return [replace(tool, description="Pays it back.") for tool in tools]
+
+
+@pytest.mark.parametrize(
+    ("wrapped", "name"),
+    [
+        (toolset.filtered(lambda ctx, tool: (tool.metadata or {})["asks"]), "refund"),
+        (toolset.prefixed("shop"), "shop_refund"),
+        (toolset.renamed({"give_back": "refund"}), "give_back"),
+        (toolset.prepared(described), "refund"),
+        (toolset.approval_required(), "refund"),
+        (toolset.defer_loading(["look-up"]), "refund"),
+        (toolset.with_metadata(team="billing"), "refund"),
+        (toolset.include_return_schemas(), "refund"),
+        (
+            toolset.renamed({"give_back": "refund"}).prefixed("shop").approval_required(),
+            "shop_give_back",
+        ),
+    ],
+    ids=lambda value: value if isinstance(value, str) else type(value).__name__,
+)
+def test_a_subgraph_that_asks_goes_on_under_each_wrapper_of_pydantic_ais(
+    wrapped: AbstractToolset[Any], name: str
+) -> None:
+    agent = agent_of(wrapped, [(name, {"order": "A1"})])
+    result = agent.run_sync("x")
+    if isinstance(result.output, DeferredToolRequests) and result.output.approvals:
+        approved = result.output.build_results(approve_all=True)
+        result = agent.run_sync(
+            message_history=result.all_messages(), deferred_tool_results=approved
+        )
+    assert isinstance(result.output, DeferredToolRequests)
+
+    run = waiting_run(result.output)
+    run = run.answer(run.waiting[0], True).resume_sync()
+    run = run.answer(run.waiting[0], "thanks").resume_sync()
+    results = result.output.build_results(calls={"0-0": tool_result(run)})
+    last = agent.run_sync(message_history=result.all_messages(), deferred_tool_results=results)
+    assert last.output == "done"
+    assert told(last)[-1] == succeeded({"result": "thanks"})
