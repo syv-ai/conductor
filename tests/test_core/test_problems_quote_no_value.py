@@ -334,7 +334,7 @@ def _json(value: Any) -> str:
     return to_json(value).decode()
 
 
-#: Each place a value enters, with the code of the problem a refused value gets there. Each function is given a type,
+#: Each place a value enters, with the type of the problem a refused value gets there. Each function is given a type,
 #: a value it accepts and a value it refuses, and feeds the refused one in.
 WHERE_VALUES_ENTER = {
     "a-graph-input": (_graph_input, "invalid_input"),

@@ -65,7 +65,7 @@ def compute_hook_failed(
     """A node's ``compute_...`` hook raised a ``NodeError``.
 
     A ``NodeError`` keeps its message, since the hook's developer wrote it for people, with its own fix.
-    ``ctx.error`` is its ``code`` and ``ctx.error_ctx`` its ``ctx``. A hook that raises any other exception is
+    ``ctx.error`` is its ``type`` and ``ctx.error_ctx`` its ``ctx``. A hook that raises any other exception is
     ``compute_hook_raised``, and one that returns something compiling can't use is ``compute_hook_returned_invalid``.
 
     To fix it, do what the message says, or fix the hook. In the example, the hook of ``pick_some`` raises a
@@ -74,13 +74,13 @@ def compute_hook_failed(
     Args:
         loc: The node.
         reason: The ``NodeError``'s message.
-        error: The ``NodeError``'s ``code``.
+        error: The ``NodeError``'s ``type``.
         error_ctx: The ``NodeError``'s ``ctx``, if it has one.
 
     Example:
         def some_names(names: str) -> dict[str, type]:
             if not names:
-                raise NodeError("No output is named. Give the node a name.", code="no_names")
+                raise NodeError("No output is named. Give the node a name.", type="no_names")
             return {name: str for name in names.split(",")}
 
 
@@ -109,7 +109,7 @@ def compute_hook_returned_invalid(
       empty, and must not contain ``.``, ``/``, ``@`` or ``~``, since those are used to write sources, node paths and
       waiting ids.
     - ``added_input_exists``: ``compute_added_inputs`` added an input the node already declares.
-    - the code ``@node`` would refuse the port with, such as ``default_invalid`` or ``type_not_named``.
+    - the type ``@node`` would refuse the port with, such as ``default_invalid`` or ``type_not_named``.
 
     To fix it, change the constant the hook reads, or fix the hook. In the example, the hook of ``name_each`` builds
     an output's name from the text, and ``a.b`` holds a ``.``.
@@ -117,7 +117,7 @@ def compute_hook_returned_invalid(
     Args:
         loc: The node. If the hook gave a port a name it can't have, that name comes next.
         reason: Why compiling can't use what the hook returned.
-        errors: What is wrong with it, as one error whose ``type`` is one of the codes above.
+        errors: What is wrong with it, as one error whose ``type`` is one of the types above.
 
     Example:
         def named_by_text(names: str) -> dict[str, type]:
@@ -356,8 +356,10 @@ def subgraph_contains_itself(*loc: str | int, node: str, version: int, through: 
         through: The node inside the subgraph that uses it again, or uses another subgraph that contains it.
 
     Example:
-        itself = subgraph("itself", title="Itself", description="A graph that contains itself.")(
-            GraphRecord.model_validate({"nodes": {"again": {"node": "itself"}}})
+        itself = subgraph(
+            "itself",
+            GraphRecord.model_validate({"nodes": {"again": {"node": "itself"}}}),
+            title="Itself", description="A graph that contains itself.",
         )
         looping = NodeRegistry()
         looping.add(itself)
@@ -391,8 +393,10 @@ def subgraph_has_problems(*loc: str | int, node: str, version: int, count: int, 
         graph: The Python that reads the subgraph's graph record from the registry.
 
     Example:
-        broken = subgraph("broken", title="Broken", description="A graph with a node that isn't there.")(
-            GraphRecord.model_validate({"nodes": {"x": {"node": "nowhere"}}})
+        broken = subgraph(
+            "broken",
+            GraphRecord.model_validate({"nodes": {"x": {"node": "nowhere"}}}),
+            title="Broken", description="A graph with a node that isn't there.",
         )
         with_broken = NodeRegistry()
         with_broken.add(broken)
@@ -426,8 +430,10 @@ def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
         deep = NodeRegistry()
         inside: dict[str, object] = {}
         for level in range(51):
-            deep.add(subgraph(f"level-{level}", title="Level", description="One more inside.")(
-                GraphRecord.model_validate({"nodes": inside})
+            deep.add(subgraph(
+                f"level-{level}",
+                GraphRecord.model_validate({"nodes": inside}),
+                title="Level", description="One more inside.",
             ))
             inside = {"i": {"node": f"level-{level}"}}
         problems({"nodes": inside}, deep)
@@ -649,7 +655,7 @@ def series_not_nested_inside_subgraph(
         subgraphs: The ids of the subgraph nodes the series are inside.
 
     Example:
-        registry.subgraph("split", title="Split", description="Returns the words of a text.")(make_graph(words))
+        registry.subgraph("split", make_graph(words), title="Split", description="Returns the words of a text.")
         problems({"inputs": {"text": {}}, "nodes": {
             "e": {"node": "split", "inputs": {"text": {"graph_input": "text"}}},
             "w": {"node": "words", "inputs": {"text": {"graph_input": "text"}}},
@@ -701,7 +707,7 @@ def type_mismatch(node_id: str, input: str, /, *, source: str, got: str, expecte
     To fix it, wire an output of the type the input takes. Or put a node in between that converts one type into the
     other.
 
-    Four common mismatches have a code of their own, below: ``type_mismatch_whole_table_or_list``,
+    Four common mismatches have a type of their own, below: ``type_mismatch_whole_table_or_list``,
     ``type_mismatch_missing_column``, ``type_mismatch_series_given_one_value`` and ``type_mismatch_series_into_list``.
 
     Args:
@@ -1054,7 +1060,7 @@ def graph_input_type_invalid(
         graph_input: The graph input's name.
         type: The type the record declares, such as ``"Series[Series[int]]"``.
         reason: Why ``@node`` refuses it, and what to write in its place.
-        errors: What is wrong with it, as one error whose ``type`` is the code ``@node`` refuses the type with, such as
+        errors: What is wrong with it, as one error whose ``type`` is that of ``@node``'s refusal, such as
             ``nested_series`` or ``table_cell_not_kept``.
 
     Example:

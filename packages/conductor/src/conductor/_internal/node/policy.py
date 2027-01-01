@@ -1,8 +1,4 @@
-"""Settings a node's author gives beside the function: ``Policy`` and ``Deprecation``.
-
-``Policy`` says how the engine calls the node: how many calls may run at once, and whether a failed call is tried
-again. ``Deprecation`` is a notice, shown in an editor, that a version of the node is going away.
-"""
+"""``Policy``, how the engine calls a node: how many calls may run at once, and whether a failed call is tried again."""
 
 from __future__ import annotations
 
@@ -12,8 +8,6 @@ from typing import Final, Literal
 from pydantic import ConfigDict
 from pydantic import Field as PydanticField
 from pydantic.dataclasses import dataclass
-
-from conductor._internal.base import ConductorModel
 
 #: The longest wait, in seconds, a policy may set and the scheduler makes: ``threading.TIMEOUT_MAX``, the most a
 #: thread can wait for anything, about 292 years. A retry's delay, doubled at each retry, stops growing there.
@@ -47,7 +41,7 @@ class Policy:
     every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it.
 
     ``costs_nothing=True`` is for a cheap node that touches nothing outside the run, like one that splits a table.
-    ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can see how many calls the costly nodes
+    ``run.estimate()`` calls only such nodes, so a host can see how many calls the costly nodes
     will make before any of them runs.
 
     Only a function node has a policy. A subgraph is never called itself, and each node inside it has its own. The
@@ -75,7 +69,7 @@ class Policy:
         reuse_when_inputs_match: Whether a run made from a previous one reuses a result when a call gets the same
             inputs as before. It is checked when the new run is made, and again by ``Run.from_json``, which drops
             the outcomes a saved run could still reuse for a node that says ``False`` now.
-        costs_nothing: Whether a call is cheap enough for ``run.resume(only_costs_nothing=True)`` to make. A node
+        costs_nothing: Whether a call is cheap enough for ``run.estimate()`` to make. A node
             that takes the run's context can't set it.
         on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
             ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it
@@ -90,21 +84,3 @@ class Policy:
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
     on_failure: Literal["fail", "skip"] = "fail"
-
-
-class Deprecation(ConductorModel):
-    """A notice that a version of a node is going away, for an editor to show beside the node.
-
-    A graph that uses a deprecated node still works, so this is never a ``Problem``. Every part is optional text.
-
-    Attributes:
-        header: The notice in one line, for a badge or a title, like ``"Use version 2"``.
-        description: Why the version is going away, in a sentence or two.
-        alternative: The id of the node to use instead.
-        migration: How to move a graph off this version.
-    """
-
-    header: str | None = None
-    description: str | None = None
-    alternative: str | None = None
-    migration: str | None = None

@@ -101,7 +101,7 @@ print(again.status)  # ready
 
 `max_items` is gone from `run.with_inputs` and `run.again`, where `None` meant "keep the limit". A run made from a run keeps its limit, and `run.with_max_items` changes it. `graph.with_inputs` and `graph.run` take `max_items` as before.
 
-<a id="estimates"></a>`run.resume(only_costs_nothing=True)` still calls only the nodes that cost nothing. In a run made from another, it now also reuses the calls that need not be made again, and skips a branch not taken, whatever they cost. So an estimate, also from `POST /estimate`, no longer counts them as calls to make. The calls left are `total - finished - waiting` of `run.progress`. If every call is reused, the run is `complete`, where it was `ready`.
+<a id="estimates"></a>`run.resume(only_costs_nothing=True)`, which is [`run.estimate()` in 5.0](upgrading-to-5.0.md), still calls only the nodes that cost nothing. In a run made from another, it now also reuses the calls that need not be made again, and skips a branch not taken, whatever they cost. So an estimate, also from `POST /estimate`, no longer counts them as calls to make. The calls left are `total - finished - waiting` of `run.progress`. If every call is reused, the run is `complete`, where it was `ready`.
 
 ### Where the worker is imported from
 
@@ -352,7 +352,7 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 ```python
 from typing import Any
 
-from conductor import Graph, NodeRegistry, SubgraphDefinition, make_graph, subgraph
+from conductor import Graph, NodeRegistry, SubgraphDefinition
 
 
 def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tuple[str, int], list[Problem]]:
@@ -372,23 +372,9 @@ def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tup
                 to_follow += problems
     return found
 
-
-subgraphs: NodeRegistry[None] = NodeRegistry()  # yours
-inner = subgraph("inner", title="Inner", description="Names a node that isn't there.")(
-    '{"nodes": {"x": {"node": "nowhere"}}}'
-)
-outer = subgraph("outer", title="Outer", description="Uses the broken one twice.")(
-    '{"nodes": {"a": {"node": "inner"}, "b": {"node": "inner"}}}'
-)
-subgraphs.add(inner, outer)
-
-broken = Graph.compile(make_graph(outer), subgraphs)
-print([(problem.type, problem.loc) for problem in broken.problems])  # [('subgraph_has_problems', ('outer',))]
-for (subgraph_id, version), problems in inside_subgraphs(broken, subgraphs).items():
-    print(subgraph_id, version, [(problem.type, problem.loc) for problem in problems])
-# outer 1 [('subgraph_has_problems', ('a',)), ('subgraph_has_problems', ('b',))]
-# inner 1 [('unknown_node', ('x',))]
 ```
+
+Say `outer` uses `inner` twice, and `inner` has a node your registry doesn't have. A graph with `outer` in it then gives two entries. That of `("outer", 1)` has a `subgraph_has_problems` for each `inner`, and that of `("inner", 1)` has the `unknown_node`, once.
 
 ### Dates
 

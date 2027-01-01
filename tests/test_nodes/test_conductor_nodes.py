@@ -194,8 +194,8 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
 
 def test_an_if_after_a_subgraph_is_written_with_the_ports_its_cases_give() -> None:
     """``make_graph`` can't know the type the subgraph gives, and the names of the ways don't go by it."""
-    loud = subgraph("loud", title="Loud", description="Writes a text in capitals.")(
-        make_graph(text.uppercase)
+    loud = subgraph(
+        "loud", make_graph(text.uppercase), title="Loud", description="Writes a text in capitals."
     )
     registry = NodeRegistry()
     registry.add_subregistry(conductor_nodes.registry)

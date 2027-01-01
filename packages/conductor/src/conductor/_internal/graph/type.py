@@ -26,7 +26,7 @@ runs. A host never uses them.
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import AsyncGenerator, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Generic, Protocol, runtime_checkable
@@ -47,7 +47,13 @@ from conductor._internal.context import C, ContextValidator
 from conductor._internal.node import EventValidator, NodeDefinition, context_parameter
 from conductor._internal.port import Port, PortDescription
 from conductor._internal.problem import InvalidCallError, Problem
-from conductor._internal.record import LABELS, ConstantEntry, GraphRecord, RecordValidator
+from conductor._internal.record import (
+    LABELS,
+    ConstantEntry,
+    GivenRecord,
+    GraphRecord,
+    RecordValidator,
+)
 from conductor._internal.table import own_copy
 from conductor._internal.utils import plural
 
@@ -72,7 +78,7 @@ if TYPE_CHECKING:
     from asyncio import Event as AsyncioEvent
     from threading import Event as ThreadEvent
 
-    from conductor._internal.run import Run, RunBlueprint, RunCodec
+    from conductor._internal.run import Event, Run, RunBlueprint, RunCodec
 
 
 @runtime_checkable
@@ -81,15 +87,13 @@ class Definitions[C](Protocol):
 
     In practice this is a ``NodeRegistry``. The registry lives in a package above this one, so this protocol names
     just what the compiler uses. ``definitions["shout"]`` gives the newest version of ``shout``, and raises
-    ``KeyError`` for an id it doesn't know. Iterating gives every definition. ``types`` is every type the registry has,
+    ``KeyError`` for an id it doesn't know. ``types`` is every type the registry has,
     by id, which a graph input's declared type names. ``context_type`` is the class of the
     run's context that the registry names, or ``None``. ``_event_validator`` checks what its nodes emit, or is
     ``None`` when the registry names no ``event_type``.
     """
 
     def __getitem__(self, node_id: str, /) -> NodeDefinition: ...
-
-    def __iter__(self) -> Iterator[NodeDefinition]: ...
 
     @property
     def types(self) -> Mapping[str, type]: ...
@@ -144,12 +148,12 @@ class Graph(Generic[C]):
     _event_validator: EventValidator | None
     #: The definition each node of the record names, at the version it names, by node id. ``None`` when it isn't
     #: found. Every node of the record is here, in the order the nodes run in, those that didn't compile too, so
-    #: ``describe()`` can show each in its place, with its version's deprecation.
+    #: ``describe()`` can show each in its place, with its version's ``deprecated``.
     _definitions: dict[str, NodeDefinition | None]
 
     @staticmethod
     def compile[R](
-        record: GraphRecord | str | bytes | Mapping[str, object],
+        record: GivenRecord,
         registry: Definitions[R],
     ) -> Graph[R]:
         """Compiles a graph record against the node definitions in ``registry``, a ``NodeRegistry``.
@@ -353,7 +357,7 @@ class Graph(Generic[C]):
         Only a node that couldn't be compiled at all has ``found`` false, and no inputs or outputs. Its problems say
         why. The reasons are listed in ``python -m conductor.about compiling``.
 
-        Each node's ``deprecation`` is that of the version its record names, which need not be the newest. A node
+        Each node's ``deprecated`` is that of the version its record names, which need not be the newest. A node
         that didn't compile has it too, when its definition was found at that version, as an old release of a
         subgraph whose graph no longer compiles.
 
@@ -371,12 +375,12 @@ class Graph(Generic[C]):
             node_record = self.record.nodes[node_id]
             own = problems_of.get((node_id,), [])
             compiled_node = self._nodes.get(node_id)
-            deprecation = None if definition is None else definition.deprecation
+            deprecated = None if definition is None else definition.deprecated
             if compiled_node is None:
                 nodes[node_id] = GraphNodeDescription(
                     node=node_record.node,
                     version=node_record.version,
-                    deprecation=deprecation,
+                    deprecated=deprecated,
                     found=False,
                     problems=own,
                 )
@@ -384,7 +388,7 @@ class Graph(Generic[C]):
             nodes[node_id] = GraphNodeDescription(
                 node=node_record.node,
                 version=node_record.version,
-                deprecation=deprecation,
+                deprecated=deprecated,
                 found=True,
                 problems=own,
                 per_item_of=innermost_series(compiled_node.loops),
@@ -783,7 +787,6 @@ class Graph(Generic[C]):
         timeout: float | None = None,
         cancel: AsyncioEvent | ThreadEvent | None = None,
         up_to: Collection[str] | None = None,
-        only_costs_nothing: bool = False,
     ) -> Run[C]:
         """Runs the graph with these inputs until it's done, waits for a person, fails or stops.
 
@@ -800,7 +803,41 @@ class Graph(Generic[C]):
             timeout=timeout,
             cancel=cancel,
             up_to=up_to,
-            only_costs_nothing=only_costs_nothing,
+        )
+
+    def stream(
+        self,
+        inputs: Mapping[str, object] = MappingProxyType({}),
+        *,
+        max_items: int | None = None,
+        previous: Run[Any] | None = None,
+        forget: Collection[str] = (),
+        context: C | None = None,
+        timeout: float | None = None,
+        cancel: AsyncioEvent | ThreadEvent | None = None,
+        up_to: Collection[str] | None = None,
+        hand_back: AsyncioEvent | ThreadEvent | None = None,
+        checkpoint_every: float | None = None,
+    ) -> AsyncGenerator[Event]:
+        """Runs the graph with these inputs, and yields an event for each thing that happens.
+
+        Use it as ``async for event in graph.stream({"text": "a"}): ...``. It is ``graph.with_inputs(...)`` and then
+        ``run.stream(...)``, and takes every argument of both. What either refuses is raised at this call, before any
+        event.
+        """
+        from conductor._internal.run import HowFar
+
+        # both calls below take the ids, and an iterator can be read only once
+        up_to = HowFar(self, up_to, function="graph.with_inputs").up_to
+        return self.with_inputs(
+            inputs, max_items=max_items, previous=previous, forget=forget, up_to=up_to
+        ).stream(
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+            hand_back=hand_back,
+            checkpoint_every=checkpoint_every,
         )
 
 

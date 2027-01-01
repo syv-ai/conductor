@@ -1110,7 +1110,7 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     def rows(table: Table) -> Table:
         return table
 
-    def codes(problem: Any) -> tuple[str, list[str]]:
+    def problem_types(problem: Any) -> tuple[str, list[str]]:
         return problem.type, [error["type"] for error in problem.ctx["errors"]]
 
     registry = registry_of(rows)
@@ -1120,7 +1120,7 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     with_default["inputs"]["table"]["default"] = table
     default = Graph.compile(GraphRecord.model_validate(with_default), registry)
     for graph in (constant, default):
-        assert [codes(problem) for problem in graph.problems] == [("invalid_value", [code])]
+        assert [problem_types(problem) for problem in graph.problems] == [("invalid_value", [code])]
 
     graph = Graph.compile(record, registry)
     moment = "2030-05-05T05:05:05"
@@ -1130,7 +1130,7 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     assert edited != saved
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(edited, graph)
-    assert codes(refused.value.problems[0]) == ("saved_run_unreadable", [code])
+    assert problem_types(refused.value.problems[0]) == ("saved_run_unreadable", [code])
 
 
 @host_type("tag-list", title="Tag list")

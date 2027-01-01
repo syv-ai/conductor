@@ -63,7 +63,7 @@ from pydantic_core.core_schema import ErrorType
 from conductor._internal.base import place_text, plain_json, writable_text
 from conductor._internal.utils import comma_separated
 
-from .error_codes import OWN_ERRORS, QUOTING_KEYS, ConstantMessage
+from .error_types import OWN_ERRORS, QUOTING_KEYS, ConstantMessage
 from .run_problems import external_failed, node_error
 from .type import Problem
 
@@ -79,8 +79,8 @@ _VALIDATOR_PREFIX = "The value did not pass its type's own check"
 class OwnText(str):
     """A text conductor wrote into the ``ctx`` of a pydantic error it raised.
 
-    Pydantic hands an error on as its code, its message and its ``ctx``, and doesn't say who raised it. A host's own
-    check may raise any code, one of conductor's too, with a message that quotes the value. So conductor tells its own
+    Pydantic hands an error on as its type, its message and its ``ctx``, and doesn't say who raised it. A host's own
+    check may raise any type, one of conductor's too, with a message that quotes the value. So conductor tells its own
     errors by the class of the texts in their ``ctx``, which pydantic keeps. A problem never holds one: its errors are
     written as plain JSON (``_written_error``), and what it names is read from there.
     """
@@ -99,7 +99,7 @@ def conductor_error(
     raised.
 
     Args:
-        error_type: The error's code, one of ``OWN_ERRORS``, like ``"column_missing"``.
+        error_type: The error's type, one of ``OWN_ERRORS``, like ``"column_missing"``.
         message: The message, a template with ``{key}`` for each key of ``ctx``. With no ``ctx``, a ``ConstantMessage``
             where the error refuses a value: any other text is replaced, as a host's is.
         ctx: The values the message is made from.
@@ -108,7 +108,7 @@ def conductor_error(
         The error to raise.
 
     Raises:
-        LookupError: ``OWN_ERRORS`` doesn't declare the code, or ``ctx`` lacks a key it says the code has.
+        LookupError: ``OWN_ERRORS`` doesn't declare the type, or ``ctx`` lacks a key it says the type has.
     """
     given = ctx or {}
     if missing := set(OWN_ERRORS[error_type]) - given.keys():
@@ -117,15 +117,15 @@ def conductor_error(
 
 
 def in_conductors_words(
-    code: str, message: str, ctx: Mapping[str, Any] = MappingProxyType({})
+    error_type: str, message: str, ctx: Mapping[str, Any] = MappingProxyType({})
 ) -> PydanticCustomError:
-    """Makes a pydantic error whose message conductor wrote for a fault someone else named, by that fault's code.
+    """Makes a pydantic error whose message conductor wrote for a fault someone else named, by that fault's type.
 
     It is for a fault pydantic or ``@node`` found, whose message quotes a value or lacks something. Conductor's own
     faults are made by ``conductor_error``.
     """
     return PydanticCustomError(
-        code, str(message), {key: _as_own(value) for key, value in ctx.items()} or None
+        error_type, str(message), {key: _as_own(value) for key, value in ctx.items()} or None
     )
 
 
@@ -142,7 +142,7 @@ def is_conductor_error(fault: ErrorDetails) -> bool:
     Only such an error's message and ``ctx`` are conductor's own words, so only they are read as conductor wrote
     them: its message is kept, and a ``column`` in its ``ctx`` names a table's column.
 
-    The code alone doesn't say it, since a host's own check may raise ``not_a_choice`` too. An error of conductor's
+    The type alone doesn't say it, since a host's own check may raise ``not_a_choice`` too. An error of conductor's
     has an ``OwnText`` in its ``ctx``. One that names nothing has no ``ctx``, and a ``ConstantMessage``.
     """
     ctx = fault.get("ctx")
@@ -195,12 +195,12 @@ class CellFault(NamedTuple):
     """Why a table can't keep a column.
 
     Attributes:
-        code: The code of the error that says so, such as ``"cell_nested_too_deep"``.
+        type: The type of the error that says so, such as ``"cell_nested_too_deep"``.
         reason: The fault in words, a template with ``{key}`` for each key of ``ctx``.
         ctx: What a sentence of a host's may name beside the column and the type, such as the key a value may leave out.
     """
 
-    code: str
+    type: str
     reason: str
     ctx: Mapping[str, str] = MappingProxyType({})
 
@@ -213,11 +213,11 @@ def cell_not_kept(
     Args:
         column: The column's name.
         cell: The type, in the column's type, that a table doesn't keep, such as ``Any``.
-        fault: Why a table doesn't keep it. Its code is the error's.
+        fault: Why a table doesn't keep it. Its type is the error's.
         fix: What to do about it, before the advice every such error ends with: pass the rows as a ``Series``.
     """
     return conductor_error(
-        fault.code,
+        fault.type,
         f"column '{{column}}' holds {{cell}}, which a table doesn't keep as it is: {fault.reason}. {fix}"
         ", or pass the rows as a Series, a list that keeps each value as it is",
         {"column": column, "cell": cell, **fault.ctx},
@@ -227,10 +227,10 @@ def cell_not_kept(
 def cell_type_not_kept(column: str, cell: str, fault: CellFault) -> PydanticCustomError:
     """The error of a ``table_cell_not_kept`` problem, for a column of a type a table doesn't keep.
 
-    It has the code and the ``ctx`` a run's refusal of the column has (``cell_not_kept``), and says the fault alone,
+    It has the type and the ``ctx`` a run's refusal of the column has (``cell_not_kept``), and says the fault alone,
     since the problem's message says the rest.
     """
-    return conductor_error(fault.code, fault.reason, {"column": column, "cell": cell, **fault.ctx})
+    return conductor_error(fault.type, fault.reason, {"column": column, "cell": cell, **fault.ctx})
 
 
 def cell_of_another_type(column: str, cell: str, given: str) -> PydanticCustomError:
@@ -272,8 +272,8 @@ def bool_is_not_a_number() -> PydanticCustomError:
     Pydantic takes ``True`` as the number 1 when it reads laxly, so the rules a type's check is built with raise
     this for a ``bool`` (``with_rules``). Read strictly, pydantic refuses a ``bool`` for an ``int`` or a ``float``
     itself, with ``int_type`` or ``float_type``, and every error of a problem's ``ctx.errors`` is written with this
-    one in its place (``_as_conductor_names_it``). So a problem names the fault with one code, whichever check found
-    it. A pydantic error conductor doesn't write into a problem keeps pydantic's code, such as the one
+    one in its place (``_as_conductor_names_it``). So a problem names the fault with one type, whichever check found
+    it. A pydantic error conductor doesn't write into a problem keeps pydantic's type, such as the one
     ``Policy(retries=True)`` raises.
     """
     return conductor_error("bool_is_not_a_number", ConstantMessage.A_BOOL_IS_NOT_A_NUMBER)
@@ -305,7 +305,7 @@ def value_free_errors(faults: Iterable[ErrorDetails]) -> list[dict[str, Any]]:
     pydantic's ``loc`` may contain a key of the value. A caller that knows the type puts back the steps the type
     declares (``Type.refusal``). Its ``msg`` and its ``ctx`` are kept when conductor wrote them, or when pydantic
     wrote them about the type, as a limit's are: ``{"ge": 3}`` is the type's, and lets a host write its own message
-    by the code. Of pydantic's ``ctx`` only the keys its message reads are kept (``_ctx_its_message_reads``). Any
+    by the type. Of pydantic's ``ctx`` only the keys its message reads are kept (``_ctx_its_message_reads``). Any
     other message is replaced and its ``ctx`` dropped: one a host's validator raised, whatever type it gives, and one
     of pydantic's that quotes the value or an exception's text, like ``value_error``'s. Pydantic's strict refusal of
     a ``bool`` for a number, ``int_type`` or ``float_type``, is written as ``bool_is_not_a_number``
@@ -363,7 +363,7 @@ def _as_conductor_names_it(fault: ErrorDetails) -> PydanticCustomError | None:
     """Returns the error conductor names one of pydantic's errors with, or ``None`` when it keeps pydantic's own.
 
     Pydantic's strict check refuses ``True`` or ``False`` for an ``int`` or a ``float`` as ``int_type`` or
-    ``float_type``, and conductor names that fault ``bool_is_not_a_number``, the code its own rule raises where
+    ``float_type``, and conductor names that fault ``bool_is_not_a_number``, the type its own rule raises where
     pydantic would take the ``bool`` as a number. Only the error's type and its input are read, not who raised it,
     so a host's own validator that raises ``int_type`` for a ``bool`` is named so too.
     """
@@ -563,7 +563,7 @@ class NodeDeclarationError(ConductorError, TypeError):
         # NodeDeclarationError: fetch (version 1): a node is a plain def, not an async def. For slow calls, ...
 
     ``@node``, ``subgraph``, ``Param``, ``@host_type`` and ``NodeRegistry`` raise it. Only the node's developer can
-    fix it, in code, so it is an exception rather than one of a graph's problems. Its code, like ``async_run``, is
+    fix it, in code, so it is an exception rather than one of a graph's problems. Its type, like ``async_run``, is
     ``error.problems[0].type``, and it stays the same between versions.
 
     The problem's ``loc`` says where the fault is, as a graph problem's does: ``("fetch",)`` for the node, and
@@ -577,7 +577,7 @@ class NodeDeclarationError(ConductorError, TypeError):
     function; the traceback's decorator line shows it.
 
     Attributes:
-        problems: One problem, whose ``type`` is the code, like ``async_run`` above. The codes are in
+        problems: One problem, whose ``type`` is like ``async_run`` above. Every type is in
             ``DECLARATION_PROBLEMS``, but for ``ask_not_declared``, which a run can stop on too, so it is in
             ``PROBLEMS``. ``python -m conductor.about problems`` has each with an example.
     """
@@ -682,7 +682,7 @@ class InvalidCallError(ValidationError, ConductorError):
         ]
 
     def __str__(self) -> str:
-        """The problems, one per line, each with its ``loc``, its code and its message."""
+        """The problems, one per line, each with its ``loc``, its type and its message."""
         problems = self.problems
         return "\n".join(
             [
@@ -763,11 +763,11 @@ class NodeError(ConductorError):
 
     For example::
 
-        raise NodeError("The document could not be read.", code="unreadable", ctx={"pages": 0})
+        raise NodeError("The document could not be read.", type="unreadable", ctx={"pages": 0})
 
     The error carries one problem, made when it is raised: ``Problem(type="unreadable", loc=(), msg="The document
     could not be read.", ctx={"pages": 0})``. The call fails with that problem, and conductor fills in its ``loc``
-    with the node and the item indexes. Without a ``code``, the code is ``node_error``. For a kind of problem a package
+    with the node and the item indexes. Without a ``type``, it is ``node_error``. For a kind of problem a package
     declares on a ``ProblemCatalogue``, ``NodeError.from_problem(kind(...))`` makes the error from the problem.
 
     A ``NodeError`` is never retried. For a failure of the outside world, raise ``ExternalError``.
@@ -776,8 +776,8 @@ class NodeError(ConductorError):
     surrogate, is kept as its escape: a backslash and ``ud83d``, for example.
 
     Attributes:
-        problems: The one problem, with an empty ``loc``. Its ``type`` is the code, its ``msg`` the message, and its
-            ``ctx`` the values, as JSON, that a host can make its own message from.
+        problems: The one problem, with an empty ``loc``. Its ``type``, its ``msg`` and its ``ctx`` are what the
+            error was given, with the values, as JSON, that a host can make its own message from.
 
     Raises:
         pydantic.ValidationError: ``ctx`` has a value that isn't JSON, such as an object, a set or a tuple. It is
@@ -788,11 +788,11 @@ class NodeError(ConductorError):
         self,
         message: str,
         *,
-        code: str = node_error.code,
+        type: str = node_error.type,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
     ) -> None:
         problem = Problem.model_construct(
-            type=_writable(code),
+            type=_writable(type),
             loc=(),
             msg=_writable(message),
             ctx=_writable(_CTX.validate_python(ctx)),
@@ -801,10 +801,10 @@ class NodeError(ConductorError):
 
     @classmethod
     def from_problem(cls, problem: Problem) -> Self:
-        """Makes the error from a problem of a kind a package declares, with its code, its message and its ``ctx``.
+        """Makes the error from a problem of a kind a package declares, with its type, its message and its ``ctx``.
 
-        A node package that declares the codes its nodes fail with on a ``ProblemCatalogue`` raises each from its
-        kind, so the code, the message and the ``ctx`` are written once::
+        A node package that declares the types its nodes fail with on a ``ProblemCatalogue`` raises each from its
+        kind, so the type, the message and the ``ctx`` are written once::
 
             raise NodeError.from_problem(not_a_whole_number(text=text))
 
@@ -825,13 +825,13 @@ class NodeError(ConductorError):
                 f"{problem.type}: a node's problem has no loc, since conductor fills in the call's; declare the kind "
                 "with keyword-only parameters alone"
             )
-        return cls(problem.msg, code=problem.type, ctx=problem.ctx)
+        return cls(problem.msg, type=problem.type, ctx=problem.ctx)
 
 
 class ExternalError(NodeError):
     """Raised by a node when the outside world failed, such as a network error, a rate limit or a server error.
 
-    It is retried, as the node's ``Policy`` says. Without a ``code``, the code is ``external_failed``. An exception
+    It is retried, as the node's ``Policy`` says. Without a ``type``, it is ``external_failed``. An exception
     whose class is named in the policy's ``retry_on`` is retried the same way, and fails with ``external_failed``
     and a general message.
 
@@ -861,11 +861,11 @@ class ExternalError(NodeError):
         self,
         message: str,
         *,
-        code: str = external_failed.code,
+        type: str = external_failed.type,
         ctx: Mapping[str, JsonValue] = MappingProxyType({}),
         retry_after: float | None = None,
     ) -> None:
-        super().__init__(message, code=code, ctx=ctx)
+        super().__init__(message, type=type, ctx=ctx)
         # set only when it is given, so what a subclass set or declares itself stands
         if retry_after is not None:
             self.retry_after = _RETRY_AFTER.validate_python(retry_after)
@@ -933,8 +933,8 @@ def author_code_problem(
     Conductor calls code it didn't write: a node's function, a ``compute_...`` hook, the ``rewrite`` of an
     ``Upgrade``, and a type's own JSON writing. That code may raise anything, and conductor reports it by one rule.
 
-    A ``NodeError`` keeps its code, message and ``ctx``, since its developer wrote them for people. With ``failed``,
-    they go into that kind's ``ctx``: ``failed`` is called with ``reason`` (the message), ``error`` (the code) and
+    A ``NodeError`` keeps its type, message and ``ctx``, since its developer wrote them for people. With ``failed``,
+    they go into that kind's ``ctx``: ``failed`` is called with ``reason`` (the message), ``error`` (the type) and
     ``error_ctx`` (the ``ctx``, or ``None`` when it is empty). Without it, the ``NodeError``'s own problem is the
     problem, as when a node's call fails.
 

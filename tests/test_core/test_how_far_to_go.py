@@ -1,4 +1,4 @@
-"""Tests for how far a ``resume()`` goes: ``up_to=``, alone and with ``only_costs_nothing=``.
+"""Tests for how far a ``resume()`` goes: ``up_to=``, on ``resume``, ``stream`` and ``estimate``.
 
 ``up_to=["answer"]`` calls the node ``answer`` and every node it needs, and never another. A node outside keeps the
 outcomes it has, and reuses those of an earlier run that still hold.
@@ -170,8 +170,8 @@ def test_an_outcome_the_run_has_is_not_made_again() -> None:
     assert run.resume(up_to=["mail"]).results == run.results and _called() == []
 
 
-@pytest.mark.parametrize("function", ["resume", "stream"])
-def test_a_wrong_up_to_or_only_costs_nothing_is_refused_at_the_call(function: str) -> None:
+@pytest.mark.parametrize("function", ["resume", "stream", "estimate"])
+def test_a_wrong_up_to_is_refused_at_the_call(function: str) -> None:
     ready = _editor().with_inputs(INPUTS)
     go = getattr(ready, function)
 
@@ -182,10 +182,6 @@ def test_a_wrong_up_to_or_only_costs_nothing_is_refused_at_the_call(function: st
         ("node_not_in_graph", ("up_to", "b"), None),
         ("node_not_in_graph", ("up_to", "a"), None),
     ]
-    for wrong in ("no", 1, None):
-        assert _refused(lambda wrong=wrong: go(only_costs_nothing=wrong)) == [
-            ("invalid_argument", ("only_costs_nothing",), named)
-        ]
     assert _called() == []
 
 
@@ -204,14 +200,14 @@ def test_a_missing_input_is_refused_only_where_a_node_that_is_needed_takes_it() 
     assert _called() == ["letter", "mail", "receipt"]
 
 
-def test_with_only_costs_nothing_a_node_is_called_only_if_both_allow_it() -> None:
+def test_in_an_estimate_up_to_a_node_one_is_called_only_if_both_allow_it() -> None:
     free = [_writes_down(name, Policy(costs_nothing=True)) for name in ("a", "c")]
     graph = _graph(free[0], fetch, free[1], edges=[("a.result", "fetch.text")])
     inputs = dict.fromkeys(graph.inputs, "x")
 
-    graph.run(inputs, up_to=["fetch"], only_costs_nothing=True)
+    graph.with_inputs(inputs).estimate(up_to=["fetch"])
     assert _called() == ["a"]
-    graph.run(inputs, only_costs_nothing=True)
+    graph.with_inputs(inputs).estimate()
     assert sorted(_called()) == ["a", "c"]
 
 
@@ -413,14 +409,17 @@ def test_a_node_outside_reuses_the_items_that_hold_and_is_not_called_for_the_res
 
 
 def test_a_subgraph_named_means_all_of_it_and_one_that_is_read_only_what_is_needed() -> None:
-    both = subgraph("both", title="Both", description="For a test.")(
+    both = subgraph(
+        "both",
         make_graph(
             fetch,
             mail,
             edges=[],
             inputs={"text": ["fetch.text", "mail.text"]},
             outputs={"fetched": "fetch.result", "mailed": "mail.result"},
-        )
+        ),
+        title="Both",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(both, answer, edges=[("both.fetched", "answer.text")]),
@@ -621,7 +620,7 @@ def test_the_items_of_every_loop_inside_a_series_over_the_limit_are_left() -> No
     assert pressed.resume().status == looped.resume().status == "stopped"
 
 
-def test_a_reused_series_over_the_limit_stops_the_run_when_a_node_it_may_call_runs_per_item() -> (
+def test_a_reused_series_over_the_limit_stops_an_estimate_when_a_node_it_may_call_runs_per_item() -> (
     None
 ):
     """Only ``free`` may be called, once per line. ``lines`` is reused, so its items are known, and are too many."""
@@ -630,9 +629,8 @@ def test_a_reused_series_over_the_limit_stops_the_run_when_a_node_it_may_call_ru
     limited = graph.run({"text": "a,b,c"}).with_max_items(2).with_inputs(forget=["free"])
     _called()
 
-    estimated = limited.resume(only_costs_nothing=True)
-    assert estimated.status == "stopped" and _called() == []
-    assert estimated.resume(only_costs_nothing=True).status == "stopped"
+    estimated = limited.estimate().nodes["free"]
+    assert (estimated.finished, estimated.total) == (0, 3) and _called() == []
 
 
 def test_an_answered_series_over_the_limit_outside_is_reused_and_shown() -> None:
@@ -763,7 +761,7 @@ def test_forget_without_a_previous_run_only_checks_the_ids() -> None:
         ]
 
 
-# -- only_costs_nothing -------------------------------------------------------------------------------------------
+# -- estimates ----------------------------------------------------------------------------------------------------
 
 
 def test_an_estimate_of_a_run_made_from_another_counts_what_is_reused() -> None:
@@ -772,9 +770,9 @@ def test_an_estimate_of_a_run_made_from_another_counts_what_is_reused() -> None:
     first = graph.run({"text": "a,b"})
     _called()
 
-    unchanged = first.again(only_costs_nothing=True)
-    assert unchanged.status == "complete" and _called() == []
+    unchanged = first.with_inputs().estimate()
+    assert unchanged.finished == unchanged.total and _called() == []
     grown = first.with_inputs({"text": "a,b,c"}).resume(up_to=["lines"])
     _called()
-    estimated = grown.again(only_costs_nothing=True).progress.nodes["fetch"]
+    estimated = grown.with_inputs().estimate().nodes["fetch"]
     assert (estimated.finished, estimated.total) == (2, 3) and _called() == []

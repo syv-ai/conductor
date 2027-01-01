@@ -35,7 +35,7 @@ The scheduler has five jobs, described below. Its methods come in the same order
    like every call. After that, ``_release_collectors`` puts it back on ``ready`` when no call upstream of it in its
    loop is running.
 
-   With ``run.resume(up_to=...)`` or ``only_costs_nothing=True``, some nodes are never called (``not_called``). Their
+   With ``run.resume(up_to=...)`` or ``run.estimate()``, some nodes are never called (``not_called``). Their
    calls are tried like any other, so they reuse what holds and are skipped after a branch not taken. They are left
    untried where the function would be called, and inside a series over the item limit (job 4).
 
@@ -346,7 +346,7 @@ class Scheduler:
             reusable: The outcomes of the previous run that a call may reuse. Some can only be reused once, and the
                 scheduler takes those out as it reuses them.
             max_items: The item limit: the most items a series that a loop runs over may have. ``None`` for no limit.
-            not_called: The nodes this ``resume()`` never calls, for its ``up_to`` and ``only_costs_nothing``. A call of
+            not_called: The nodes never called: those outside ``up_to``, and in an estimate those that cost something. A call of
                 theirs may still reuse an outcome or be skipped, and is left untried otherwise. Empty when every node
                 may be called.
             node_events: Makes the events about each node, for the listener of ``run.stream()``. ``None`` for

@@ -71,16 +71,19 @@ SHOUT_EDGES = [("documents.result", "lines.document"), ("lines.result", "shout.l
 WHISPER_EDGES = [*SHOUT_EDGES, ("lines.result", "whisper.line")]
 
 REGISTRY.subgraph(
-    "shout-lines", title="Shout lines", description="Every line of every document, in capitals."
-)(make_graph(documents, lines, shout, edges=SHOUT_EDGES))
-REGISTRY.subgraph("split-lines", title="Split lines", description="The lines of every document.")(
-    make_graph(documents, lines, edges=SHOUT_EDGES[:1])
+    "shout-lines",
+    make_graph(documents, lines, shout, edges=SHOUT_EDGES),
+    title="Shout lines",
+    description="Every line of every document, in capitals.",
+)
+REGISTRY.subgraph(
+    "split-lines",
+    make_graph(documents, lines, edges=SHOUT_EDGES[:1]),
+    title="Split lines",
+    description="The lines of every document.",
 )
 REGISTRY.subgraph(
     "shout-and-whisper",
-    title="Shout and whisper",
-    description="Every line in capitals, and in small letters.",
-)(
     make_graph(
         documents,
         lines,
@@ -88,11 +91,16 @@ REGISTRY.subgraph(
         whisper,
         edges=WHISPER_EDGES,
         outputs={"loud": "shout.result", "quiet": "whisper.result"},
-    )
+    ),
+    title="Shout and whisper",
+    description="Every line in capitals, and in small letters.",
 )
 REGISTRY.subgraph(
-    "wrapped", title="Wrapped", description="A subgraph whose one node is the subgraph shout-lines."
-)(make_graph(REGISTRY["shout-lines"]))
+    "wrapped",
+    make_graph(REGISTRY["shout-lines"]),
+    title="Wrapped",
+    description="A subgraph whose one node is the subgraph shout-lines.",
+)
 
 
 def results(nodes: list[Any], edges: list[tuple[str, str]], node_id: str, text: str) -> Any:
@@ -189,9 +197,6 @@ def label(heading: str, values: Series[str]) -> str:
 TITLE_EDGES = [*WHISPER_EDGES, ("documents.result", "title.document")]
 REGISTRY.subgraph(
     "titled",
-    title="Titled",
-    description="Each document's title, and every line in capitals and in small letters.",
-)(
     make_graph(
         documents,
         lines,
@@ -200,7 +205,9 @@ REGISTRY.subgraph(
         title,
         edges=TITLE_EDGES,
         outputs={"loud": "shout.result", "quiet": "whisper.result", "title": "title.result"},
-    )
+    ),
+    title="Titled",
+    description="Each document's title, and every line in capitals and in small letters.",
 )
 
 

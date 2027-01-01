@@ -1,7 +1,7 @@
 """The order a graph's nodes are compiled in.
 
 Each node comes after the nodes its edges come from, so the compiler always knows a node's sources before it
-compiles the node. The compiled graph keeps its nodes in this order too.
+compiles the node. The compiled graph keeps its nodes in this order too, and ``registry.upgrade`` moves them in it.
 
 In ``lines -> shout -> join``, the order is ``lines``, ``shout``, ``join``. Where the edges leave a choice, the nodes
 go by id, since a graph record doesn't order its nodes.
@@ -12,30 +12,22 @@ from __future__ import annotations
 import heapq
 from collections.abc import Mapping
 
-from conductor._internal.base import Source
 from conductor._internal.problem import Problem, compile_problems
+from conductor._internal.record import NodeRecord, sources_read
 
 
-def node_order(
-    position: Mapping[str, int], edges_into: Mapping[str, Mapping[str, tuple[Source, ...]]]
-) -> tuple[list[str], list[Problem]]:
-    """Returns the node ids in the order they're compiled, and a ``cycle`` problem for each node on a cycle.
+def node_order(nodes: Mapping[str, NodeRecord]) -> tuple[list[str], list[Problem]]:
+    """Returns the ids of a record's nodes in the order they're compiled, and a ``cycle`` problem for each node on a cycle.
 
     To go on past a cycle, its first node by id is put first. The edge into it from inside the cycle then comes from
     a node not compiled yet, so the input it leads to gets no value. The rest of the cycle follows in order.
 
     Args:
-        position: Each node's index among the record's node ids, sorted.
-        edges_into: For each node, the outputs the edges into each of its inputs come from, by input name.
+        nodes: The record's nodes, by id.
     """
-    order = list(position)
-    reads = {
-        n: frozenset(
-            {source.node for sources in edges_into[n].values() for source in sources}
-            & position.keys()
-        )
-        for n in order
-    }
+    order = sorted(nodes)
+    position = {n: i for i, n in enumerate(order)}
+    reads = {n: {source.node for source in sources_read([nodes[n]])} & nodes.keys() for n in order}
     downstream: dict[str, list[str]] = {n: [] for n in order}
     for n, sources in reads.items():
         for source in sources:

@@ -65,7 +65,7 @@ def run_from_json[R](run_type: Callable[..., R], saved: str | bytes, graph: Grap
     try:
         return _read_run(run_type, saved, graph)
     except InvalidCallError as refused:
-        if graph.problems and refused.problems[0].type == call_problems.saved_run_unreadable.code:
+        if graph.problems and refused.problems[0].type == call_problems.saved_run_unreadable.type:
             raise InvalidCallError(graph.problems) from None
         raise
 

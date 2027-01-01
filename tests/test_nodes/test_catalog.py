@@ -88,7 +88,7 @@ def test_a_host_that_adds_the_nodes_needs_no_example_for_them() -> None:
 
 
 def test_every_node_has_an_example_so_no_body_goes_untried() -> None:
-    assert {definition.id for definition in conductor_nodes.registry} == set(EXAMPLES)
+    assert set(conductor_nodes.registry) == set(EXAMPLES)
 
 
 def test_each_module_is_one_category_and_the_package_registry_has_the_nodes_of_every_module() -> (
@@ -96,16 +96,16 @@ def test_each_module_is_one_category_and_the_package_registry_has_the_nodes_of_e
 ):
     assert sum(len(module.registry) for module in MODULES) == len(conductor_nodes.registry)
     for module in MODULES:
-        (category,) = {d.category for d in module.registry}
+        (category,) = {d.category for d in module.registry.values()}
         assert category, module.__name__
-        assert {
-            d.id for d in conductor_nodes.registry.filter(lambda d, c=category: d.category == c)
-        } == {d.id for d in module.registry}
+        assert set(conductor_nodes.registry.filter(lambda d, c=category: d.category == c)) == set(
+            module.registry
+        )
 
 
 def test_every_version_of_every_node_costs_nothing_as_the_package_promises() -> None:
     for registry in REGISTRIES:
-        for definition in registry:
+        for definition in registry.values():
             for version in definition.versions.values():
                 assert version.policy.costs_nothing, (version.id, version.version)
 
@@ -126,13 +126,10 @@ def test_an_estimate_counts_the_calls_after_a_split_before_any_costly_call() -> 
         ),
         registry,
     )
-    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).resume(only_costs_nothing=True)
+    estimated = graph.with_inputs({"value": ["a", "b", "c"]}).estimate()
 
-    assert estimated.status == "ready"
-    assert (
-        estimated.progress.nodes["costly"].finished,
-        estimated.progress.nodes["costly"].total,
-    ) == (0, 3)
+    costly_calls = estimated.nodes["costly"]
+    assert (costly_calls.finished, costly_calls.total) == (0, 3)
 
 
 def test_the_readme_lists_every_node_of_each_module_as_the_package_describes_it() -> None:
@@ -148,7 +145,7 @@ def test_the_readme_lists_every_node_of_each_module_as_the_package_describes_it(
         for name, category, lines in zip(parts[::3], parts[1::3], parts[2::3], strict=True)
     } == {
         (module.__name__.rpartition(".")[2], module.registry.describe().nodes[0].category): [
-            f"- `{node.id}`, {node.title}: {node.description}" for node in module.registry
+            f"- `{node.id}`, {node.title}: {node.description}" for node in module.registry.values()
         ]
         for module in MODULES
     }

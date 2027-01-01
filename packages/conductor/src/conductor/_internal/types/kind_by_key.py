@@ -34,7 +34,7 @@ class KindByKey:
     the value and describes it in a JSON schema.
 
     Attributes:
-        no_kind: The code of the fault for a value that has none of the keys, or more than one.
+        no_kind: The type of the fault for a value that has none of the keys, or more than one.
         message: That fault's message.
     """
 

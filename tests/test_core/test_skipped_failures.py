@@ -72,7 +72,7 @@ class Letters:
             if letter in self.failing:
                 if fail is not None:
                     return fail(letter)  # type: ignore[return-value]
-                raise NodeError("No such letter.", code="no_letter", ctx={"letter": letter})
+                raise NodeError("No such letter.", type="no_letter", ctx={"letter": letter})
             return letter.upper()
 
         @self.registry.node("join", title="Join", description="For a test.")
@@ -362,8 +362,8 @@ def test_resume_never_tries_a_skipped_failure_again():
 
 def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_leaves_out_the_subgraphs_item():
     letters = Letters("b")
-    inner = subgraph("loud", title="Loud", description="For a test.")(
-        make_graph(letters.registry["work"])
+    inner = subgraph(
+        "loud", make_graph(letters.registry["work"]), title="Loud", description="For a test."
     )
     letters.registry.add(inner)
     graph = Graph.compile(
@@ -384,8 +384,8 @@ def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be
         letters.calls.append(text)
         return text + sign
 
-    loud = subgraph("loud", title="Loud", description="For a test.")(
-        make_graph(letters.registry["work"], mark)
+    loud = subgraph(
+        "loud", make_graph(letters.registry["work"], mark), title="Loud", description="For a test."
     )
     letters.registry.add(loud)
     nodes = (letters.registry["split"], loud, letters.registry["join"])
@@ -428,7 +428,7 @@ def test_a_node_that_asks_waits_for_its_questions_and_skips_the_call_that_fails(
     @registry.node("approve", title="Approve", description="For a test.", asks=True, policy=SKIP)
     def approve(letter: str) -> bool:
         if letter in broken:
-            raise NodeError("No such letter.", code="no_letter")
+            raise NodeError("No such letter.", type="no_letter")
         raise Ask(f"Approve {letter}?")
 
     graph = Graph.compile(make_graph(split, approve), registry)

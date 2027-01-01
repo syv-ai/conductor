@@ -211,8 +211,11 @@ def _registry(threaded: frozenset[str]) -> NodeRegistry:
     }
     registry.add(
         subgraph(
-            "shout-words", title="Shout words", description="Each word of a text, in capitals."
-        )(GraphRecord.model_validate(shout_words))
+            "shout-words",
+            GraphRecord.model_validate(shout_words),
+            title="Shout words",
+            description="Each word of a text, in capitals.",
+        )
     )
     joined = {
         "inputs": shout_words["inputs"],
@@ -227,8 +230,11 @@ def _registry(threaded: frozenset[str]) -> NodeRegistry:
     }
     registry.add(
         subgraph(
-            "join-words", title="Join words", description="The words of a text in capitals, joined."
-        )(GraphRecord.model_validate(joined))
+            "join-words",
+            GraphRecord.model_validate(joined),
+            title="Join words",
+            description="The words of a text in capitals, joined.",
+        )
     )
     stamped = {
         "inputs": {"text": {}},
@@ -240,8 +246,11 @@ def _registry(threaded: frozenset[str]) -> NodeRegistry:
     }
     registry.add(
         subgraph(
-            "shout-and-stamp", title="Shout and stamp", description="A text in capitals, and a K."
-        )(GraphRecord.model_validate(stamped))
+            "shout-and-stamp",
+            GraphRecord.model_validate(stamped),
+            title="Shout and stamp",
+            description="A text in capitals, and a K.",
+        )
     )
     return registry
 
