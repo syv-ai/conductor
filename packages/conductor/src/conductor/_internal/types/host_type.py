@@ -154,15 +154,15 @@ NAMES: Mapping[Any, tuple[str, str]] = {
 #: them (``Type.classes``), so a registry never lists them among its types.
 NO_CLASS: tuple[Any, ...] = (Any, type(None))
 
-#: The ids a host can't declare, because conductor uses them. ``Type`` adds ``Series`` and ``Table`` here when
-#: their packages are imported.
-OWN_IDS: set[str] = {own_id for own_id, _ in NAMES.values()}
+#: Each class conductor names itself, by its id. A host can't declare one of these ids. ``Type`` adds ``Series`` and
+#: ``Table`` here when their packages are imported.
+OWN_TYPES: dict[str, Any] = {own_id: named for named, (own_id, _) in NAMES.items()}
 
 #: The attribute ``@host_type`` stores a class's ``TypeDeclaration`` in, read only by ``_own_declaration``.
 _DECLARATION = "__conductor_type__"
 
 #: The pattern of a type's id: one word of letters, digits, ``_``, ``.`` and ``-``, starting with a letter or ``_``.
-_TYPE_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+TYPE_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
 
 def _not_blank(text: str) -> str:
@@ -192,14 +192,14 @@ def _a_type_id(text: str) -> str:
             ids, as in ``list[money]``. ``conductors_own_type_id`` if it is the id of one of conductor's own types,
             such as ``str``.
     """
-    if not _TYPE_ID.match(text):
+    if not TYPE_ID.fullmatch(text):
         raise conductor_error(
             "type_id_not_one_word",
             "'{text}' isn't one word of letters, digits, '_', '.' or '-' that starts with a letter or '_', as a "
             "type's id is, since it is written inside other ids",
             {"text": text},
         )
-    if text in OWN_IDS:
+    if text in OWN_TYPES:
         raise conductor_error(
             "conductors_own_type_id",
             "'{text}' is the id of one of conductor's own types",
@@ -412,7 +412,7 @@ def _suggested_declaration(cls: type) -> tuple[str, str]:
     """
     words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", cls.__name__) or [cls.__name__]
     suggested_id = "-".join(word.lower() for word in words)
-    if suggested_id in OWN_IDS:
+    if suggested_id in OWN_TYPES:
         suggested_id = f"{suggested_id}-type"
     first, *rest = words
     title_words = [first[:1].upper() + first[1:]]

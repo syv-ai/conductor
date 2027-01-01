@@ -54,13 +54,13 @@ from conductor._internal.record import (
     GraphRecord,
     NodeRecord,
     SourcesEntry,
-    declared_hint,
     graph_inputs_taken,
 )
 from conductor._internal.types import Param, Type, choice_key
 
 from .agreed_type import agreed_port, agrees
 from .branches import conflicting_edges, required_by_input, required_for
+from .declared_type import declared_port
 from .edge_types import (
     alike_unions,
     bind_ports,
@@ -191,6 +191,7 @@ class Compiler:
         order: The id of every node of the record, in the order they are compiled and run in, once it is compiled.
         nodes: Each node compiled so far, by id.
         graph_input_types: The type of each graph input that a node takes, by name, as far as the declared inputs say it.
+            One whose declared type can't be used isn't here, and the graph has the problem.
         takers: Each input found so far that takes a graph input the record declares, in the order found.
         record: The graph record being compiled.
         position: Each node's index among the record's node ids, sorted. It breaks ties in the order of the nodes.
@@ -272,7 +273,8 @@ class Compiler:
     ) -> dict[str, _GraphInputType]:
         """Returns the type of each graph input that the record gives a type or a node takes, by name.
 
-        One the record gives stands, whatever takes it. Else it is the type that the inputs that take it agree on, as
+        One the record gives stands, whatever takes it. One that can't be used (``declared_port``) is a problem of the
+        graph, and the graph input has no type then. Else it is the type that the inputs that take it agree on, as
         they are declared (``agreed_port``). It binds the type variables of those inputs, as the type of an output does.
         Say ``n`` goes to an input of ``int`` and to one of ``T``. Then ``n`` is ``int``, and so is ``T``.
 
@@ -293,7 +295,11 @@ class Compiler:
         types: dict[str, _GraphInputType] = {}
         for graph_input, record in self.record.inputs.items():
             if record.type is not None:
-                port = Port(graph_input, declared_hint(record), is_output=False)
+                try:
+                    port = declared_port(graph_input, record, self.definitions.types)
+                except InvalidCallError as refused:
+                    self.graph_problems += refused.problems
+                    continue
                 types[graph_input] = _GraphInputType(
                     Edge.from_graph_input(graph_input, port), port, declared=True, known=True
                 )
@@ -807,15 +813,17 @@ class Compiler:
         doesn't declare is ``graph_input_not_declared``.
 
         Where the record declares no type, an input that doesn't agree with the others gets no value. Its problem is
-        added once every input that takes the graph input is known (``_graph_inputs``).
+        added once every input that takes the graph input is known (``_graph_inputs``). Where the declared type can't be
+        used, no input gets a value, and the graph has the problem.
         """
         if name not in self.record.inputs:
             self.problems[node_id].append(
                 compile_problems.graph_input_not_declared(node_id, port.name, graph_input=name)
             )
             return MissingInput(port)
+        if (given := self.graph_input_types.get(name)) is None:
+            return MissingInput(port)
         self.takers.append(_Taker(name, node_id, port, place=len(self.problems[node_id])))
-        given = self.graph_input_types[name]
         edge = given.edge
         if not given.known:
             # it will have the input's own type, or one the input takes every value of

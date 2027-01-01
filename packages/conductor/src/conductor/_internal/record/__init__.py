@@ -30,13 +30,12 @@ that an entry names a graph input the record declares, is checked later, when ``
 full rules are in the reference: ``python -m conductor.about the-graph-record``.
 """
 
-from .declared_type import ColumnRecord
+from .declared_type import ColumnRecord, hint_of
 from .graph import (
     LABELS,
     GraphInputRecord,
     GraphOutputRecord,
     GraphRecord,
-    declared_hint,
     graph_inputs_taken,
     sources_read,
 )
@@ -56,8 +55,8 @@ __all__ = [
     "RecordValidator",
     "SourcesEntry",
     "WrittenValuesValidator",
-    "declared_hint",
     "graph_inputs_taken",
+    "hint_of",
     "read_json",
     "refused_record",
     "sources_read",
