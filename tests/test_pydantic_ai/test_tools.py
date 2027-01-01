@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Annotated, TypedDict
 
@@ -12,7 +11,6 @@ from conductor import Choice, NodeRegistry, Param, Table, make_graph
 from conductor_pydantic_ai import NodeToolset
 from pydantic_ai import Agent, ToolDefinition, UserError
 from pydantic_ai.models.test import TestModel
-from pytest import LogCaptureFixture
 
 from tests.test_pydantic_ai.scripted import agent_of, told
 
@@ -47,7 +45,7 @@ def test_a_node_is_a_tool_with_its_inputs_as_the_schema() -> None:
         """
         return text[:length]
 
-    [tool] = definitions(NodeToolset(registry)).values()
+    [tool] = definitions(NodeToolset(registry, registry)).values()
     assert tool.name == "cut-text"
     assert tool.description == "Cut text\nKeeps the first letters of a text."
     assert tool.parameters_json_schema == {
@@ -76,7 +74,7 @@ def test_a_node_with_no_description_has_its_title_as_the_tools() -> None:
     def cut(text: str) -> str:
         return text
 
-    assert definitions(NodeToolset(registry))["n1"].description == "Cut a text"
+    assert definitions(NodeToolset(registry, registry))["n1"].description == "Cut a text"
 
 
 def test_a_model_reads_an_inputs_title_and_its_choices_titles_in_the_description() -> None:
@@ -86,7 +84,7 @@ def test_a_model_reads_an_inputs_title_and_its_choices_titles_in_the_description
     def bill(c: Customer) -> str:
         return c
 
-    schema = definitions(NodeToolset(registry))["bill"].parameters_json_schema
+    schema = definitions(NodeToolset(registry, registry))["bill"].parameters_json_schema
     assert schema["properties"]["c"]["description"] == "Customer\nWho pays.\nu1: Ida\nu2: Bo"
 
 
@@ -97,7 +95,7 @@ def test_a_table_is_offered_as_rows_first() -> None:
     def greet(people: Table[Person]) -> str:
         return " ".join(people["name"])
 
-    toolset = NodeToolset(registry)
+    toolset = NodeToolset(registry, registry)
     schema = definitions(toolset)["greet"].parameters_json_schema
     assert schema["properties"]["people"]["anyOf"][0]["type"] == "array"
     calls = [("greet", {"people": [{"name": "Ida"}, {"name": "Bo"}]})]
@@ -125,7 +123,7 @@ def test_a_tool_has_a_name_every_provider_takes(node_id: str, name: str) -> None
     registry = NodeRegistry()
     registry.node(node_id)(len_of)
 
-    [tool] = definitions(NodeToolset(registry)).values()
+    [tool] = definitions(NodeToolset(registry, registry)).values()
     assert tool.name == name
     assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", tool.name)
     assert tool.metadata is not None
@@ -152,7 +150,7 @@ def spaced_registry() -> NodeRegistry[None]:
 
 
 def test_an_inputs_name_is_one_every_provider_takes_and_its_own_name_is_described() -> None:
-    toolset = NodeToolset(spaced_registry())
+    toolset = NodeToolset(spaced_registry(), ["greet"])
     schema = definitions(toolset)["greet"].parameters_json_schema
     assert list(schema["properties"]) == ["f_rste_navn", "efternavn"]
     assert schema["properties"]["f_rste_navn"]["description"] == "første navn"
@@ -164,7 +162,9 @@ def test_an_inputs_name_is_one_every_provider_takes_and_its_own_name_is_describe
 
 def test_a_refused_input_is_named_as_the_model_knows_it() -> None:
     calls = [("greet", {"f_rste_navn": 3})]
-    [(outcome, problems)] = told(agent_of(NodeToolset(spaced_registry()), calls).run_sync("x"))
+    [(outcome, problems)] = told(
+        agent_of(NodeToolset(spaced_registry(), ["greet"]), calls).run_sync("x")
+    )
     assert outcome == "retried"
     assert [problem["loc"] for problem in problems] == [["inputs", "f_rste_navn"]]
 
@@ -186,9 +186,16 @@ def test_names_a_model_cannot_tell_apart_are_refused_where_the_toolset_is_made()
     )
 
     with pytest.raises(UserError) as refused:
-        NodeToolset(registry)
-    assert "the nodes: 'cut text' and 'cut:text' are both 'cut_text'" in str(refused.value)
-    assert "the inputs of 'sub': 'på' and 'pø' are both 'p_'" in str(refused.value)
+        NodeToolset(registry, registry)
+    assert "'cut text' and 'cut:text' are both named 'cut_text'" in str(refused.value)
+    assert "'sub' has the inputs 'på' and 'pø', both named 'p_'" in str(refused.value)
+
+
+def test_only_the_nodes_offered_need_names_of_their_own() -> None:
+    registry = NodeRegistry()
+    registry.node("cut text")(len_of)
+    registry.node("cut:text")(len_of)
+    assert list(NodeToolset(registry, ["cut:text"]).tools) == ["cut_text"]
 
 
 @pytest.mark.parametrize("name", ["ctx", "self", "call", "graph"])
@@ -198,16 +205,15 @@ def test_an_input_may_have_any_name_a_python_parameter_has(name: str) -> None:
     registry.subgraph("sub", make_graph(registry["len"], inputs={name: "len.text"}))
 
     calls = [("sub", {name: "abc"})]
-    result = agent_of(NodeToolset(registry), calls).run_sync("x")
+    result = agent_of(NodeToolset(registry, registry), calls).run_sync("x")
     assert told(result) == [("success", {"result": 3})]
 
 
 # --- which nodes are tools ---------------------------------------------------
 
 
-def test_a_node_only_a_graphs_author_can_set_is_no_tool_and_a_subgraph_that_sets_it_is(
-    caplog: LogCaptureFixture,
-) -> None:
+def guarded() -> NodeRegistry[None]:
+    """A node only a graph's author can set up, and a subgraph that sets it up."""
     registry = NodeRegistry()
 
     @registry.node("shape")
@@ -215,15 +221,31 @@ def test_a_node_only_a_graphs_author_can_set_is_no_tool_and_a_subgraph_that_sets
         return text.upper() if mode == "upper" else text
 
     registry.subgraph("upper", make_graph(shape, constants={"shape.mode": "upper"}))
+    return registry
 
-    with caplog.at_level(logging.INFO, logger="conductor_pydantic_ai"):
-        toolset = NodeToolset(registry)
+
+def test_only_the_nodes_named_are_offered_and_a_subgraph_still_runs_the_others() -> None:
+    toolset = NodeToolset(guarded(), ["upper"])
     assert set(toolset.tools) == {"upper"}
-    assert [record.getMessage() for record in caplog.records] == [
-        "the node 'shape' is no tool: 'mode' gets no value, and it only takes a constant. Give it one."
-    ]
     result = agent_of(toolset, [("upper", {"text": "a"})]).run_sync("x")
     assert told(result) == [("success", {"result": "A"})]
+
+
+def test_a_named_node_that_cannot_be_a_tool_is_refused_where_the_toolset_is_made() -> None:
+    with pytest.raises(UserError, match="'shape' can't be a tool: 'mode' gets no value"):
+        NodeToolset(guarded(), ["shape", "upper"])
+
+
+def test_a_named_subgraph_whose_graph_is_broken_is_refused() -> None:
+    registry = guarded()
+    registry.remove("shape")
+    with pytest.raises(UserError, match="'upper' can't be a tool"):
+        NodeToolset(registry, ["upper"])
+
+
+def test_a_named_node_the_registry_does_not_have_is_refused() -> None:
+    with pytest.raises(KeyError, match="uper"):
+        NodeToolset(guarded(), ["uper"])
 
 
 def test_a_constant_only_input_with_a_default_is_not_offered() -> None:
@@ -233,7 +255,7 @@ def test_a_constant_only_input_with_a_default_is_not_offered() -> None:
     def shape(text: str, mode: Annotated[str, Param(constant_only=True)] = "upper") -> str:
         return text.upper() if mode == "upper" else text
 
-    [tool] = definitions(NodeToolset(registry)).values()
+    [tool] = definitions(NodeToolset(registry, registry)).values()
     assert list(tool.parameters_json_schema["properties"]) == ["text"]
 
 
@@ -243,8 +265,10 @@ def test_the_ready_made_nodes_are_tools_and_a_model_can_call_each() -> None:
     So the schemas are ones a model can fill in, inputs a hook adds included. A made-up value a node itself refuses,
     such as an unknown column, is a failure the model is told of.
     """
-    toolset = NodeToolset(conductor_nodes.registry)
-    assert set(conductor_nodes.registry) - set(toolset.tools) == {"control-switch"}
+    registry = conductor_nodes.registry
+    toolset = NodeToolset(
+        registry, [node_id for node_id in registry if node_id != "control-switch"]
+    )
     assert set(definitions(toolset)["logic-all"].parameters_json_schema["properties"]) == {
         "value_1",
         "value_2",

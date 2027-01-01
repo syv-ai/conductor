@@ -45,22 +45,24 @@ def refund(ctx: Context[Services], order: str, amount: Annotated[int, Param(ge=1
 
 
 model = TestModel()  # yours: "anthropic:claude-sonnet-5-6"
-agent = Agent(model, deps_type=Services, toolsets=[NodeToolset(registry)])
+agent = Agent(model, deps_type=Services, toolsets=[NodeToolset(registry, ["price", "refund"])])
 result = agent.run_sync("What did A1 cost?", deps=Services("ida"))
 print(result.output)  # {"price":{"result":250},"refund":{"result":"ida paid 1 back for a"}}
 ```
 
 `TestModel` is Pydantic AI's model for tests. It calls every tool once, with arguments made up from the schema, and no request is sent.
 
-- Each node and each subgraph in the registry is a tool. To make a whole graph one, add it as a subgraph: `registry.subgraph("refund-order", record)`.
+- **The model can call every node you name, by itself and with any arguments the node takes.** Say a subgraph has a person approve before it pays. Name the subgraph and not the node that pays, or the model can pay with nobody asked. The subgraph finds its own nodes in the registry, and they are no tools.
+- To offer every node, write `NodeToolset(registry, registry)`, since a registry gives its ids. A node added later is then offered too.
+- A subgraph is a tool as a node is. To make a whole graph one, add it as a subgraph: `registry.subgraph("refund-order", record)`.
 - The agent's `deps` is the run's context. A registry with no `context_type` goes with any `deps`.
 - A node runs as in any graph: its `Policy` holds, also across calls the model makes at once, and a `def` node never blocks the event loop.
-- The toolset has the nodes the registry had when it was made.
+- The toolset has the nodes as they were in the registry when it was made.
 
 ## What the model reads
 
 ```python
-tool = NodeToolset(registry).tools["price"].tool_def
+tool = NodeToolset(registry, ["price"]).tools["price"].tool_def
 print(tool.name)  # price
 print(repr(tool.description))  # 'Price\nFinds what an order cost.'
 print(tool.parameters_json_schema["properties"])  # {'order': {'type': 'string', 'description': "The order's number, such as A1."}}
@@ -81,14 +83,14 @@ def greet(name: str) -> str:
 
 
 greeting.subgraph("greet:v2", make_graph(greet, inputs={"full name": "greet.name"}))
-tool = NodeToolset(greeting).tools["greet_v2"].tool_def
+tool = NodeToolset(greeting, ["greet:v2"]).tools["greet_v2"].tool_def
 print(tool.parameters_json_schema["properties"])  # {'full_name': {'type': 'string', 'description': 'full name'}}
 print(tool.metadata and tool.metadata["id"])  # greet:v2
 ```
 
-The name is made from the id alone, so a saved conversation finds its tool again in any process. Two nodes, or two inputs of one node, that would have one name are refused where the toolset is made. The names inside a value, such as a table's columns, are sent as they are.
+The name is made from the id alone, so a saved conversation finds its tool again in any process. Two of the nodes you name, or two inputs of one, that would have one name are refused where the toolset is made. The names inside a value, such as a table's columns, are sent as they are.
 
-**A node that is no tool.** An input that is `constant_only` is never offered to a model: whoever builds the graph sets it. So a node with such an input and no default can't be a tool, and is left out, with a line at level INFO on the `conductor_pydantic_ai` logger. Set the input in a subgraph, and the subgraph is a tool.
+**A node that can't be a tool** is refused where the toolset is made. An input that is `constant_only` is never offered to a model: whoever builds the graph sets it. So a node with such an input and no default can't run on what a model gives it. Set the input in a subgraph, and name the subgraph.
 
 ## What the model is told
 
@@ -119,15 +121,13 @@ def writes(ctx: RunContext[Services], tool: ToolDefinition, arguments: dict[str,
     return "write" in (tool.metadata or {})["tags"]
 
 
-toolset = NodeToolset(registry)
+toolset = NodeToolset(registry, ["price", "refund"])
 readers = toolset.filtered(lambda ctx, tool: "read" in (tool.metadata or {})["tags"])
 careful = toolset.approval_required(writes)  # a person approves each call of a node that writes
 searched = toolset.defer_loading()  # hundreds of nodes: the model searches for the tools it needs
 ```
 
 A wrong argument is refused before a person is asked to approve the call.
-
-A subgraph needs its nodes in the registry, and then each of them is a tool too. If a subgraph has a person approve before it pays, leave the node that pays out with `filtered`, or the model can call it alone.
 
 ## A node that asks a person
 
@@ -145,7 +145,7 @@ def approve(amount: int) -> bool:
     raise Ask(f"Approve {amount}?")
 
 
-clerk = Agent(TestModel(), toolsets=[NodeToolset(asking)], output_type=[str, DeferredToolRequests])
+clerk = Agent(TestModel(), toolsets=[NodeToolset(asking, ["approve"])], output_type=[str, DeferredToolRequests])
 stopped = clerk.run_sync("Get 500 approved.")
 assert isinstance(stopped.output, DeferredToolRequests)
 [call] = stopped.output.calls
@@ -178,7 +178,7 @@ def written_by_a_user(ctx: RunContext[Services], tools: list[ToolDefinition]) ->
     return [replace(tool, description_authority="user") for tool in tools]
 
 
-theirs = NodeToolset(registry, id="theirs").prepared(written_by_a_user)
+theirs = NodeToolset(registry, ["price"], id="theirs").prepared(written_by_a_user)
 ```
 
 - **A waiting call's metadata has the whole saved run,** with every input and every result so far. Store the `DeferredToolRequests` on your side, and send a client `run.waiting` alone. Pydantic AI's adapters for a frontend may send a call's metadata on, so check what yours sends.
@@ -215,7 +215,7 @@ def read(text: str) -> int:
 
 
 async def pages_read() -> list[int]:
-    agent = Agent(TestModel(), toolsets=[NodeToolset(reading)])
+    agent = Agent(TestModel(), toolsets=[NodeToolset(reading, ["read"])])
     async with agent.run_stream_events("Read it.") as events:
         return [event.page async for event in events if isinstance(event, PageRead)]
 
@@ -299,7 +299,7 @@ def writes(ctx: RunContext[Services], tool: ToolDefinition, arguments: dict[str,
 agent = Agent(
     FunctionModel(scripted),  # yours: "anthropic:claude-sonnet-5-6"
     deps_type=Services,
-    toolsets=[NodeToolset(registry).approval_required(writes)],
+    toolsets=[NodeToolset(registry, ["refund", "close"]).approval_required(writes)],
     output_type=[str, DeferredToolRequests],
 )
 

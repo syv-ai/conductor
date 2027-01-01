@@ -89,7 +89,9 @@ def message_of(node_id: str) -> str:
     "node_id", ["declared", "quoting", "external", "bug", "wrong-output", "slow"]
 )
 def test_a_run_that_failed_is_a_failed_call_with_the_message_of_its_cause(node_id: str) -> None:
-    result = agent_of(NodeToolset(failing), [(node_id, {"customer": SECRET})]).run_sync("x")
+    result = agent_of(NodeToolset(failing, failing), [(node_id, {"customer": SECRET})]).run_sync(
+        "x"
+    )
 
     [(outcome, content)] = told(result)
     assert outcome == "failed"
@@ -100,7 +102,9 @@ def test_a_run_that_failed_is_a_failed_call_with_the_message_of_its_cause(node_i
 
 
 def test_a_failure_the_node_skips_is_told_beside_the_outputs() -> None:
-    result = agent_of(NodeToolset(failing), [("skipping", {"customer": SECRET})]).run_sync("x")
+    result = agent_of(NodeToolset(failing, failing), [("skipping", {"customer": SECRET})]).run_sync(
+        "x"
+    )
 
     assert told(result) == [
         ("success", {"outputs": {"result": None}, "failed_calls": [message_of("skipping")]})
@@ -116,7 +120,7 @@ def test_a_wrong_argument_goes_back_to_the_model_with_no_value_quoted() -> None:
         return number * 2
 
     wrong = [("double", {"number": SECRET, "extra": SECRET})]
-    agent = agent_of(NodeToolset(registry), wrong, [("double", {"number": 2})])
+    agent = agent_of(NodeToolset(registry, registry), wrong, [("double", {"number": 2})])
     (first, problems), last = told(agent.run_sync("x"))
 
     assert first == "retried"
@@ -134,8 +138,10 @@ def test_wrong_arguments_count_against_the_agents_retries() -> None:
     wrong = [("double", {"number": "2"})]
 
     with pytest.raises(ToolRetriesExceeded):
-        agent_of(NodeToolset(registry), wrong, wrong).run_sync("x")
-    result = agent_of(NodeToolset(registry), wrong, wrong, retries={"tools": 2}).run_sync("x")
+        agent_of(NodeToolset(registry, registry), wrong, wrong).run_sync("x")
+    result = agent_of(NodeToolset(registry, registry), wrong, wrong, retries={"tools": 2}).run_sync(
+        "x"
+    )
     assert result.output == "done"
 
 
@@ -155,7 +161,7 @@ def test_every_output_is_told_by_its_name_as_json() -> None:
         return Parts(text[:1], [1.5, float("inf")])
 
     registry.node("split")(split)
-    result = agent_of(NodeToolset(registry), [("split", {"text": "ab"})]).run_sync("x")
+    result = agent_of(NodeToolset(registry, registry), [("split", {"text": "ab"})]).run_sync("x")
     assert told(result) == [("success", {"head": "a", "sizes": [1.5, "Infinity"]})]
 
 
@@ -171,7 +177,9 @@ def test_a_graph_is_a_tool_that_runs_per_item() -> None:
         return line.upper()
 
     registry.subgraph("shout-all", make_graph(lines, shout))
-    result = agent_of(NodeToolset(registry), [("shout-all", {"text": "a\nb"})]).run_sync("x")
+    result = agent_of(NodeToolset(registry, registry), [("shout-all", {"text": "a\nb"})]).run_sync(
+        "x"
+    )
     assert told(result) == [("success", {"result": ["A", "B"]})]
 
 
@@ -204,7 +212,7 @@ def test_the_agents_deps_is_the_runs_context() -> None:
     agent = Agent(
         calling([("sign", {"text": "Done"})]),
         deps_type=Services,
-        toolsets=[NodeToolset(signing())],
+        toolsets=[NodeToolset(signing(), ["sign"])],
     )
     result = agent.run_sync("x", deps=Services("Ida"))
     assert told(result) == [("success", {"result": "Done, Ida"})]
@@ -216,7 +224,7 @@ def test_a_registry_with_no_context_is_for_an_agent_with_any_deps() -> None:
     agent = Agent(
         calling([("double", {"number": 2})]),
         deps_type=Services,
-        toolsets=[NodeToolset(registry)],
+        toolsets=[NodeToolset(registry, registry)],
     )
     result = agent.run_sync("x", deps=Services("Ida"))
     assert told(result) == [("success", {"result": 2})]
@@ -224,7 +232,7 @@ def test_a_registry_with_no_context_is_for_an_agent_with_any_deps() -> None:
 
 @pytest.mark.parametrize("deps", [None, "Ida"])
 def test_deps_of_another_class_are_the_hosts_mistake_and_not_the_models(deps: Any) -> None:
-    agent = agent_of(NodeToolset(signing()), [("sign", {"text": "Done"})])
+    agent = agent_of(NodeToolset(signing(), ["sign"]), [("sign", {"text": "Done"})])
     with pytest.raises(UserError) as raised:
         agent.run_sync("x", deps=deps)
     assert isinstance(raised.value.__cause__, InvalidCallError)
@@ -256,7 +264,7 @@ def test_a_nodes_concurrency_holds_across_the_calls_of_one_response(concurrency:
         return page
 
     calls = [("read", {"page": page}) for page in range(4)]
-    result = agent_of(NodeToolset(registry), calls).run_sync("x")
+    result = agent_of(NodeToolset(registry, registry), calls).run_sync("x")
     assert told(result) == [("success", {"result": page}) for page in range(4)]
     assert most == concurrency
 
@@ -275,7 +283,7 @@ async def test_an_async_node_is_cancelled_with_the_agents_run() -> None:
             raise
         return text
 
-    agent = agent_of(NodeToolset(registry), [("wait", {"text": "a"})])
+    agent = agent_of(NodeToolset(registry, registry), [("wait", {"text": "a"})])
     run = asyncio.create_task(agent.run("x"))
     await started.wait()
     run.cancel()
@@ -296,7 +304,7 @@ async def test_a_timeout_of_pydantic_ais_asks_the_model_to_try_again() -> None:
     def hurried(ctx: RunContext[Any], tools: list[ToolDefinition]) -> list[ToolDefinition]:
         return [replace(tool, timeout=0.05) for tool in tools]
 
-    agent = agent_of(NodeToolset(registry).prepared(hurried), [("wait", {"text": "a"})])
+    agent = agent_of(NodeToolset(registry, registry).prepared(hurried), [("wait", {"text": "a"})])
     [(outcome, _)] = told(await agent.run("x"))
     assert outcome == "retried"
 
@@ -323,7 +331,7 @@ async def test_a_custom_event_a_node_emits_is_in_the_agents_stream() -> None:
             emit(StepDone(step=step))
         return pages
 
-    agent = Agent(TestModel(), toolsets=[NodeToolset(registry)])
+    agent = Agent(TestModel(), toolsets=[NodeToolset(registry, registry)])
     async with agent.run_stream_events("x") as stream:
         events = [event async for event in stream]
     emitted = [event for event in events if isinstance(event, CustomEvent)]
@@ -355,14 +363,16 @@ def writes(tool: ToolDefinition) -> bool:
 
 
 def test_filtered_leaves_tools_out_by_the_nodes_own_tags() -> None:
-    toolset = NodeToolset(shop()).filtered(lambda ctx, tool: not writes(tool))
+    toolset = NodeToolset(shop(), shop()).filtered(lambda ctx, tool: not writes(tool))
     agent = agent_of(toolset, [("refund", {"amount": 1})])
     [(outcome, _)] = told(agent.run_sync("x"))
     assert outcome == "retried"  # there is no such tool
 
 
 def test_a_person_approves_only_arguments_the_node_takes() -> None:
-    toolset = NodeToolset(shop()).approval_required(lambda ctx, tool, arguments: writes(tool))
+    toolset = NodeToolset(shop(), shop()).approval_required(
+        lambda ctx, tool, arguments: writes(tool)
+    )
     agent = agent_of(toolset, [("refund", {"amount": 0})], [("refund", {"amount": 5})])
 
     first = agent.run_sync("x")
@@ -381,5 +391,7 @@ def test_tools_may_be_left_for_the_model_to_search_for() -> None:
         offered.append({tool.name for tool in info.function_tools})
         return ModelResponse([TextPart("done")])
 
-    Agent(FunctionModel(reply), toolsets=[NodeToolset(shop()).defer_loading()]).run_sync("x")
+    Agent(FunctionModel(reply), toolsets=[NodeToolset(shop(), shop()).defer_loading()]).run_sync(
+        "x"
+    )
     assert offered[0].isdisjoint({"look-up", "refund"})

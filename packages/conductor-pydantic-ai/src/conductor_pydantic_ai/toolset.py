@@ -6,7 +6,6 @@ arguments, runs the node under its ``Policy``, and can wait for a person.
 
 from __future__ import annotations
 
-import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from contextlib import aclosing
@@ -35,15 +34,18 @@ from pydantic_ai import (
 from conductor_pydantic_ai.names import tool_name
 from conductor_pydantic_ai.result import tool_result
 
-LOGGER = logging.getLogger("conductor_pydantic_ai")
-
 
 class NodeToolset[D](FunctionToolset[D]):
-    """The nodes of a registry as the tools of an agent: one tool for each function and each subgraph.
+    """Nodes of a registry as the tools of an agent: one tool for each function or subgraph you name.
 
     ::
 
-        agent = Agent(model, deps_type=Services, toolsets=[NodeToolset(registry)])
+        agent = Agent(model, deps_type=Services, toolsets=[NodeToolset(registry, ["price", "refund"])])
+
+    A model can call each node you name, by itself and with any arguments the node takes. A subgraph runs the other
+    nodes it is made of, and they are no tools. So where ``refund`` has a person approve before it pays, name
+    ``refund`` and not the node that pays. A registry gives its ids, so ``NodeToolset(registry, registry)`` offers
+    every node.
 
     The agent's ``deps`` is the run's context. So an agent with ``deps_type=Services`` takes the nodes of a
     ``NodeRegistry(context_type=Services)``, or those of a registry that names no context.
@@ -58,68 +60,80 @@ class NodeToolset[D](FunctionToolset[D]):
     A tool has the node's id for a name, with a ``_`` for each character a model provider doesn't take, and its inputs
     are named the same way. ``metadata`` has the node's own ``id``, ``version``, ``category``, ``tags``, ``extra`` and
     ``asks``, to choose tools by with the toolset's ``filtered``.
-
-    A node that can't run on what a model gives it is no tool, such as one with a ``constant_only`` input and no
-    default. A line at level INFO on the ``conductor_pydantic_ai`` logger says which and why. A subgraph that sets the
-    input is a tool, and needs that node in the registry, so the node is no error.
     """
 
     @overload
     def __init__(
-        self: NodeToolset[object], registry: NodeRegistry[None], *, id: str | None = None
+        self: NodeToolset[object],
+        registry: NodeRegistry[None],
+        nodes: Iterable[str],
+        *,
+        id: str | None = None,
     ) -> None: ...
 
     @overload
-    def __init__(self, registry: NodeRegistry[D], *, id: str | None = None) -> None: ...
+    def __init__(
+        self, registry: NodeRegistry[D], nodes: Iterable[str], *, id: str | None = None
+    ) -> None: ...
 
-    def __init__(self, registry: NodeRegistry[Any], *, id: str | None = None) -> None:
-        """Makes a tool of each node in the registry, as the registry is now.
+    def __init__(
+        self, registry: NodeRegistry[Any], nodes: Iterable[str], *, id: str | None = None
+    ) -> None:
+        """Makes a tool of each node named, as the registry is now.
 
         Args:
-            registry: The nodes.
+            registry: Where the nodes are, with those a subgraph is made of.
+            nodes: The ids of the nodes to offer.
             id: The toolset's id, as any Pydantic AI toolset takes one.
 
         Raises:
-            UserError: Two nodes, or two inputs of one node, would have one name as a model sees them.
+            UserError: A node can't run on what a model gives it, such as one with a ``constant_only`` input and no
+                default: a subgraph that sets the input can be a tool. Or two of the nodes, or two inputs of one,
+                would have one name as a model sees them.
+            KeyError: The registry has no node of an id.
         """
         takes_context = registry.context_type is not None
+        described = registry.describe().nodes
         tools = {}
         faults = []
-        for node_id, node in registry.describe().nodes.items():
+        for node_id in nodes:
             definition = registry[node_id]
             alone = Graph.compile(make_graph(definition), registry)
             if alone.problems:
-                LOGGER.info("the node %r is no tool: %s", node_id, alone.problems[0].msg)
+                faults.append(f"{node_id!r} can't be a tool: {alone.problems[0].msg}")
                 continue
             # The graph's own description has the inputs a hook adds too, and the registry's doesn't.
-            described = alone.describe().nodes[node_id].inputs
-            inputs = [name for name, given in described.items() if not given.port.constant_only]
-            if alike := _alike(f"the inputs of {node_id!r}", inputs):
-                faults += alike
+            ports = alone.describe().nodes[node_id].inputs
+            inputs = [name for name, given in ports.items() if not given.port.constant_only]
+            if alike := _alike(inputs):
+                faults += [
+                    f"{node_id!r} has the inputs {names}, both named {known!r} to a model: rename one"
+                    for known, names in alike.items()
+                ]
                 continue
             names = {tool_name(name): name for name in inputs}
             offered = {known: f"{node_id}.{name}" for known, name in names.items()}
             graph = Graph.compile(make_graph(definition, inputs=offered), registry)
-            tools[node_id] = _tool(node, graph, names, takes_context=takes_context)
-        faults += _alike("the nodes", tools)
+            tools[node_id] = _tool(described[node_id], graph, names, takes_context=takes_context)
+        faults += [
+            f"{names} are both named {known!r} to a model: offer one of them, or rename one"
+            for known, names in _alike(tools).items()
+        ]
         if faults:
-            raise UserError(
-                "A model knows two things by one name. Rename one of them, or leave a node out with "
-                f"registry.filter: {'; '.join(faults)}."
-            )
+            raise UserError("\n".join(faults))
         super().__init__(list(tools.values()), id=id)
 
 
-def _alike(what: str, names: Iterable[str]) -> list[str]:
-    """Returns a line for each name that several of ``names`` would have as a model knows them."""
+def _alike(names: Iterable[str]) -> dict[str, str]:
+    """Returns the names a model would know by one name, as ``'a' and 'b'``, by that name."""
     known_as = defaultdict(list)
     for name in names:
         known_as[tool_name(name)].append(name)
-    return [
-        f"{what}: {' and '.join(map(repr, several))} are both {known!r}"
+    return {
+        known: " and ".join(map(repr, several))
         for known, several in known_as.items()
         if len(several) > 1
-    ]
+    }
 
 
 def _tool(

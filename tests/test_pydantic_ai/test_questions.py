@@ -81,7 +81,7 @@ registry.subgraph(
     ),
 )
 
-toolset = NodeToolset(registry)
+toolset = NodeToolset(registry, registry)
 
 
 def asked(*calls: Call) -> tuple[AgentRunResult[Any], DeferredToolRequests]:
@@ -249,5 +249,5 @@ def test_a_question_outlives_a_deploy_with_a_new_version_of_its_node() -> None:
     run = waiting_run(requests, nodes=deployed)
     run = run.with_answers(run.waiting[0], True).resume_sync()
     assert tool_result(run) == {"result": True}
-    [tool] = NodeToolset(deployed).tools.values()
+    [tool] = NodeToolset(deployed, deployed).tools.values()
     assert list(tool.tool_def.parameters_json_schema["properties"]) == ["total"]
