@@ -15,6 +15,7 @@ import pytest
 from conductor import Ask, NodeRegistry, make_graph
 from conductor_pydantic_ai import NodeToolset
 from httpx import ASGITransport, AsyncClient, Response
+from pydantic_ai import CallDeferred, CombinedToolset, FunctionToolset
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pytest import MonkeyPatch
@@ -126,6 +127,19 @@ async def test_a_call_that_is_done_waits_for_one_that_asks_again(host: ModuleTyp
         last = await answer(client, {call: question}, "thanks")
         assert (last.status_code, last.json()["text"]) == (200, "done")
     assert len(host.payments) == 2
+
+
+async def test_a_client_is_sent_the_questions_of_nodes_alone(host: ModuleType) -> None:
+    """Another tool may defer a call too. It has no run, and is for the host to answer."""
+    other = FunctionToolset[Any]()
+
+    @other.tool_plain
+    def elsewhere() -> None:
+        raise CallDeferred
+
+    both = CombinedToolset([NodeToolset(host.registry, ["refund"]), other])
+    with chatting(host, REFUND, ("elsewhere", {}), toolset=both) as client:
+        assert list(await ask(client)) == ["0-0"]
 
 
 async def test_a_prompt_while_a_question_is_open_is_refused(host: ModuleType) -> None:

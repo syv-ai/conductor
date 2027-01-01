@@ -35,6 +35,10 @@ from pydantic_ai import (
 from conductor_pydantic_ai.names import tool_name
 from conductor_pydantic_ai.result import tool_result
 
+#: The metadata key by which pydantic-ai-harness keeps a tool out of the code a model writes. A question there would be
+#: an error to that code, and the saved run would be lost.
+_NATIVE_IN_CODE_MODE = "native_in_code_mode"
+
 
 class NodeToolset[D](FunctionToolset[D]):
     """Nodes of a registry as the tools of an agent: one tool for each function or subgraph you name.
@@ -60,7 +64,8 @@ class NodeToolset[D](FunctionToolset[D]):
 
     A tool has the node's id for a name, with a ``_`` for each character a model provider doesn't take, and its inputs
     are named the same way. ``metadata`` has the node's own ``id``, ``version``, ``category``, ``tags``, ``extra`` and
-    ``asks``, to choose tools by with the toolset's ``filtered``.
+    ``asks``, to choose tools by with the toolset's ``filtered``. It also has ``native_in_code_mode``, which is ``asks``
+    under the name the ``CodeMode`` of pydantic-ai-harness reads.
     """
 
     @overload
@@ -170,9 +175,12 @@ def _tool(
         json_schema=_schema_of(graph, names),
         takes_ctx=True,
         args_validator=check,
-        metadata=node.model_dump(
-            mode="json", include={"id", "version", "category", "tags", "extra", "asks"}
-        ),
+        metadata={
+            **node.model_dump(
+                mode="json", include={"id", "version", "category", "tags", "extra", "asks"}
+            ),
+            _NATIVE_IN_CODE_MODE: node.asks,
+        },
     )
 
 

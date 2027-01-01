@@ -69,6 +69,7 @@ def test_a_node_is_a_tool_with_its_inputs_as_the_schema() -> None:
         "tags": ["text"],
         "extra": {},
         "asks": False,
+        "native_in_code_mode": False,
     }
 
 

@@ -69,6 +69,8 @@ dev = [
     "syv-conductor-nodes",
     "syv-conductor-providers",
     "syv-conductor-pydantic-ai",
+    # a test runs its tools in the harness's CodeMode; the package itself has no need of it
+    "pydantic-ai-harness[code-mode]>=1.1",
     # a test reads a schema as draft 07 does
     "jsonschema>=4.23",
     "pre-commit>=4.5.1",

@@ -129,7 +129,9 @@ careful = toolset.approval_required(writes)  # a person approves each call of a 
 searched = toolset.defer_loading()  # hundreds of nodes: the model searches for the tools it needs
 ```
 
-A wrong argument is refused before a person is asked to approve the call. A call that waits for approval is in the `approvals` of the agent's `DeferredToolRequests`, and has no run yet. [The chat below](#a-chat-over-http) handles questions alone, so add approvals to it before you use `approval_required` there, as [Pydantic AI's page](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) shows.
+A wrong argument is refused before a person is asked to approve the call. A call that waits for approval is in the `approvals` of the agent's `DeferredToolRequests`, and has no run yet. [The chat below](#a-chat-over-http) handles the questions of nodes alone, so add approvals to it before you use `approval_required` there, as [Pydantic AI's page](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) shows.
+
+**With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/),** `CodeMode()` has the model write Python that calls your nodes as functions. A node that may ask a person is left out of that code, by `native_in_code_mode` in its metadata, and stays a tool the model calls by itself. So its question stops the agent as it does anywhere. Inside the code it would be an error, and the model would try again, with whatever the code had already done.
 
 **Nodes that differ from one run to the next,** such as those a user wrote, go in a function that makes the toolset. With `per_run_step=False` it is made once for a run, and not again for each request to the model:
 
@@ -262,6 +264,8 @@ This is a whole chat with two routes. One takes a prompt, and the other a person
 - Answers are refused unless they are to exactly the questions that are open. Nothing runs before that is known.
 - Each run that has gone on is saved before the agent is called. A call that is done waits there for one that asks again.
 
+Only nodes' questions are answered here. Another tool may defer a call too, such as the harness's `AskUser`. Its metadata has no `run`, so `runs_of` leaves it out, and the agent can't go on until you add a result for it beside the nodes'.
+
 <!-- the Python from here runs by itself -->
 
 ```python
@@ -378,14 +382,17 @@ def save(chat_id: str, chat: Chat, *, taken: bool) -> None:
     chats[chat_id] = chat.model_copy(update={"taken": taken}).model_dump_json()
 
 
-def run_of(requests: DeferredToolRequests, call_id: str) -> Run[Services]:
-    held = requests.metadata[call_id]
-    return Run.from_json(held["run"], Graph.compile(held["graph"], registry))
+def runs_of(requests: DeferredToolRequests) -> dict[str, Run[Services]]:
+    """The run of each call of a node. A call that another tool deferred has none, and is left out."""
+    return {
+        call_id: Run.from_json(held["run"], Graph.compile(held["graph"], registry))
+        for call_id, held in requests.metadata.items()
+        if "run" in held
+    }
 
 
 def open_questions(requests: DeferredToolRequests) -> dict[str, list[Waiting]]:
-    waiting = {c.tool_call_id: run_of(requests, c.tool_call_id).waiting for c in requests.calls}
-    return {call_id: questions for call_id, questions in waiting.items() if questions}
+    return {call_id: run.waiting for call_id, run in runs_of(requests).items() if run.waiting}
 
 
 def keep(chat_id: str, result: AgentRunResult[str | DeferredToolRequests]) -> Reply:
@@ -439,9 +446,9 @@ async def answer(
         }
         if not requests.calls or asked != {call_id: set(given) for call_id, given in body.answers.items()}:
             raise HTTPException(409, "Answer every open question, and no other.")
+        runs = runs_of(requests)
         answered = {
-            call_id: run_of(requests, call_id).with_answers(given)
-            for call_id, given in body.answers.items()
+            call_id: runs[call_id].with_answers(given) for call_id, given in body.answers.items()
         }
         for call_id, run in answered.items():
             requests.metadata[call_id]["run"] = (await run.resume(context=deps)).to_json()
@@ -451,7 +458,7 @@ async def answer(
             save(chat_id, chat, taken=False)
             return Reply(questions=questions)
         results = requests.build_results(
-            calls={c.tool_call_id: tool_result(run_of(requests, c.tool_call_id)) for c in requests.calls}
+            calls={call_id: tool_result(run) for call_id, run in runs_of(requests).items()}
         )
         messages = ModelMessagesTypeAdapter.validate_json(chat.messages)
         result = await agent.run(deps=deps, message_history=messages, deferred_tool_results=results)
@@ -481,4 +488,4 @@ print(payments)  # ['50 for A1, by ida']
 
 - **On a prompt:** nothing of it is saved, so the client sends it again.
 - **After every answered run had gone on:** the runs are saved with what they did. With no question open, the client sends `{"answers": {}}`, and the agent is told of them. The refund isn't paid again.
-- **While a run went on:** it may have paid without being saved. Its question is still open, and the same answer pays again. So look in the bank first, or have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once).
+- **While a run went on:** it may have paid without being saved. Its question is still open, and the same answer pays again. So look in the bank first, or have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once). The ledger of the harness's [`StepPersistence`](https://pydantic.dev/docs/ai/harness/step-persistence/) doesn't replace the key: here your own code resumes the run, outside the agent, so the ledger doesn't see the payment.
