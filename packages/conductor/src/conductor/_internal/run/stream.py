@@ -16,12 +16,14 @@ import time
 from asyncio import AbstractEventLoop, Queue
 from asyncio import Event as AsyncioEvent
 from collections.abc import AsyncGenerator, Callable
+from queue import SimpleQueue
 from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
 
 from .event_loop import LoopCalls
 from .events import Event, EventBase, RunCheckpoint
+from .flags import watched
 from .state import StopCheck
 
 
@@ -31,6 +33,7 @@ async def stream(
             Callable[[EventBase], None],
             StopCheck,
             LoopCalls,
+            SimpleQueue[Any],
             Callable[[], float | None],
         ],
         object,
@@ -45,9 +48,10 @@ async def stream(
     ``NodeComplete`` for ``lines``, ``shout`` and ``join``, then ``RunEnd``.
 
     ``run_scheduler`` is the streamed run's ``Run._run_scheduler``, with the run's context and settings already
-    given. It is called with three things: the function to hand each event to, the check to make before each
-    call, and when the host took the last checkpoint. The check is a ``StopCheck``, from
-    ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each argument does.
+    given. It is called with five things: the function to hand each event to, the check to make before each
+    call, what makes the calls on the loop, the queue the scheduler waits on, and when the host took the last
+    checkpoint. The check is a ``StopCheck``, from ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what
+    each argument does.
 
     Each checkpoint is a copy of the whole run, so while the run goes on, the scheduler makes no copy while the last
     waits to be taken. A checkpoint is taken once the host asks for the event after it, so a host that saves it in
@@ -63,6 +67,8 @@ async def stream(
     stop = StopCheck(timeout, cancel, hand_back)
 
     loop_calls = LoopCalls(loop)
+    # what the scheduler waits on. A ``None`` wakes it, to look at what changed here.
+    news: SimpleQueue[Any] = SimpleQueue()
     failed: list[BaseException] = []
     # when the host took the last checkpoint, or the stream started. The scheduler's thread sets it to None as it hands
     # one over, before the host can see it, and this one sets the time as the host takes it.
@@ -74,9 +80,14 @@ async def stream(
             checkpoint_taken_at = None
         _hand_over(loop, events, event)
 
+    def wake() -> None:
+        if news.empty():  # it is called again and again while a flag is set
+            news.put(None)
+
     def call_scheduler() -> None:
         try:
-            run_scheduler(emit, stop, loop_calls, lambda: checkpoint_taken_at)
+            with watched([*stop.flags, loop.is_closed], wake):
+                run_scheduler(emit, stop, loop_calls, news, lambda: checkpoint_taken_at)
         except BaseException as error:  # an engine bug: the host gets it after the events
             failed.append(error)
         finally:
@@ -96,10 +107,12 @@ async def stream(
             # taken once the host asks for the next event, so no copy is made while it is still saving this one
             if isinstance(event, RunCheckpoint):
                 checkpoint_taken_at = time.monotonic()
+                news.put(None)  # the next copy may be due from now on
         if failed:
             raise failed.pop()  # it keeps this frame, so the list must not keep it
     finally:
         stop.closed = True
+        news.put(None)
         await loop_calls.close()
 
 

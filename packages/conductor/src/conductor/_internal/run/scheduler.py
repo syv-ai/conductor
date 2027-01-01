@@ -122,6 +122,11 @@ The scheduler has five jobs, described below. Its methods come in the same order
    run as ``stopped``, if a node that may be called returned it or runs per item of it. Any other such series is
    kept, and no call for its items is tried, so the next ``resume()`` stops at it.
 
+   A scheduler with nothing to do sleeps (``_wait``) until something comes on ``returned`` or is due: a timer, the
+   run's ``timeout``, a checkpoint. Nothing tells it that the host set an event, or that the event loop closed. In a
+   stream, the thread that reads those for every run wakes it (``flags.py``). Without one, it wakes by itself to read
+   them (``longest_wait``).
+
    In each case ``end`` is called, and no more calls start. The attempts already on threads or on the event loop are
    waited for, and their outcomes are kept, so a later ``resume()`` never makes those calls again.
 
@@ -190,6 +195,7 @@ from .call import async_call, call, jsonable
 from .emitted import CallScope, DroppedEvents
 from .event_loop import SECONDS_TO_CLEAN_UP, LoopCall, LoopCalls
 from .events import NodeEmitted
+from .flags import SECONDS_BETWEEN_READS
 from .node_events import NodeEvents
 from .outcome import Done, Failed, NoneInput, NotReady, Outcome, Unanswered
 from .outcomes import RunOutcomes, length
@@ -200,8 +206,8 @@ from .state import EndedEarly, LastResume, StopCheck
 #: failure and a question for a person. Calling again would only raise the same thing.
 _NEVER_RETRIED = (NodeError, Ask)
 
-#: How long the scheduler waits for a thread before it asks ``stop`` again, in seconds.
-_SECONDS_BETWEEN_STOP_CHECKS = 0.05
+#: How long the scheduler sleeps at most on the caller's own thread, when the host gave no event to read, in seconds.
+_SECONDS_TO_AN_INTERRUPT = 1.0
 
 
 def _each[T](items: list[T], action: Callable[[T], object]) -> None:
@@ -350,8 +356,9 @@ class Scheduler:
         max_items: int | None,
         not_called: frozenset[BlueprintFunctionNode],
         node_events: NodeEvents | None,
-        stop: StopCheck | None,
+        stop: StopCheck,
         context: Any,
+        returned: SimpleQueue[Any],
         checkpoints: Checkpoints | None = None,
         loop_calls: LoopCalls | None = None,
     ) -> None:
@@ -368,10 +375,12 @@ class Scheduler:
             node_events: Makes the events about each node, for the listener of a stream. ``None`` for
                 ``run.resume_sync()`` of a run that calls no ``async def`` node, which has no listener. With a listener, the call thread is a helper thread. Without
                 one, it is the scheduler's own.
-            stop: Asked before each call, and every so often while waiting for threads. It returns ``None`` to go
+            stop: Asked before each call, and whenever the scheduler wakes from a wait. It returns ``None`` to go
                 on. To stop, it returns an ``EndedEarly`` (cancelled, or timed out), or ``"running"`` when the host
                 takes the run back to go on with it somewhere else.
             context: The run's context, passed to each node that takes it. ``None`` when the host passed none.
+            returned: The queue the scheduler waits on, empty. Whoever changes something it looks at, such as when the
+                host took the last checkpoint, puts ``None`` there to wake it.
             checkpoints: When the host is handed a copy of the run. ``None`` when it asked for no checkpoints.
             loop_calls: Makes the calls of ``async def`` nodes on an event loop. ``None`` when no node this ``resume()``
                 may call is one.
@@ -429,11 +438,18 @@ class Scheduler:
         self.variables = contextvars.copy_context()
         #: What the threads hand back. Usually it's an attempt with what ``call`` returned for it: the node's
         #: outputs, and what the function raised or the problem a validator refused the call with. It can also be
-        #: an exception that ``call`` itself raised. Any thread puts ``None`` here when a call ends of a node whose
-        #: attempts wait here.
+        #: an exception that ``call`` itself raised. Any thread puts ``None`` here to wake the scheduler, as when a
+        #: call ends of a node whose attempts wait here.
         self.returned: SimpleQueue[
             tuple[_Attempt, Any, BaseException | Problem | None] | BaseException | None
-        ] = SimpleQueue()
+        ] = returned
+        #: The longest the scheduler sleeps at once, in seconds. A stream's sleeps as long as a thread can: what it can't be
+        #: told of, another thread reads for it (``flags.py``). Without a stream the scheduler runs on the caller's own
+        #: thread, and reads the host's events itself. A Ctrl-C may be raised on that thread. On Windows, or when another
+        #: thread gets the signal, a thread that sleeps hears of it only as it wakes.
+        self.longest_wait = LONGEST_WAIT
+        if node_events is None:
+            self.longest_wait = SECONDS_BETWEEN_READS if stop.flags else _SECONDS_TO_AN_INTERRUPT
         #: Whether this run waits on ``returned`` right now, and could make a call on its call thread. A node's
         #: ``RunningCalls`` lets a parked run have the next turn.
         self.parked = False
@@ -543,7 +559,7 @@ class Scheduler:
                         break
                 else:
                     self._checkpoint_if_due()
-                    self._wait()
+                    self._wait(self.stop.timed_out_at)
             # Checkpoint now, since the process may die before the running attempts are back.
             if self.checkpoints is not None and self.running:
                 self._checkpoint(self.checkpoints)
@@ -606,7 +622,7 @@ class Scheduler:
 
         ``None`` when it hasn't, also once the run's own ``timeout`` has passed.
         """
-        asked = self.stop() if self.stop is not None else None
+        asked = self.stop()
         return asked if asked == "running" or (asked is not None and asked.for_good) else None
 
     @property
@@ -1094,7 +1110,7 @@ class Scheduler:
         assert self.loop_calls is not None, "a call is on it"
         if self.going and (asked := self._host_asked()) is not None:
             self.end(asked)
-        if self.stop is not None and self.stop.cancels_calls:
+        if self.stop.cancels_calls:
             self._cancel_tasks()
         if self.loop_calls.loop.is_closed():
             for attempt in list(self.on_loop):
@@ -1162,7 +1178,7 @@ class Scheduler:
         Returns:
             Whether the run has ended.
         """
-        if self.going and self.stop is not None and (stopped := self.stop()) is not None:
+        if self.going and (stopped := self.stop()) is not None:
             self.end(stopped)
         return not self.going
 
@@ -1245,57 +1261,50 @@ class Scheduler:
             self.returned.put(raised)
 
     def _wait_for_call_thread(self) -> None:
-        """Waits a moment for the call on a stream's helper thread, after telling the host what it can hear by now.
+        """Waits for the call on a stream's helper thread, after telling the host what it can hear by now.
 
         That's a checkpoint, if one is due, and the nodes that are complete. The run loop calls it again until the
         call is back.
         """
+        assert self.node_events is not None, "only a stream has a call thread to wait for"
         self._checkpoint_if_due()
-        if self.node_events is not None:
-            self.node_events.call_waited_for(
-                itertools.chain(
-                    self.running,
-                    self.collectors,
-                    ((self.nodes[position], indexes) for position, indexes in self.ready),
-                )
+        self.node_events.call_waited_for(
+            itertools.chain(
+                self.running,
+                self.collectors,
+                ((self.nodes[position], indexes) for position, indexes in self.ready),
             )
-        self._wait()
+        )
+        self._wait(self.node_events.check_at)
 
-    def _wait(self) -> None:
-        """Waits until an attempt is back from its thread, a timer is due, or it is time to ask ``stop`` again.
+    def _wait(self, until: float = math.inf) -> None:
+        """Waits until something comes on ``returned``, such as an attempt back from its thread, or something is due.
 
-        Then it takes in everything that came meanwhile (``_take_news``).
+        Due is a timer, a checkpoint, or what the caller does at ``until``, a ``time.monotonic()``. Then it takes in
+        everything that came meanwhile (``_take_news``).
         """
         due = min(
             [
+                until,
                 self.wait_ends_at,
+                self._checkpoint_due_at(),
                 *(timers[0].when for timers in (self.deadlines, self.retries) if timers),
             ]
         )
-        # Two attempt_timeouts together may be more than a thread can wait. It then only looks again too early.
-        timeout = None if due == math.inf else min(due - time.monotonic(), LONGEST_WAIT)
-        if self.stop is not None or self.on_loop:
-            timeout = (
-                _SECONDS_BETWEEN_STOP_CHECKS
-                if timeout is None
-                else min(timeout, _SECONDS_BETWEEN_STOP_CHECKS)
-            )
+        timeout = min(due - time.monotonic(), self.longest_wait)
         try:
             self.parked = not self.call_thread_busy
             try:
-                if timeout is None:
-                    returned = self.returned.get()
-                else:
-                    try:
-                        # A CPython 3.12 bug (every release; 3.13 rewrote the method in python/cpython#114161):
-                        # get(timeout=) on an empty SimpleQueue that is new, or has just given an item, can wait
-                        # forever. If the timeout runs out during its first look, its next look waits with no limit.
-                        # So the first look is made here without waiting, and get(timeout=) after it returns in time.
-                        returned = self.returned.get(block=False)
-                    except Empty:
-                        if timeout <= 0:
-                            raise
-                        returned = self.returned.get(timeout=timeout)
+                try:
+                    # A CPython 3.12 bug (every release; 3.13 rewrote the method in python/cpython#114161):
+                    # get(timeout=) on an empty SimpleQueue that is new, or has just given an item, can wait
+                    # forever. If the timeout runs out during its first look, its next look waits with no limit.
+                    # So the first look is made here without waiting, and get(timeout=) after it returns in time.
+                    returned = self.returned.get(block=False)
+                except Empty:
+                    if timeout <= 0:
+                        raise
+                    returned = self.returned.get(timeout=timeout)
             finally:
                 self.parked = False
         except Empty:
@@ -1748,17 +1757,24 @@ class Scheduler:
         """Hands the host a copy of the run if one is owed and may be made by now.
 
         It is called at each outcome recorded, after an attempt that is retried, and each time before the scheduler
-        waits. Only a stream has checkpoints, and a stream always gives ``stop``, so ``_wait`` returns every
-        ``_SECONDS_BETWEEN_STOP_CHECKS`` and a checkpoint needs no timer.
+        waits.
+        """
+        if self.checkpoints is not None and time.monotonic() >= self._checkpoint_due_at():
+            self._checkpoint(self.checkpoints)
+
+    def _checkpoint_due_at(self) -> float:
+        """Returns the ``time.monotonic()`` from which the host is owed a copy of the run.
+
+        It is ``inf`` when none is owed, and while the host still has to take the last one. The stream wakes the
+        scheduler once it has.
         """
         checkpoints = self.checkpoints
         if checkpoints is None or not checkpoints.owed:
-            return
+            return math.inf
         since = checkpoints.taken_at()
         if since is None and not self.going:
             since = checkpoints.made_at
-        if since is not None and time.monotonic() >= since + checkpoints.every:
-            self._checkpoint(checkpoints)
+        return math.inf if since is None else since + checkpoints.every
 
     def _checkpoint(self, checkpoints: Checkpoints) -> None:
         """Hands the host a copy of the run now."""

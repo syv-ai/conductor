@@ -287,7 +287,9 @@ class StopCheck:
     Before that it says ``None``.
 
     Attributes:
-        closed: Whether the host stopped iterating the run's stream. The stream sets it.
+        flags: What nothing tells a run of: for each event the host gave, whether it is set.
+        closed: Whether the host stopped iterating the run's stream. The stream sets it, and then wakes the scheduler.
+        timed_out_at: The ``time.monotonic()`` at which the ``timeout`` has passed. ``inf`` when there is none.
     """
 
     def __init__(
@@ -297,7 +299,8 @@ class StopCheck:
         hand_back: AsyncioEvent | ThreadEvent | None = None,
     ) -> None:
         self._timeout, self._cancel, self._hand_back = timeout, cancel, hand_back
-        self._timed_out_at = math.inf if timeout is None else time.monotonic() + timeout
+        self.flags = [event.is_set for event in (cancel, hand_back) if event is not None]
+        self.timed_out_at = math.inf if timeout is None else time.monotonic() + timeout
         self.closed = False
 
     def __call__(self) -> LastResume:
@@ -307,7 +310,7 @@ class StopCheck:
             return "running"  # the scheduler stops, and another process goes on with the run
         if cancels_calls:
             return EndedEarly(status="cancelled", cause=run_problems.run_cancelled())
-        if self._timeout is not None and time.monotonic() > self._timed_out_at:
+        if self._timeout is not None and time.monotonic() >= self.timed_out_at:
             return EndedEarly(
                 status="timed_out", cause=run_problems.run_timed_out(timeout=self._timeout)
             )

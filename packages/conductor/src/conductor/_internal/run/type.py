@@ -25,6 +25,7 @@ from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
+from queue import SimpleQueue
 from threading import Event as ThreadEvent
 from types import MappingProxyType
 from typing import Any, Generic, assert_never, overload
@@ -450,9 +451,8 @@ class Run(Generic[C]):
         """Runs the scheduler on this thread. A run that may call an ``async def`` node is awaited on a loop of its own
         instead, so it is stopped as any awaited run is."""
         if self.graph._blueprint.async_nodes <= not_called:
-            timeout, cancel = limits["timeout"], limits["cancel"]
-            stop = None if timeout is None and cancel is None else StopCheck(timeout, cancel)
-            return self._run_scheduler(not_called, context, None, stop, None)
+            stop = StopCheck(limits["timeout"], limits["cancel"])
+            return self._run_scheduler(not_called, context, None, stop, None, SimpleQueue())
         return run_on_own_loop(lambda: self._resume(not_called, context, limits))
 
     def _stream(
@@ -502,8 +502,9 @@ class Run(Generic[C]):
         not_called: frozenset[BlueprintFunctionNode],
         context: C | None,
         emit: Callable[[EventBase], None] | None,
-        stop: StopCheck | None,
+        stop: StopCheck,
         loop_calls: LoopCalls | None,
+        news: SimpleQueue[Any],
         checkpoint_taken_at: Callable[[], float | None] | None = None,
         checkpoint_every: float | None = None,
     ) -> Run[C]:
@@ -519,6 +520,7 @@ class Run(Generic[C]):
             emit: Called with each event, for ``stream``. ``None`` for ``resume``.
             stop: Called before each call. It says whether the run must stop now, and why.
             loop_calls: Makes the calls of ``async def`` nodes. ``None`` when the run has none to make.
+            news: What the scheduler waits on. A ``None`` put there wakes it.
             checkpoint_taken_at: Says when the host took the last checkpoint, for ``stream`` (``Checkpoints``).
             checkpoint_every: The fewest seconds from when the host took one checkpoint to the next; ``0`` for one after
                 every outcome recorded. ``None`` means no checkpoints.
@@ -573,6 +575,7 @@ class Run(Generic[C]):
                 context=context,
                 checkpoints=checkpoints,
                 loop_calls=loop_calls,
+                returned=news,
             ).run()
         complete = frozenset(
             path
