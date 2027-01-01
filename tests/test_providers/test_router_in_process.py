@@ -1090,10 +1090,7 @@ async def test_a_graph_that_writes_one_node_id_twice_is_refused_by_every_route_t
 
     for answer in answers:
         assert answer.status_code == 422, answer.text
-        assert [
-            (problem["type"], problem["ctx"]["errors"][0]["type"])
-            for problem in answer.json()["detail"]
-        ] == [("invalid_record", "repeated_key")]
+        assert [problem["type"] for problem in answer.json()["detail"]] == ["repeated_key"]
         assert [problem["loc"][0] for problem in answer.json()["detail"]] == ["body"]
     assert store.rows == {}
 
@@ -1110,10 +1107,7 @@ async def test_a_run_body_that_writes_graph_twice_is_refused_and_nothing_is_stor
         )
 
     assert answer.status_code == 422, answer.text
-    assert [
-        (problem["type"], problem["ctx"]["errors"][0]["type"])
-        for problem in answer.json()["detail"]
-    ] == [("invalid_record", "repeated_key")]
+    assert [problem["type"] for problem in answer.json()["detail"]] == ["repeated_key"]
     assert store.rows == {}
 
 
@@ -1139,10 +1133,9 @@ async def test_a_run_of_a_graph_record_of_the_wrong_shape_is_refused_with_conduc
 
     assert answer.status_code == 422, answer.text
     detail = answer.json()["detail"]
-    assert [(problem["type"], problem["ctx"]["errors"][0]["type"]) for problem in detail] == [
-        ("invalid_record", error)
+    assert [(problem["type"], problem["loc"]) for problem in detail] == [
+        (error, ["body", "graph", "nodes", "review", "node"])
     ]
-    assert [problem["loc"] for problem in detail] == [["body", "graph", "nodes", "review", "node"]]
     assert store.rows == {}
 
 
@@ -1298,14 +1291,9 @@ async def test_text_that_isnt_json_is_refused_as_conductor_refuses_a_record() ->
 
             assert refused.status_code == 422, path
             assert [
-                (
-                    problem["type"],
-                    problem["loc"],
-                    problem["ctx"]["errors"][0]["type"],
-                    "msg" in problem["ctx"],
-                )
+                (problem["type"], problem["loc"], "msg" in problem["ctx"])
                 for problem in refused.json()["detail"]
-            ] == [("invalid_record", ["body"], "json_invalid", False)], path
+            ] == [("json_invalid", ["body"], False)], path
 
 
 async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_filter_hides_is_a_404() -> (
@@ -1626,9 +1614,8 @@ async def test_a_graph_with_half_an_emoji_in_it_is_refused_where_it_is(
 
     assert answer.status_code == 422, answer.text
     (problem,) = answer.json()["detail"]
-    assert problem["type"] == "invalid_record"
     if code is not None:  # pydantic names a key that isn't UTF-8 with a type of its own
-        assert problem["ctx"]["errors"][0]["type"] == code
+        assert problem["type"] == code
 
 
 @pytest.mark.parametrize(

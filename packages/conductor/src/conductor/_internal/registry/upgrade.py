@@ -40,6 +40,7 @@ from conductor._internal.record import (
     GraphRecord,
     RecordValidator,
     graph_inputs_taken,
+    refused_record,
 )
 
 
@@ -152,10 +153,13 @@ def _with_node_moved(
         }
         checked = RecordValidator(
             partial(
-                call_problems.invalid_record_from_upgrade,
-                node=step.id,
-                version=older.version,
-                target=step.version,
+                refused_record,
+                kind=partial(
+                    call_problems.invalid_record_from_upgrade,
+                    node=step.id,
+                    version=older.version,
+                    target=step.version,
+                ),
             )
         )(written)
         # A graph input that only the inputs this step dropped took goes with them. One that declares its type is what a

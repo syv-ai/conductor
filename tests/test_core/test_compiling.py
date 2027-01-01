@@ -324,18 +324,13 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
         "an-output-as-text",
     ],
 )
-def test_what_is_not_a_record_is_refused_as_invalid_record_never_pydantics_own_error(
-    record, faults
-):
-    """A record's fault is conductor's ``invalid_record``, raised as ``InvalidCallError``, never the plain
-    ``ValidationError`` the record's model raised."""
+def test_each_fault_in_the_shape_of_a_record_is_a_problem_of_its_own_type(record, faults):
+    """A record's fault is raised as ``InvalidCallError``, never as the plain ``ValidationError`` the record's model
+    raised."""
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(record, REGISTRY)
     problems = refused.value.problems
-    assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in problems] == [
-        ("invalid_record", loc, error) for loc, error in faults
-    ]
-    assert all(p.msg.startswith("This isn't a valid graph record. At") for p in problems)
+    assert [(p.loc, p.type) for p in problems] == faults
 
 
 def test_a_record_as_plain_data_compiles_as_its_json_does():
@@ -1756,7 +1751,7 @@ def test_a_constant_for_an_input_the_subgraph_does_not_offer_is_unknown_input():
             REGISTRY,
         )
     assert [(p.type, p.loc) for p in by_inner_source.value.problems] == [
-        ("invalid_record", ("nodes", "e", "inputs", "upper.text", "[key]"))
+        ("not_a_name", ("nodes", "e", "inputs", "upper.text", "[key]"))
     ]
 
 
@@ -2425,10 +2420,9 @@ def test_an_outer_edge_cannot_read_an_inner_node_by_its_node_path():
             OUTSIDE,
         )
     [problem] = refused.value.problems
-    assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
-        "invalid_record",
-        ("nodes", "u", "inputs", "text", "sources", 0, "node"),
+    assert (problem.type, problem.loc) == (
         "not_a_name",
+        ("nodes", "u", "inputs", "text", "sources", 0, "node"),
     )
 
 

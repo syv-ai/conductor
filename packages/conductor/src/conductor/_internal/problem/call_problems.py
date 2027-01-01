@@ -486,45 +486,19 @@ def invalid_limit(limit: str, /, *, expected: str, errors: list[dict[str, Any]])
 
 
 @CALL_PROBLEMS.problem
-def invalid_record(*loc: str | int, where: str, reason: str, errors: list[dict[str, Any]]) -> str:
-    """What was given as a graph record isn't one, because its JSON doesn't have a graph record's shape.
-
-    A graph record of the right shape is always compiled, however unfinished it is. What is wrong with it then goes in
-    ``graph.problems``. This problem is only for JSON that isn't shaped like a record at all. In the example, the node
-    says ``type`` where a graph record says ``node``.
-
-    A record conductor wrote from what Python code gave it has a type of its own:
-    ``invalid_record_from_make_graph`` or ``invalid_record_from_upgrade``.
-
-    To fix it, fix the JSON. ``ctx.where`` says where it stops being a graph record. There is one problem per fault,
-    and its ``ctx.errors`` has the fault's error, with ``loc`` ``[]``: pydantic's, such as ``extra_forbidden``, or
-    conductor's own, such as ``json_invalid`` for text that isn't JSON or ``repeated_key`` for a key written twice.
-
-    Args:
-        loc: The path to the fault in the graph record. Empty for the graph record as a whole.
-        where: The same steps as one text, joined by dots, or ``record`` for the graph record as a whole.
-        reason: What is wrong there.
-        errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
-
-    Example:
-        refused(lambda: Graph.compile('{"nodes": {"u": {"type": "upper"}}}', registry))
-    """
-    return f"This isn't a valid graph record. At '{where}': {reason.rstrip('.')}. Fix the record's JSON."
-
-
-@CALL_PROBLEMS.problem
 def invalid_record_from_make_graph(
     *loc: str | int, where: str, reason: str, errors: list[dict[str, Any]]
 ) -> str:
     """``make_graph``'s arguments would write something a graph record can't hold.
 
     For example, one edge is given twice, one id is given to two nodes, or a graph output names a field of an output.
-    The fix is in the call, not in any JSON, which is why it isn't ``invalid_record``.
+    The fix is in the call, not in any JSON. A fault in JSON a host sent is a problem of the fault's own type, such as
+    ``extra_forbidden``.
 
     To fix it, change the argument that wrote what ``ctx.where`` names. In the example, the same edge is given twice.
 
     Args:
-        loc: The path to the fault in the graph record. Empty for the graph record as a whole.
+        loc: The path to the fault in the graph record.
         where: The same steps as one text, joined by dots.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
@@ -559,7 +533,7 @@ def invalid_record_from_upgrade(
     graph input.
 
     Args:
-        loc: The path to the fault in the graph record. Empty for the graph record as a whole.
+        loc: The path to the fault in the graph record.
         node: The id of the node definition the ``Upgrade`` is of.
         version: The version the step moves from.
         target: The version the step moves to.

@@ -59,6 +59,17 @@ def test_a_problem_is_worded_by_the_hosts_sentence_and_its_reason_by_the_hosts_w
     assert DANISH.words(_refused(AGE, 3)) == "'age' kan ikke bruges: det skal være mindst 18."
 
 
+def test_a_fault_in_a_records_shape_is_worded_by_the_hosts_words_for_that_error() -> None:
+    record = {"nodes": {"a": {"node": "x", "off": "yes", "foo": 1}}}
+    with pytest.raises(InvalidCallError) as refused:
+        Graph.compile(record, registry_of())
+    danish = PROBLEMS.with_sentences(errors={"extra_forbidden": "Nøglen kendes ikke"})
+    assert {p.type: danish.words(p) for p in refused.value.problems} == {
+        "bool_type": "Input should be a valid boolean",
+        "extra_forbidden": "Nøglen kendes ikke",
+    }
+
+
 def test_words_that_end_in_a_full_stop_do_not_double_the_sentences() -> None:
     assert DANISH.words(_refused(AGE, "x")) == "'age' kan ikke bruges: Skriv et helt tal."
 

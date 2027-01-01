@@ -1469,7 +1469,7 @@ def test_saving_a_run_with_an_output_that_has_no_json_form_raises_naming_the_out
     )
 
 
-def test_a_fault_of_a_saved_run_or_a_record_as_a_whole_names_the_whole_in_where():
+def test_a_fault_of_a_saved_run_as_a_whole_names_the_whole_in_where():
     """``ctx.where`` is steps, which a host shows as they are. So one for the whole is a name too, not a phrase."""
 
     @node("same", title="Same", description="For a test.")
@@ -1477,14 +1477,10 @@ def test_a_fault_of_a_saved_run_or_a_record_as_a_whole_names_the_whole_in_where(
         return text
 
     graph = Graph.compile(make_graph(same), registry_of(same))
-    for read, loc, where in (
-        (lambda: Run.from_json("[]", graph), ("saved_run",), "saved_run"),
-        (lambda: Graph.compile("[]", registry_of(same)), (), "record"),
-    ):
-        with pytest.raises(InvalidCallError) as refused:
-            read()
-        (problem,) = refused.value.problems
-        assert (problem.loc, problem.ctx["where"]) == (loc, where)
+    with pytest.raises(InvalidCallError) as refused:
+        Run.from_json("[]", graph)
+    (problem,) = refused.value.problems
+    assert (problem.loc, problem.ctx["where"]) == (("saved_run",), "saved_run")
 
 
 @node("fails", title="Fails", description="For a test.")

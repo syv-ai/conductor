@@ -166,7 +166,7 @@ class Graph(Generic[C]):
         ``event_type``.
 
         Raises:
-            InvalidCallError: ``record`` doesn't have the shape of a graph record (``invalid_record``), or ``registry``
+            InvalidCallError: ``record`` doesn't have the shape of a graph record, with one problem per fault, or ``registry``
                 isn't a ``NodeRegistry`` (``invalid_argument``).
         """
         # subgraphs.py imports this module when it loads, so this module imports it here, not at the top

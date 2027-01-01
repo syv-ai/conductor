@@ -298,13 +298,11 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
 
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(two_of_one_id, "r")
-    assert [(p.type, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", "repeated_key")
-    ]
+    assert [p.type for p in refused.value.problems] == ["repeated_key"]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(id_no_name, "a.b")
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("nodes", "a.b", "[key]"))
+        ("not_a_name", ("nodes", "a.b", "[key]"))
     ]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(_graph(), "nope")

@@ -934,8 +934,7 @@ def test_a_type_not_written_as_one_is_a_problem_of_the_record(
         _declared(declared, same)
 
     [problem] = refused.value.problems
-    assert (problem.type, problem.loc) == ("invalid_record", ("inputs", "x", *at))
-    assert [fault["type"] for fault in problem.ctx["errors"]] == [error]
+    assert (problem.type, problem.loc) == (error, ("inputs", "x", *at))
 
 
 @host_type("document", title="Document")
@@ -1506,7 +1505,7 @@ def test_a_type_nested_too_deep_is_no_type(deep: int) -> None:
     with pytest.raises(InvalidCallError) as refused:
         _declared({"type": "list[" * deep + "int" + "]" * deep}, same)
 
-    assert refused.value.problems[0].ctx["errors"][0]["type"] == "not_a_type"
+    assert refused.value.problems[0].type == "not_a_type"
 
 
 def test_the_json_schema_tells_an_editor_how_a_type_is_written() -> None:

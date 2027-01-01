@@ -343,7 +343,8 @@ class ProblemCatalogue:
             sentences: A sentence for each kind, by its type.
             errors: Words for each error in a problem's ``ctx.errors``, by the error's ``type``: one of pydantic's,
                 one of conductor's or one a check of the host's raises. They are part of a sentence, so they need
-                no final full stop. The words for ``value_error`` also stand for a fault that a type's own check found
+                no final full stop. They also stand alone, for a fault in the shape of a graph record, which is a problem
+                of the error's own type. The words for ``value_error`` also stand for a fault that a type's own check found
                 and that has no words here.
 
         Raises:
@@ -385,7 +386,10 @@ class ProblemCatalogue:
         and is, are ``–`` in a host's sentence. The words for an error in a table's column come after the column's name,
         ``'age': mindst 18``, unless they or the sentence name it.
 
-        Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a type of no kind here,
+        A problem of no kind here is worded by the words for an error of its type, as ``extra_forbidden`` of a graph
+        record is.
+
+        Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a type with no words,
         a message a node wrote itself, and a problem that an earlier version saved with another message or ``ctx``.
 
         A sentence has the graph's name for an input. A host that shows its own title for it gives that as ``name``::
@@ -399,8 +403,13 @@ class ProblemCatalogue:
                 the graph's name.
         """
         kind = self._kinds.get(problem.type)
+        if (
+            kind is None
+        ):  # a fault in a record's shape is an error itself, so the words for the error are its own
+            worded = self._error_in_words(problem.type, problem.ctx, names_column=False)
+            return problem.msg if worded is None else worded
         # a problem of the kind as it is now has the message the kind's sentence gives
-        if kind is None or filled(kind.sentence, problem.ctx) != problem.msg:
+        if filled(kind.sentence, problem.ctx) != problem.msg:
             return problem.msg
         own = self._sentences.get(problem.type)
         sentence = kind.sentence if own is None else own
@@ -442,15 +451,30 @@ class ProblemCatalogue:
             ctx["column"] = column
         own_check = is_of_a_types_own_check(error_type, ctx)
         for worded in [error_type, "value_error"] if own_check else [error_type]:
-            sentence = self._error_words.get(worded, "")
-            words = filled(sentence, {"column": None, **ctx}, NOTHING)
-            if not sentence or words is None:
-                continue
-            column = ctx.get("column")
-            if isinstance(column, str) and not names_column and "column" not in fields(sentence):
-                return f"'{column}': {words}"
-            return words
+            words = self._error_in_words(worded, ctx, names_column=names_column)
+            if words is not None:
+                return words
         return None
+
+    def _error_in_words(
+        self, error_type: str, ctx: Mapping[str, Any], *, names_column: bool
+    ) -> str | None:
+        """Returns the host's words for an error of this type, filled from its ``ctx``, or ``None`` when it has none or
+        ``ctx`` lacks a key they name.
+
+        Args:
+            error_type: The error's type.
+            ctx: The error's ``ctx``, with its ``column`` if it is in one.
+            names_column: Whether the sentence the words go into names the column itself.
+        """
+        sentence = self._error_words.get(error_type, "")
+        words = filled(sentence, {"column": None, **ctx}, NOTHING)
+        if not sentence or words is None:
+            return None
+        column = ctx.get("column")
+        if isinstance(column, str) and not names_column and "column" not in fields(sentence):
+            return f"'{column}': {words}"
+        return words
 
     def problem[**Params](self, write_message: Callable[Params, str]) -> ProblemKind[Params]:
         """Turns the function under it into a kind of problem, whose type is the function's name.

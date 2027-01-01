@@ -402,15 +402,9 @@ def _breaks() -> list[dict[str, Any]]:
             graph = Graph.compile(record, registry)
         except InvalidCallError as error:
             entry["raised"] = [
-                {
-                    "type": p.type,
-                    "loc": list(p.loc),
-                    "msg": p.msg,
-                    "error": p.ctx["errors"][0]["type"],
-                }
-                for p in error.problems
+                {"type": p.type, "loc": list(p.loc), "msg": p.msg} for p in error.problems
             ]
-            assert [fault["error"] for fault in entry["raised"]] == [key], (key, entry["raised"])
+            assert [fault["type"] for fault in entry["raised"]] == [key], (key, entry["raised"])
         else:
             entry["runnable"] = not graph.problems
             entry["repr"] = repr(graph)

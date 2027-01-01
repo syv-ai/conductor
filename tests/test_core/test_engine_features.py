@@ -663,7 +663,7 @@ def test_a_hook_naming_a_field_with_a_character_of_a_source_is_a_problem_as_a_no
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(json.dumps({"nodes": {name: {"node": "dotted"}}}), registry_of(dotted))
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("nodes", name, "[key]"))
+        ("not_a_name", ("nodes", name, "[key]"))
     ]
 
 

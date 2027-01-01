@@ -359,6 +359,19 @@ def shape_error(
     return _written_error(fault.type, list(loc), fault.message(), fault.context or {})
 
 
+def shape_problem(
+    fault: ErrorDetails | PydanticCustomError | PydanticKnownError, *loc: str | int
+) -> Problem:
+    """Returns the problem for a fault in the shape of a graph record a host sent: the fault itself, at ``loc``.
+
+    Its ``type``, ``msg`` and ``ctx`` are the error's, as ``shape_error`` writes it, so the problem reads as pydantic's
+    own error for the record does. Say a node has the key ``vaules``. The problem is ``extra_forbidden`` at
+    ``("nodes", "a", "vaules")``. No ``ProblemKind`` makes it, since a kind is one of conductor's own sentences.
+    """
+    error = shape_error(fault)
+    return Problem(type=error["type"], loc=loc, msg=error["msg"], ctx=error.get("ctx", {}))
+
+
 def _as_conductor_names_it(fault: ErrorDetails) -> PydanticCustomError | None:
     """Returns the error conductor names one of pydantic's errors with, or ``None`` when it keeps pydantic's own.
 

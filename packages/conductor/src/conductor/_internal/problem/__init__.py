@@ -53,6 +53,7 @@ from .errors import (
     seconds_to_wait,
     set_has_no_order,
     shape_error,
+    shape_problem,
     value_free_errors,
 )
 from .type import Problem, ProblemCatalogue, ProblemKind
@@ -98,5 +99,6 @@ __all__ = [
     "argument_errors",
     "arguments_reason",
     "shape_error",
+    "shape_problem",
     "value_free_errors",
 ]

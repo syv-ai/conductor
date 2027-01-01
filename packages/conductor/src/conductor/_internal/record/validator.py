@@ -3,7 +3,7 @@
 A host hands conductor a record as JSON text, as plain data or as a ``GraphRecord``. ``RecordValidator`` checks
 that it has a record's shape and returns a ``GraphRecord``. Say a host compiles the text
 ``'{"nodes": {"shout": {}}}'``. The node doesn't say which node it uses, so the record is refused with one
-``invalid_record`` problem at ``("nodes", "shout", "node")``.
+``missing`` problem at ``("nodes", "shout", "node")``.
 
 ``WrittenValuesValidator`` checks the Python values that ``make_graph`` and ``registry.upgrade`` write into a
 record, and converts them to JSON, as a caller's value for an ``Any`` input is. A date becomes its ISO text. A set
@@ -29,10 +29,10 @@ from conductor._internal.problem import (
     ConstantMessage,
     InvalidCallError,
     Problem,
-    call_problems,
     compile_problems,
     conductor_error,
     shape_error,
+    shape_problem,
 )
 from conductor._internal.types import UNTYPED, read_as_output
 
@@ -46,14 +46,14 @@ def _each_key_once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     would quietly keep only the last value of a repeated key. In a record, that would lose a node with the same id.
 
     Raises:
-        InvalidCallError: One ``invalid_record`` problem, ``repeated_key``, if a key is written twice.
+        InvalidCallError: One ``repeated_key`` problem, if a key is written twice.
     """
     read: dict[str, Any] = {}
     for key, value in pairs:
         if key in read:
             # The object may be a constant's value, so the problem doesn't quote the key.
             raise InvalidCallError(
-                [refused_record(conductor_error("repeated_key", ConstantMessage.KEY_TWICE))]
+                [shape_problem(conductor_error("repeated_key", ConstantMessage.KEY_TWICE))]
             )
         read[key] = value
     return read
@@ -70,8 +70,8 @@ def read_json(text: str | bytes) -> JsonValue:
     ``body = read_json(await request.body())``, and hand the data on to ``Graph.compile``.
 
     Raises:
-        InvalidCallError: One ``invalid_record`` problem with an empty ``loc``. Its ``ctx.errors`` has ``json_invalid``
-            if the text isn't JSON (bytes that aren't UTF-8 included), or ``repeated_key`` if a key is written twice.
+        InvalidCallError: One problem with an empty ``loc``: ``json_invalid`` if the text isn't JSON (bytes that
+            aren't UTF-8 included), or ``repeated_key`` if a key is written twice.
     """
     try:
         return json.loads(text, object_pairs_hook=_each_key_once)
@@ -79,28 +79,28 @@ def read_json(text: str | bytes) -> JsonValue:
         raise
     except ValueError as not_json:
         raise InvalidCallError(
-            [refused_record(PydanticKnownError("json_invalid", {"error": str(not_json)}))]
+            [shape_problem(PydanticKnownError("json_invalid", {"error": str(not_json)}))]
         ) from None
 
 
 def refused_record(
     fault: ErrorDetails | PydanticCustomError | PydanticKnownError,
     *where: str | int,
-    kind: Callable[..., Problem] = call_problems.invalid_record,
+    kind: Callable[..., Problem],
 ) -> Problem:
-    """Returns the problem for one fault in a graph record.
-
-    The one place the problem is put together, for ``read_json``, ``RecordValidator`` and ``make_graph``.
+    """Returns the problem for one fault in a graph record that Python code wrote, for ``make_graph`` and an
+    ``Upgrade``. The fix is in that code, so the kind says so, and the fault is its reason.
 
     Args:
         fault: What is wrong.
-        where: The steps inside the record to the fault, none for the record as a whole.
-        kind: The kind of problem it is, by what wrote the record: ``invalid_record`` for JSON a host sent.
+        where: The steps inside the record to the fault.
+        kind: The kind of problem it is, by what wrote the record: ``invalid_record_from_make_graph``, or
+            ``invalid_record_from_upgrade`` with its step.
     """
     error = shape_error(fault)
     return kind(
         *where,
-        where=".".join(map(str, where)) or "record",
+        where=".".join(map(str, where)),
         reason=error["msg"],
         errors=[error],
     )
@@ -119,19 +119,20 @@ class RecordValidator(Validator[GivenRecord, GraphRecord]):
     checked as it is.
 
     Raises (when called):
-        InvalidCallError: One problem per fault, ``invalid_record`` or the ``kind`` given, each at
-            its path in the record. The faults include text that isn't JSON, a key written twice, a key
-            a record doesn't have, an id that isn't a name, and an input given more than one kind of entry.
+        InvalidCallError: One problem per fault, each at its path in the record. The faults include text that isn't
+            JSON, a key written twice, a key a record doesn't have, an id that isn't a name, and an input given more
+            than one kind of entry.
     """
 
-    def __init__(self, kind: Callable[..., Problem] = call_problems.invalid_record) -> None:
+    def __init__(self, problem_for: Callable[..., Problem] = shape_problem) -> None:
         """Builds the validator.
 
         Args:
-            kind: The kind of problem a fault is, which says what to fix. ``invalid_record`` is for JSON a host
-                sent. ``make_graph`` and an ``Upgrade``, which write a record themselves, each give one of their own.
+            problem_for: Returns the problem for one of pydantic's errors and the steps of its path. By default it is
+                the error itself (``shape_problem``), for a record a host sent. ``make_graph`` and an ``Upgrade``,
+                which write a record themselves, each give a ``refused_record`` with a kind of their own.
         """
-        self._kind = kind
+        self._problem_for = problem_for
 
     def __call__(self, record: GivenRecord) -> GraphRecord:
         """Checks ``record`` and returns it as a ``GraphRecord``.
@@ -146,7 +147,7 @@ class RecordValidator(Validator[GivenRecord, GraphRecord]):
             return GraphRecord.model_validate(data)
         except ValidationError as invalid:
             raise InvalidCallError(
-                refused_record(error, *error["loc"], kind=self._kind) for error in invalid.errors()
+                self._problem_for(error, *error["loc"]) for error in invalid.errors()
             ) from None
 
 

@@ -4,7 +4,7 @@ A graph record looks like ``{"nodes": {id: {"node": ..., "inputs": {...}}}, "out
 "output": ...}}}``. ``Graph.compile`` turns it into a ``Graph``.
 
 A record can be wrong in two ways. If it doesn't have this shape, it is refused as it is read, with
-``invalid_record``. If it has the shape but says something that can't work, such as a graph output that names a node
+one problem per fault, of the fault's own type. If it has the shape but says something that can't work, such as a graph output that names a node
 the record doesn't have, that is a problem of the graph, in ``graph.problems``. It is never an exception.
 """
 
@@ -96,14 +96,14 @@ def _problems(record: GraphRecord) -> list[tuple[str, tuple]]:
     return [(p.type, p.loc) for p in Graph.compile(record, REGISTRY).problems]
 
 
-def _refused(record: Any) -> list[tuple[str, tuple, str]]:
-    """Returns the problems the record validator raises for ``record``, as ``(type, loc, ctx["errors"][0]["type"])``.
+def _refused(record: Any) -> list[tuple[str, tuple]]:
+    """Returns the problems the record validator raises for ``record``, as ``(type, loc)``.
 
     ``record`` may be JSON text or plain data.
     """
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(record if isinstance(record, str) else json.dumps(record), REGISTRY)
-    return [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems]
+    return [(p.type, p.loc) for p in refused.value.problems]
 
 
 # -- the record's shape ---------------------------------------------------------
@@ -347,7 +347,7 @@ def test_a_blank_label_on_a_graph_port_is_refused(label: str):
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile({"inputs": {"text": {label: " "}}}, REGISTRY)
 
-    assert [(p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
+    assert [(p.loc, p.type) for p in refused.value.problems] == [
         (("inputs", "text", label), "blank_text")
     ]
 
@@ -527,7 +527,7 @@ def test_the_order_of_an_inputs_sources_never_tells_two_records_apart():
 @pytest.mark.parametrize("bad", ["a.b", "a/b", "a@b", "a~b", ""])
 def test_a_node_id_that_is_not_a_name_is_refused(bad):
     assert _refused({"nodes": {bad: {"node": "upper"}}}) == [
-        ("invalid_record", ("nodes", bad, "[key]"), "not_a_name")
+        ("not_a_name", ("nodes", bad, "[key]"))
     ]
 
 
@@ -574,11 +574,7 @@ def test_an_input_given_other_than_exactly_one_of_a_constant_a_graph_input_or_so
     record = {"nodes": {"a": {"node": "text"}, "b": {"node": "upper", "inputs": {"text": entry}}}}
 
     assert _refused(record) == [
-        (
-            "invalid_record",
-            ("nodes", "b", "inputs", "text"),
-            "one_of_constant_graph_input_sources",
-        )
+        ("one_of_constant_graph_input_sources", ("nodes", "b", "inputs", "text"))
     ]
 
 
@@ -602,9 +598,7 @@ def test_a_version_that_is_not_a_whole_number_is_refused(version, error, given_a
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(record, REGISTRY)
 
-    assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", ("nodes", "u", "version"), error)
-    ]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [(error, ("nodes", "u", "version"))]
 
 
 _SOURCE = {"node": "a", "output": "result"}
@@ -752,7 +746,7 @@ def test_each_refusal_of_the_record_validator_is_one_problem_at_its_place_saying
     written. A key written twice is found while the JSON is parsed, before any place in the record is known, so it is
     placed at the record itself.
     """
-    assert _refused(text) == [("invalid_record", loc, error)]
+    assert _refused(text) == [(error, loc)]
 
 
 def test_a_refusal_of_a_name_says_which_text_is_not_a_name():
@@ -765,9 +759,7 @@ def test_a_refusal_of_a_name_says_which_text_is_not_a_name():
         )
 
     [problem] = refused.value.problems
-    assert problem.ctx["reason"].startswith("'a.b' isn't a valid name") and problem.msg.endswith(
-        "Fix the record's JSON."
-    )
+    assert problem.msg.startswith("'a.b' isn't a valid name")
 
 
 # -- compiling: what a record says that cannot be meant ---------------------------

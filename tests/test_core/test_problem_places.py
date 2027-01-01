@@ -15,6 +15,7 @@ from conductor import (
     Ask,
     Context,
     Graph,
+    GraphRecord,
     InvalidCallError,
     NodeRegistry,
     Problem,
@@ -23,6 +24,7 @@ from conductor import (
     make_graph,
     node,
 )
+from pydantic import ValidationError
 
 
 class HostContext:
@@ -264,6 +266,21 @@ def test_one_answer_given_alone_has_the_place_it_has_in_a_mapping() -> None:
     expected = [("invalid_answer", ("answers", waiting_id))]
     assert places(lambda: run.with_answers(waiting_id, "yes")) == expected
     assert places(lambda: run.with_answers({waiting_id: "yes"})) == expected
+
+
+def test_a_fault_in_the_shape_of_a_record_is_as_pydantic_says_it_for_the_record() -> None:
+    record = {
+        "nodes": {
+            "a.b": {"node": "shout"},
+            "s": {"node": "shout", "version": "2", "foo": 1},
+        },
+        "outputs": {"p": {"output": "result"}},
+    }
+    with pytest.raises(ValidationError) as of_the_model:
+        GraphRecord.model_validate(record)
+    assert [(p.type, p.loc, p.msg) for p in refused(lambda: Graph.compile(record, registry))] == [
+        (error["type"], error["loc"], error["msg"]) for error in of_the_model.value.errors()
+    ]
 
 
 def test_a_refused_decline_is_at_the_argument() -> None:

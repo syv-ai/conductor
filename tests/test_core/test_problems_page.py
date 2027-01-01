@@ -151,17 +151,6 @@ def test_a_graphs_problem_that_names_the_input_it_is_at_has_it_in_ctx(
             },
         ),
         Problem(
-            type="invalid_record",
-            loc=("nodes", "a"),
-            msg="This isn't a valid graph record. At 'nodes.a': It is given twice. Fix make_graph's arguments.",
-            ctx={
-                "where": "nodes.a",
-                "reason": "It is given twice",
-                "errors": [],
-                "written_by": "make_graph's arguments",
-            },
-        ),
-        Problem(
             type="run_not_complete",
             loc=("outputs",),
             msg="The run is failed, so it has no outputs yet. run.results has the outputs so far. No paper.",

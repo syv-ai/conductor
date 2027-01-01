@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import pairwise
 from types import MappingProxyType
 from typing import Any
@@ -55,6 +56,9 @@ from conductor._internal.record import (
 from conductor._internal.registry import NodeRegistry
 
 from .validator import ArgumentsValidator
+
+#: The problem for a fault in the record the arguments write.
+_refused = partial(refused_record, kind=call_problems.invalid_record_from_make_graph)
 
 
 def make_graph(
@@ -195,7 +199,7 @@ def make_graph(
         for name, source in _graph_outputs(named, outputs_of, problems).items()
     }
     try:
-        record = RecordValidator(call_problems.invalid_record_from_make_graph)(written)
+        record = RecordValidator(_refused)(written)
     # such as an edge given twice, or a name that isn't valid
     except InvalidCallError as refused:
         # a chain through a node with a hook may have found them already
@@ -247,9 +251,7 @@ class _Parts:
         Raises:
             InvalidCallError: The record is refused, as the whole one will be.
         """
-        return RecordValidator(call_problems.invalid_record_from_make_graph)(
-            self.written(sources_of, settled, [])
-        )
+        return RecordValidator(_refused)(self.written(sources_of, settled, []))
 
     def written(
         self,
@@ -698,13 +700,12 @@ def _by_id(
             node_id = f"{definition.id}-{numbered[definition.id]}"
         if node_id in by_id:
             problems.append(
-                refused_record(
+                _refused(
                     conductor_error(
                         "repeated_key", "the id '{id}' is given to two nodes", {"id": node_id}
                     ),
                     "nodes",
                     node_id,
-                    kind=call_problems.invalid_record_from_make_graph,
                 )
             )
         taken.add(node_id)
