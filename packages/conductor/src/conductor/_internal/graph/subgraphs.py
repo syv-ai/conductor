@@ -6,7 +6,7 @@ in ``compile.py`` compiles one record.
 
 Take a graph with the nodes ``first`` and ``second``, which both use the subgraph ``loud``. The record of ``loud`` is
 compiled once, and both nodes get that one compiled graph. Say ``loud`` has a node ``shout`` with a problem. The problem
-is in the graph of ``loud`` alone. The outer graph has a ``subgraph_has_problems`` at ``("first",)`` and one at
+is in the graph of ``loud`` alone. The outer graph has a ``subgraph_has_problems`` at ``("nodes", "first")`` and one at
 ``("second",)``.
 
 A subgraph that contains itself, directly or through another, has no innermost graph to begin with. It is on a circle:

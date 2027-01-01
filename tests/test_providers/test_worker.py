@@ -356,9 +356,8 @@ async def test_a_run_created_from_a_previous_run_that_cant_be_loaded_on_the_call
             await worker.create(edited, {"n": 2}, ANNA, previous=first, allows=EVERY_RUN)
 
         # the previous run's own graph, the one it was saved from, uses a node the caller's nodes don't have
-        assert refused.value.problems == Graph.compile(uses_old, later).problems
-        assert [(problem.type, problem.ctx["node"]) for problem in refused.value.problems] == [
-            ("unknown_node", "old")
+        assert [(problem.type, problem.loc) for problem in refused.value.problems] == [
+            ("unknown_node", ("previous", "nodes", "old"))
         ]
         assert list(store.rows) == [first]  # nothing is stored
         created = await _started(worker, edited, {"n": 2})  # without previous=, it goes through
@@ -3633,7 +3632,7 @@ async def test_a_run_conductor_refuses_to_resume_fails_with_its_first_problem_an
         ) == (
             "failed",
             "context_missing",
-            ("stamp", "tenant"),
+            ("context",),
         )
         assert failed.cause.ctx["needs"] == "Tenant"
         (end,) = await store.stored_events(run_id)
@@ -3645,7 +3644,7 @@ async def test_a_run_conductor_refuses_to_resume_fails_with_its_first_problem_an
         (logged,) = [
             record.getMessage() for record in caplog.records if run_id in record.getMessage()
         ]
-        assert "stamp.tenant" in logged and "seal.tenant" in logged and "\n" not in logged
+        assert "'stamp'" in logged and "'seal'" in logged and "\n" not in logged
 
 
 async def test_a_run_whose_resume_call_raised_after_a_checkpoint_lists_the_calls_waiting_in_that_checkpoint() -> (

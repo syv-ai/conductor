@@ -224,7 +224,7 @@ def test_a_bool_is_a_yes_or_no_and_a_word_for_it_is_refused():
     (fault,) = _refused(lambda: run.with_answers(waiting, "maybe"))
     assert (fault.type, fault.loc, fault.ctx["waiting_id"]) == (
         "invalid_answer",
-        ("q",),
+        ("answers", waiting.id),
         waiting.id,
     )
     assert run.with_answers(waiting, True).resume_sync().outputs == {"result": True}
@@ -2062,9 +2062,9 @@ def test_every_fault_of_one_answer_call_is_refused_at_once_and_nothing_is_answer
     _, run = _waiting_outcomes(gate, text="a,b1,b2")
     faults = _refused(lambda: run.with_answers({"q@1": 1, "q@0": "A", "nope@3": "x", "q@2": "B2"}))
     assert [(f.type, f.loc, f.ctx["waiting_id"]) for f in faults] == [
-        ("invalid_answer", ("q", 1), "q@1"),
-        ("not_waiting", ("q", 0), "q@0"),
-        ("not_waiting", ("nope", 3), "nope@3"),
+        ("invalid_answer", ("answers", "q@1"), "q@1"),
+        ("not_waiting", ("answers", "q@0"), "q@0"),
+        ("not_waiting", ("answers", "nope@3"), "nope@3"),
     ]
     assert [place(w) for w in run.waiting] == ["q@1", "q@2"]
 
@@ -2074,10 +2074,10 @@ def test_answering_with_ids_that_are_no_waiting_id_is_refused_as_problems():
     _, run = _waiting_outcomes(gate, text="b1,b2")
     faults = _refused(lambda: run.with_answers({"0": "B1", "q@x": "B", "q": "B", "q@0@1": "B"}))
     assert [(f.type, f.loc) for f in faults] == [
-        ("not_waiting", ("0",)),
-        ("not_waiting", ("q",)),
-        ("not_waiting", ("q",)),
-        ("not_waiting", ("q", 0, 1)),
+        ("not_waiting", ("answers", "0")),
+        ("not_waiting", ("answers", "q@x")),
+        ("not_waiting", ("answers", "q")),
+        ("not_waiting", ("answers", "q@0@1")),
     ]
 
 
@@ -2102,7 +2102,7 @@ def test_a_waiting_id_that_is_not_text_is_refused_as_invalid_argument_by_every_c
     _, run = _waiting_outcomes(gate, text="b1,b2")
     not_text: Any = 5
     for call, function, argument, loc in [
-        (lambda: run.with_decline(not_text), "run.with_decline", "waiting", []),
+        (lambda: run.with_decline(not_text), "run.with_decline", "waiting_id", []),
         (lambda: run.with_answers(not_text, "B"), "run.with_answers", "waiting", []),
         (lambda: run.with_answers({not_text: "B"}), "run.with_answers", "answers", ["[key]"]),
         (
@@ -2723,7 +2723,7 @@ def test_one_item_answered_twice_in_one_call_is_refused_and_nothing_is_answered(
     _, run = _waiting_outcomes(gate, text="b1,b2")
     faults = _refused(lambda: run.with_answers({"q@0": "one", run.waiting[0].id: "two"}))
     assert [(f.type, f.loc, f.ctx) for f in faults] == [
-        ("answer_given_twice", ("q", 0), {"waiting_id": run.waiting[0].id})
+        ("answer_given_twice", ("answers", run.waiting[0].id), {"waiting_id": run.waiting[0].id})
     ]
     assert [place(w) for w in run.waiting] == ["q@0", "q@1"]
 
@@ -2735,7 +2735,7 @@ def test_an_id_whose_item_index_is_not_a_number_answers_nothing_not_even_a_node_
 
     run = Graph.compile(make_graph(once), registry_of(once)).run_sync({"text": "x"})
     assert [(f.type, f.loc) for f in _refused(lambda: run.with_answers("once@banana", "y"))] == [
-        ("not_waiting", ("once",))
+        ("not_waiting", ("answers", "once@banana"))
     ]
     assert run.with_answers("once", "y").outputs == {
         "result": "y"
@@ -2909,7 +2909,7 @@ def test_a_form_inside_a_subgraph_is_answered_by_the_inner_nodes_own_output_name
     (wrong,) = _refused(lambda: run.with_answers({run.waiting[0].id: {"a": 3}}))
     assert (wrong.type, wrong.loc, wrong.ctx["question"]) == (
         "invalid_answer_to_question",
-        ("e", "z1"),
+        ("answers", run.waiting[0].id, "a"),
         "a",
     )
 
@@ -3536,7 +3536,7 @@ def test_an_answer_queued_for_later_is_refused_when_json_cant_write_it():
         (queued,) = _refused(lambda answer=answer: run.graph.answers_as_json({waiting.id: answer}))
         assert (queued.type, queued.loc, queued.ctx) == (
             "invalid_answer",
-            waiting.loc,
+            ("answers", waiting.id),
             {
                 "waiting_id": waiting.id,
                 "reason": "the value can't be written as JSON",
@@ -3548,9 +3548,9 @@ def test_an_answer_queued_for_later_is_refused_when_json_cant_write_it():
     for answer in ({"name": "\ud800", "count": 1}, _Pair(name="\ud800", count=1)):
         (named,) = _refused(lambda answer=answer: run.with_answers(waiting, answer))
         assert (named.ctx["question"], named.ctx["errors"][0]["type"]) == ("name", "no_json_form")
-    # An id that names no call is refused at the call it names, as not_waiting would name it.
+    # An id that names no call has a place like any other.
     (problem,) = _refused(lambda: run.graph.answers_as_json({"approval@x/pay": object()}))
-    assert (problem.type, problem.loc) == ("invalid_answer", ("approval",))
+    assert (problem.type, problem.loc) == ("invalid_answer", ("answers", "approval@x/pay"))
 
 
 def test_a_queued_frame_is_read_by_its_questions_table_as_the_answer_itself_is():

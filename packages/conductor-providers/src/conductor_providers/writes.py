@@ -15,7 +15,8 @@ such as so many at once per user.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any, Generic
 
 from conductor import (
@@ -367,7 +368,9 @@ def _under_the_id_sent(problem: Problem, sent_as: Mapping[str, str]) -> Problem:
     sent = sent_as.get(str(problem.ctx.get("waiting_id")))
     if sent is None:
         return problem
-    return _KINDS[problem.type](*problem.loc, **{**problem.ctx, "waiting_id": sent})
+    # an answer's loc has the id too, after the argument
+    loc = (sent if step == problem.ctx["waiting_id"] else step for step in problem.loc)
+    return _KINDS[problem.type](*loc, **{**problem.ctx, "waiting_id": sent})
 
 
 def _checked_waiting_id(waiting_id: str) -> str:
@@ -427,6 +430,20 @@ def _refused_argument(
     )
 
 
+@contextmanager
+def _refused_in(argument: str) -> Iterator[None]:
+    """Puts ``argument`` in front of the ``loc`` of each problem raised inside, since the call that takes it takes others too."""
+    try:
+        yield
+    except InvalidCallError as refused:
+        problems = refused.problems
+    else:
+        return
+    raise InvalidCallError(
+        problem.model_copy(update={"loc": (argument, *problem.loc)}) for problem in problems
+    )
+
+
 def new_run[T](
     settings: ResumeSettings,
     metadata_type: TypeAdapter[T],
@@ -447,13 +464,18 @@ def new_run[T](
         The metadata as checked, and the run.
 
     Raises:
-        InvalidCallError: The graph or the inputs are refused, or ``previous`` can't be loaded on these nodes
-            (conductor's problems, as they are).
+        InvalidCallError: The graph or the inputs are refused, or ``previous`` can't be loaded on these nodes. They are
+            conductor's problems, those of the graph and of ``previous`` with that argument in front of their ``loc``.
     """
     metadata = metadata_type.validate_python(metadata)
-    compiled = Graph.compile(graph, settings.nodes_for(metadata))
+    nodes = settings.nodes_for(metadata)
+    with _refused_in("graph"):
+        compiled = Graph.compile(graph, nodes)
+        if compiled.problems:
+            raise InvalidCallError(compiled.problems)
     run = compiled.with_inputs(inputs, max_items=max_items)
     if previous is None:
         return metadata, run
-    lent = settings.loaded(previous, metadata)
+    with _refused_in("previous"):
+        lent = settings.loaded(previous, metadata)
     return metadata, compiled.with_inputs(inputs, max_items=max_items, previous=lent)

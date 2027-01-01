@@ -990,7 +990,7 @@ def test_a_table_whose_column_is_of_a_type_its_input_wont_take_is_a_type_mismatc
     [problem] = graph.problems
     assert (problem.type, problem.loc, problem.ctx["got"], problem.ctx["expected"]) == (
         "type_mismatch",
-        ("b", "rows"),
+        ("nodes", "b", "inputs", "rows"),
         "Table[result: str]",
         "Table[result: int]",
     )
@@ -1438,7 +1438,7 @@ def test_a_declared_default_is_read_by_the_type_the_edges_bind_and_one_it_refuse
         make_graph(_text_a, _first_of, edges=[("text-a.result", "first-of.first")]), registry
     )
     assert [(found.type, found.loc, found.ctx["type"]) for found in unwired.problems] == [
-        ("invalid_value_bound_default", ("first-of", "second"), "str"),
+        ("invalid_value_bound_default", ("nodes", "first-of", "inputs", "second"), "str"),
     ]
 
 
@@ -1460,7 +1460,7 @@ def test_a_declared_default_is_read_strictly_by_the_type_the_edges_bind():
         registry_of(_whole_3, _first_of_whole),
     )
     assert [(found.type, found.loc) for found in graph.problems] == [
-        ("invalid_value_bound_default", ("first-of-whole", "second")),
+        ("invalid_value_bound_default", ("nodes", "first-of-whole", "inputs", "second")),
     ]
 
 
@@ -1504,8 +1504,8 @@ def test_a_declared_default_of_none_the_bound_type_does_not_take_is_a_problem_of
         (found.type, found.loc, found.ctx["type"])
         for found in [*unwired.problems, *output.problems]
     ] == [
-        ("invalid_value_bound_default", ("first-or-blank", "second"), "str"),
-        ("output_default_bound_invalid", ("kept", "other"), "str"),
+        ("invalid_value_bound_default", ("nodes", "first-or-blank", "inputs", "second"), "str"),
+        ("output_default_bound_invalid", ("nodes", "kept"), "str"),
     ]
     (refused,) = output.problems
     assert refused.ctx["output"] == "other" and "input" not in refused.ctx
@@ -1544,8 +1544,8 @@ def test_a_bound_default_that_is_a_table_missing_a_column_names_the_column():
         ).problems
     ]
     assert [(p.type, p.loc, p.ctx["column"]) for p in found] == [
-        ("invalid_value_bound_default", ("first-line", "other"), "amount"),
-        ("output_default_bound_invalid", ("kept-lines", "other"), "amount"),
+        ("invalid_value_bound_default", ("nodes", "first-line", "inputs", "other"), "amount"),
+        ("output_default_bound_invalid", ("nodes", "kept-lines"), "amount"),
     ]
 
 
@@ -1703,7 +1703,7 @@ def test_a_value_is_read_strictly_as_its_json_by_every_door_so_a_lax_conversion_
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc) == (
         _DOORS[door],
-        ("inputs", "value") if door == "input" else ("take", "value"),
+        ("nodes", "take", "inputs", "value") if door == "constant" else ("inputs", "value"),
     )
 
 

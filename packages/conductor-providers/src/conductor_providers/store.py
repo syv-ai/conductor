@@ -594,7 +594,7 @@ class GuardedStore(Generic[M]):
         """
         read = await self.get(row.stored.id)
         if read is None:
-            raise InvalidCallError([no_such_run()])
+            raise InvalidCallError([no_such_run("run_id")])
         return read
 
     async def expired(self, now: float) -> list[RunRow[M]]:

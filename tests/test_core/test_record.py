@@ -348,7 +348,7 @@ def test_a_blank_label_on_a_graph_port_is_refused(label: str):
         Graph.compile({"inputs": {"text": {label: " "}}}, REGISTRY)
 
     assert [(p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        (("record", "inputs", "text", label), "blank_text")
+        (("inputs", "text", label), "blank_text")
     ]
 
 
@@ -527,7 +527,7 @@ def test_the_order_of_an_inputs_sources_never_tells_two_records_apart():
 @pytest.mark.parametrize("bad", ["a.b", "a/b", "a@b", "a~b", ""])
 def test_a_node_id_that_is_not_a_name_is_refused(bad):
     assert _refused({"nodes": {bad: {"node": "upper"}}}) == [
-        ("invalid_record", ("record", "nodes", bad, "[key]"), "not_a_name")
+        ("invalid_record", ("nodes", bad, "[key]"), "not_a_name")
     ]
 
 
@@ -576,7 +576,7 @@ def test_an_input_given_other_than_exactly_one_of_a_constant_a_graph_input_or_so
     assert _refused(record) == [
         (
             "invalid_record",
-            ("record", "nodes", "b", "inputs", "text"),
+            ("nodes", "b", "inputs", "text"),
             "one_of_constant_graph_input_sources",
         )
     ]
@@ -603,7 +603,7 @@ def test_a_version_that_is_not_a_whole_number_is_refused(version, error, given_a
         Graph.compile(record, REGISTRY)
 
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", "u", "version"), error)
+        ("invalid_record", ("nodes", "u", "version"), error)
     ]
 
 
@@ -613,27 +613,27 @@ _SOURCE = {"node": "a", "output": "result"}
 @pytest.mark.parametrize(
     ("text", "loc", "error"),
     [
-        ('{"nodes": {"a": {"node": "text"}, "a": {"node": "text"}}}', ("record",), "repeated_key"),
+        ('{"nodes": {"a": {"node": "text"}, "a": {"node": "text"}}}', (), "repeated_key"),
         (
             '{"nodes": {"b": {"node": "upper", "inputs": {"text": {"constant": "x", "constant": "y"}}}}}',
-            ("record",),
+            (),
             "repeated_key",
         ),
         (
             json.dumps({"nodes": {"b": {"node": "upper", "inputs": {"a.b": {"constant": "x"}}}}}),
-            ("record", "nodes", "b", "inputs", "a.b", "[key]"),
+            ("nodes", "b", "inputs", "a.b", "[key]"),
             "not_a_name",
         ),
         (
             json.dumps(
                 {"nodes": {"b": {"node": "upper", "inputs": {"text": {"graph_input": "a.b"}}}}}
             ),
-            ("record", "nodes", "b", "inputs", "text", "graph_input"),
+            ("nodes", "b", "inputs", "text", "graph_input"),
             "not_a_name",
         ),
         (
             json.dumps({"inputs": {"a.b": {}}}),
-            ("record", "inputs", "a.b", "[key]"),
+            ("inputs", "a.b", "[key]"),
             "not_a_name",
         ),
         (
@@ -643,7 +643,7 @@ _SOURCE = {"node": "a", "output": "result"}
                     "outputs": {"a.b": {"node": "u", "output": "result"}},
                 }
             ),
-            ("record", "outputs", "a.b", "[key]"),
+            ("outputs", "a.b", "[key]"),
             "not_a_name",
         ),
         (
@@ -661,7 +661,7 @@ _SOURCE = {"node": "a", "output": "result"}
                     }
                 }
             ),
-            ("record", "nodes", "b", "inputs", "text", "sources", 0, "field"),
+            ("nodes", "b", "inputs", "text", "sources", 0, "field"),
             "not_a_field",
         ),
         (
@@ -673,12 +673,12 @@ _SOURCE = {"node": "a", "output": "result"}
                     }
                 }
             ),
-            ("record", "nodes", "b", "inputs", "text", "sources"),
+            ("nodes", "b", "inputs", "text", "sources"),
             "repeated_source",
         ),
         (
             json.dumps({"nodes": {"b": {"node": "upper", "inputs": {"text": {"sources": []}}}}}),
-            ("record", "nodes", "b", "inputs", "text", "sources"),
+            ("nodes", "b", "inputs", "text", "sources"),
             "no_sources",
         ),
         (
@@ -689,7 +689,7 @@ _SOURCE = {"node": "a", "output": "result"}
                     "outputs": {"zed": {"node": "b", "output": "result", "field": "zed"}},
                 }
             ),
-            ("record", "outputs", "zed"),
+            ("outputs", "zed"),
             "output_has_field",
         ),
         (
@@ -704,7 +704,7 @@ _SOURCE = {"node": "a", "output": "result"}
                     },
                 }
             ),
-            ("record", "nodes", "b", "inputs", "text"),
+            ("nodes", "b", "inputs", "text"),
             "one_of_constant_graph_input_sources",
         ),
         (
@@ -718,12 +718,12 @@ _SOURCE = {"node": "a", "output": "result"}
                     },
                 }
             ),
-            ("record", "nodes", "b", "inputs", "text", "default"),
+            ("nodes", "b", "inputs", "text", "default"),
             "extra_forbidden",
         ),
         (
             json.dumps({"nodes": {"b": {"node": "upper", "inputs": {"text": {}}}}}),
-            ("record", "nodes", "b", "inputs", "text"),
+            ("nodes", "b", "inputs", "text"),
             "one_of_constant_graph_input_sources",
         ),
     ],
@@ -792,7 +792,11 @@ def test_several_edges_into_one_input_that_could_each_give_it_a_value_are_a_prob
     graph = Graph.compile({"nodes": nodes}, REGISTRY)
 
     assert [(p.type, p.loc, p.ctx["sources"]) for p in graph.problems] == [
-        ("several_edges_into_one_input", ("j", "texts"), ["first.result", "second.result"])
+        (
+            "several_edges_into_one_input",
+            ("nodes", "j", "inputs", "texts"),
+            ["first.result", "second.result"],
+        )
     ]
     # the rule that holds for every graph, with how an output is made a branch, and the fix for any other edges
     assert "a branch is an output whose default is SKIPPED, as in big: int = SKIPPED." in (
@@ -816,7 +820,7 @@ def test_an_edge_from_a_node_the_graph_does_not_have_is_a_problem_on_the_input_i
     )
 
     assert [(p.type, p.loc, p.ctx["missing"]) for p in out_of.problems] == [
-        ("edge_names_missing_node", ("b", "text"), "gone")
+        ("edge_names_missing_node", ("nodes", "b", "inputs", "text"), "gone")
     ]
 
 
@@ -833,7 +837,7 @@ def test_a_constant_for_an_input_the_node_does_not_have_is_unknown_input():
                 "outputs": {"result": {"node": "u", "output": "result"}},
             }
         )
-    ) == [("unknown_input", ("u", "colour"))]
+    ) == [("unknown_input", ("nodes", "u", "inputs", "colour"))]
 
 
 def test_an_input_only_a_newer_version_has_is_refused_naming_the_version_that_was_read():
@@ -1001,8 +1005,8 @@ def test_a_required_input_with_no_entry_gets_no_value_on_any_node():
         }
     )
 
-    assert _problems(first) == [("input_has_no_value", ("u", "text"))]
-    assert _problems(later) == [("input_has_no_value", ("b", "no"))]
+    assert _problems(first) == [("input_has_no_value", ("nodes", "u", "inputs", "text"))]
+    assert _problems(later) == [("input_has_no_value", ("nodes", "b", "inputs", "no"))]
 
 
 # -- what a graph takes and gives -------------------------------------------------
@@ -1167,14 +1171,14 @@ def test_a_graph_input_the_record_does_not_declare_is_a_problem_at_the_input_tha
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
         (
             "graph_input_not_declared",
-            ("b", "text"),
+            ("nodes", "b", "inputs", "text"),
             {"node_id": "b", "input": "text", "graph_input": "x"},
         )
     ]
     assert list(graph.inputs) == ["y"]
 
 
-def test_a_declared_graph_input_no_input_takes_is_the_graphs_problem_at_no_node():
+def test_a_declared_graph_input_no_input_takes_is_a_problem_at_the_graph_input():
     """A declared graph input that no entry names has no type, so it is a problem of the graph.
 
     An entry on a node whose definition isn't found still names its graph input, so only ``spare`` is a problem.
@@ -1191,11 +1195,11 @@ def test_a_declared_graph_input_no_input_takes_is_the_graphs_problem_at_no_node(
     )
 
     assert [(p.type, p.loc, p.ctx) for p in graph.problems if p.type != "unknown_node"] == [
-        ("graph_input_not_used", (), {"graph_input": "spare"})
+        ("graph_input_not_used", ("inputs", "spare"), {"graph_input": "spare"})
     ]
 
 
-def test_a_graph_inputs_default_its_type_refuses_is_an_invalid_value_at_the_first_input_that_takes_it():
+def test_a_graph_inputs_default_its_type_refuses_is_one_invalid_value_at_the_graph_input():
     graph = Graph.compile(
         {
             "inputs": {"x": {"default": 3}},
@@ -1207,7 +1211,7 @@ def test_a_graph_inputs_default_its_type_refuses_is_an_invalid_value_at_the_firs
         REGISTRY,
     )
 
-    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("a", "value"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("inputs", "x"))]
     assert graph.inputs["x"].required
 
 
@@ -1241,14 +1245,16 @@ def test_two_types_for_one_graph_input_are_used_two_ways_whichever_node_comes_fi
         registry_of(_as_int, _as_str),
     )
 
-    assert [(p.type, p.loc) for p in graph.problems] == [("graph_input_used_two_ways", ("b", "n"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("graph_input_used_two_ways", ("nodes", "b", "inputs", "n"))
+    ]
 
 
-def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_the_graphs_problem_at_no_node():
-    """A graph output that names a missing node or output is a problem of the graph, at no node.
+def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_a_problem_at_the_graph_output():
+    """A graph output that names a missing node or output is a problem at the graph output, and at no node.
 
-    The node here is called ``outputs`` on purpose. A problem placed at that node's id would then look like one of
-    the node's own, and the test would catch it.
+    The node here is called ``outputs`` on purpose, so a problem told by the first part of its place alone would look
+    like one of the node's own.
     """
     graph = Graph.compile(
         {
@@ -1266,12 +1272,12 @@ def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_the_graph
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
         (
             "graph_output_names_missing_node",
-            (),
+            ("outputs", "gone"),
             {"output": "gone", "source": "nobody.result", "missing": "nobody"},
         ),
         (
             "graph_output_not_found",
-            (),
+            ("outputs", "missing"),
             {"output": "missing", "source": "outputs.nope"},
         ),
     ]
@@ -1377,7 +1383,9 @@ def test_make_graph_with_edges_takes_those_as_every_edge_and_matches_nothing_by_
 def test_make_graph_without_edges_refuses_nodes_it_cannot_chain_and_says_to_pass_edges():
     with pytest.raises(InvalidCallError, match="Pass edges=") as refused:
         make_graph(_email, _count, outputs={"email": "email.result", "result": "count.result"})
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("not_a_chain", ("count",))]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("not_a_chain", ("nodes", "count"))
+    ]
     with pytest.raises(InvalidCallError) as refused:
         make_graph(
             _count,
@@ -1387,7 +1395,7 @@ def test_make_graph_without_edges_refuses_nodes_it_cannot_chain_and_says_to_pass
             outputs={"count": "count.result", "result": "shout.result"},
         )
     assert [(p.type, p.loc, p.ctx["inputs"]) for p in refused.value.problems] == [
-        ("not_a_chain", ("hello",), [])
+        ("not_a_chain", ("nodes", "hello"), [])
     ]
     assert refused.value.problems[0].ctx == {
         "node_id": "hello",
@@ -1408,7 +1416,9 @@ def test_make_graph_reports_only_the_gap_in_a_chain_not_the_graph_outputs_that_w
     the author is shown one problem for one mistake."""
     with pytest.raises(InvalidCallError) as refused:
         make_graph(_email, _count)
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("not_a_chain", ("count",))]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("not_a_chain", ("nodes", "count"))
+    ]
 
 
 def test_make_graph_reports_an_edge_to_a_node_it_was_not_given_alone_not_the_ports_that_would_follow():
@@ -1426,9 +1436,9 @@ def test_make_graph_with_a_gap_in_its_chain_still_reports_the_places_inputs_and_
     with pytest.raises(InvalidCallError) as refused:
         make_graph(_email, _count, outputs={"x": "gret.result"}, inputs={"y": "nope.text"})
     assert sorted((p.type, p.loc) for p in refused.value.problems) == [
-        ("node_not_in_graph", ("gret",)),
-        ("node_not_in_graph", ("nope",)),
-        ("not_a_chain", ("count",)),
+        ("node_not_in_graph", ("inputs", "y")),
+        ("node_not_in_graph", ("outputs", "x")),
+        ("not_a_chain", ("nodes", "count")),
     ]
 
 
@@ -1451,14 +1461,14 @@ def test_make_graph_never_chains_or_opens_an_input_a_hook_reads_and_compile_says
     }
     graph = Graph.compile(record, registry_of(_hello, pad))
     assert list(graph.inputs) == ["name"] and [(p.type, p.loc) for p in graph.problems] == [
-        ("input_has_no_value_constant_only", ("pad", "width"))
+        ("input_has_no_value_constant_only", ("nodes", "pad", "inputs", "width"))
     ]
     with pytest.raises(InvalidCallError) as refused:
         make_graph(_hello, blank, outputs={"blank": "blank.result"})
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
         (
             "not_a_chain_constant_only",
-            ("blank",),
+            ("nodes", "blank"),
             {
                 "node_id": "blank",
                 "before": "hello",
@@ -1599,8 +1609,8 @@ def test_make_graph_refuses_a_hook_that_gives_no_outputs_for_a_type_a_subgraph_g
         with pytest.raises(InvalidCallError) as refused:
             make_graph(*nodes)
         assert [(p.type, p.loc) for p in refused.value.problems] == [
-            ("compute_hook_failed", ("fields",)),
-            ("hook_outputs_not_named", ("fields",)),
+            ("compute_hook_failed", ("nodes", "fields")),
+            ("hook_outputs_not_named", ("nodes", "fields")),
         ]
 
     assert set(make_graph(found, _fields, outputs={"who": "fields.name"}).outputs) == {"who"}
@@ -1641,7 +1651,9 @@ def test_make_graph_adds_to_each_node_the_inputs_its_own_constants_give():
             _hello,
             constants={"both.count": 2, "both.value_2": "x", "one.count": 1, "one.names": ""},
         )
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("compute_hook_failed", ("one",))]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("compute_hook_failed", ("nodes", "one"))
+    ]
 
 
 def test_make_graph_says_nothing_of_a_nodes_context_when_its_hook_leaves_a_gap_in_a_chain():
@@ -1654,14 +1666,19 @@ def test_make_graph_says_nothing_of_a_nodes_context_when_its_hook_leaves_a_gap_i
     assert set(make_graph(mine, _shout).nodes) == {"mine", "shout"}
     with pytest.raises(InvalidCallError) as refused:
         make_graph(mine, _shout, constants={"mine.names": ""})
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("compute_hook_failed", ("mine",))]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("compute_hook_failed", ("nodes", "mine"))
+    ]
 
 
 def test_make_graph_leaves_a_hook_that_gives_no_ports_for_compiling_to_report():
     for arguments, fault in (
-        ({"constants": {"pick.names": ""}}, ("compute_hook_failed", ("pick",))),
-        ({"constants": {"pick.names": 5}}, ("invalid_value", ("pick", "names"))),
-        ({"defaults": {"pick.names": "a"}}, ("input_takes_only_a_constant", ("pick", "names"))),
+        ({"constants": {"pick.names": ""}}, ("compute_hook_failed", ("nodes", "pick"))),
+        ({"constants": {"pick.names": 5}}, ("invalid_value", ("nodes", "pick", "inputs", "names"))),
+        (
+            {"defaults": {"pick.names": "a"}},
+            ("input_takes_only_a_constant", ("nodes", "pick", "inputs", "names")),
+        ),
     ):
         record = make_graph(_pick, **arguments)
         problems = Graph.compile(record, HOOKED).problems
@@ -1671,9 +1688,17 @@ def test_make_graph_leaves_a_hook_that_gives_no_ports_for_compiling_to_report():
 @pytest.mark.parametrize(
     ("nodes", "constants", "fault"),
     [
-        ((_pick, _shout), {"pick.names": ""}, ("compute_hook_failed", ("pick",))),
-        ((_hello, _glue), {"glue.count": 0}, ("invalid_value", ("glue", "count"))),
-        ((_hello, _glue, _shout), {"glue.count": 0}, ("invalid_value", ("glue", "count"))),
+        ((_pick, _shout), {"pick.names": ""}, ("compute_hook_failed", ("nodes", "pick"))),
+        (
+            (_hello, _glue),
+            {"glue.count": 0},
+            ("invalid_value", ("nodes", "glue", "inputs", "count")),
+        ),
+        (
+            (_hello, _glue, _shout),
+            {"glue.count": 0},
+            ("invalid_value", ("nodes", "glue", "inputs", "count")),
+        ),
     ],
     ids=["no-outputs", "no-inputs", "neither"],
 )
@@ -1695,13 +1720,15 @@ def test_make_graph_refuses_a_place_on_a_node_it_was_not_given():
         edges=[("nobody.result", "shout.text")],
         constants={"hello.name": "x"},
         outputs={"result": "shout.result", "hello": "hello.result"},
-    ) == [("node_not_in_graph", ("nobody",))]
+    ) == [("node_not_in_graph", ("edges", 0, 0))]
     assert _made(
         edges=[],
         inputs={"who": "nobody.name"},
         outputs={"result": "shout.result", "hello": "hello.result"},
-    ) == [("node_not_in_graph", ("nobody",))]
-    assert _made(outputs={"result": "nobody.result"}) == [("node_not_in_graph", ("nobody",))]
+    ) == [("node_not_in_graph", ("inputs", "who"))]
+    assert _made(outputs={"result": "nobody.result"}) == [
+        ("node_not_in_graph", ("outputs", "result"))
+    ]
 
 
 def test_make_graph_writes_wrong_inputs_outputs_and_constants_as_given_and_compile_reports_each():
@@ -1713,10 +1740,10 @@ def test_make_graph_writes_wrong_inputs_outputs_and_constants_as_given_and_compi
         defaults={"hello.name": 3},
     )
     assert sorted((p.type, p.loc) for p in Graph.compile(record, PLAIN).problems) == [
-        ("invalid_value", ("hello", "name")),
-        ("unknown_input", ("hello", "nmae")),
-        ("unknown_input", ("shout", "txt")),
-        ("unknown_output", ("shout", "text")),
+        ("invalid_value", ("inputs", "name")),
+        ("unknown_input", ("nodes", "hello", "inputs", "nmae")),
+        ("unknown_input", ("nodes", "shout", "inputs", "txt")),
+        ("unknown_output", ("nodes", "shout", "inputs", "text")),
     ]
 
 
@@ -1731,7 +1758,7 @@ def test_make_graph_refuses_a_set_as_a_constant_as_set_has_no_order(value: objec
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc, [e["type"] for e in problem.ctx["errors"]]) == (
         "invalid_value",
-        ("hello", "name"),
+        ("nodes", "hello", "inputs", "name"),
         ["set_has_no_order"],
     )
 
@@ -1748,7 +1775,7 @@ def test_make_graph_writes_a_type_mismatch_and_an_output_a_hook_does_not_give_an
 
     mismatched = make_graph(_count, _hello, edges=[("count.result", "hello.name")])
     assert [(p.type, p.loc) for p in Graph.compile(mismatched, PLAIN).problems] == [
-        ("type_mismatch", ("hello", "name"))
+        ("type_mismatch", ("nodes", "hello", "inputs", "name"))
     ]
     not_given = make_graph(fan, _shout, edges=[("fan.o5", "shout.text")])
     assert [p.type for p in Graph.compile(not_given, registry_of(fan, _shout)).problems] == [
@@ -1764,7 +1791,7 @@ def test_make_graph_writes_defaults_and_compile_reports_a_list_for_an_input_of_o
     assert Graph.compile(record, PLAIN).run_sync({"name": "ida"}).outputs == {"result": "hello ida"}
     listed = make_graph(_hello, defaults={"hello.name": ["you"]})
     assert [(p.type, p.loc) for p in Graph.compile(listed, PLAIN).problems] == [
-        ("invalid_value", ("hello", "name"))
+        ("invalid_value", ("inputs", "name"))
     ]
 
 
@@ -1969,7 +1996,7 @@ def test_make_graph_refuses_one_input_given_two_ways_and_names_the_arguments(arg
     place = ".".join(loc)
     assert (problem.type, problem.loc, problem.ctx) == (
         "input_given_two_ways",
-        loc,
+        ("nodes", loc[0], "inputs", loc[1]),
         {"node_id": loc[0], "input": loc[1], "ways": ways},
     )
     assert problem.msg == (
@@ -1986,10 +2013,10 @@ def test_make_graph_refuses_one_input_named_by_two_graph_inputs_and_lists_it_wit
             constants={"nowhere.text": "x"},
         )
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
-        ("node_not_in_graph", ("nowhere",), {"node_id": "nowhere"}),
+        ("node_not_in_graph", ("constants", "nowhere.text"), {"node_id": "nowhere"}),
         (
             "input_given_two_ways",
-            ("shout", "text"),
+            ("nodes", "shout", "inputs", "text"),
             {"node_id": "shout", "input": "text", "ways": ['inputs["a"]', 'inputs["b"]']},
         ),
     ]
@@ -2027,7 +2054,11 @@ def test_make_graph_with_no_edges_and_the_one_input_named_in_inputs_is_not_a_cha
         make_graph(_hello, _shout, inputs={"t": "shout.text"})
 
     [problem] = refused.value.problems
-    assert (problem.type, problem.loc, problem.ctx["inputs"]) == ("not_a_chain", ("shout",), [])
+    assert (problem.type, problem.loc, problem.ctx["inputs"]) == (
+        "not_a_chain",
+        ("nodes", "shout"),
+        [],
+    )
     assert "that constants=, defaults= and inputs= don't name (it has none)" in problem.msg
 
 
@@ -2081,7 +2112,7 @@ def test_a_list_as_a_constant_or_a_default_for_an_input_of_one_value_is_invalid_
                 "outputs": {"result": {"node": "u", "output": "result"}},
             }
         )
-    ) == [("invalid_value", ("u", "text"))]
+    ) == [("invalid_value", ("nodes", "u", "inputs", "text"))]
     assert _problems(
         GraphRecord.model_validate(
             {
@@ -2095,7 +2126,7 @@ def test_a_list_as_a_constant_or_a_default_for_an_input_of_one_value_is_invalid_
                 "outputs": {"result": {"node": "u", "output": "result"}},
             }
         )
-    ) == [("invalid_value", ("u", "text"))]
+    ) == [("invalid_value", ("inputs", "text"))]
 
 
 def test_every_problem_in_a_callers_inputs_is_refused_at_once_unknown_names_first_then_the_inputs_in_order():
@@ -2233,7 +2264,7 @@ def test_a_subgraph_with_an_unknown_inner_node_is_one_problem_at_the_node_that_u
     )
 
     assert [(problem.type, problem.loc) for problem in graph.problems] == [
-        ("subgraph_has_problems", ("b",))
+        ("subgraph_has_problems", ("nodes", "b"))
     ]
 
 
@@ -2433,7 +2464,7 @@ def test_a_subgraph_nodes_inputs_are_the_graph_inputs_its_record_declares():
 
     assert first.problems == [] and list(first.inputs) == ["x_text", "y_text"]
     assert [(p.type, p.loc) for p in later.problems] == [
-        ("input_has_no_value", ("c", "y_text"))
+        ("input_has_no_value", ("nodes", "c", "inputs", "y_text"))
     ]  # a subgraph node gets its inputs as any other node does
 
 
@@ -2632,7 +2663,7 @@ def test_a_table_as_a_constant_is_refused_at_the_call_and_the_reason_says_to_wri
     with pytest.raises(InvalidCallError) as refused:
         make_graph(count, constants={"count.rows": pl.DataFrame({"a": [1]})})
     (problem,) = refused.value.problems
-    assert (problem.type, problem.loc) == ("invalid_value", ("count", "rows"))
+    assert (problem.type, problem.loc) == ("invalid_value", ("nodes", "count", "inputs", "rows"))
     assert problem.ctx["reason"] == (
         "a frame is read as it is only where a run is given it for a table, or a union with one, and inside another"
         " value only if its type has no validator outside its tables; anywhere else, such as a constant or a choice,"
@@ -2707,7 +2738,7 @@ def test_make_graph_writes_each_node_at_the_id_and_version_of_the_definition_it_
         ("v-2", "v", 1),
     ]
     assert [(p.type, p.loc) for p in Graph.compile(record, registry_of(v2)).problems] == [
-        ("unknown_input", ("v-1", "nope"))
+        ("unknown_input", ("nodes", "v-1", "inputs", "nope"))
     ]
 
     @node("v", title="Other", description="For a test.")
@@ -2953,7 +2984,7 @@ def test_make_graph_takes_a_node_with_an_id_of_its_own_and_refuses_one_id_for_tw
     with pytest.raises(InvalidCallError) as refused:
         make_graph(("a", _hello), ("a", _hello), edges=[])
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record_from_make_graph", ("record", "nodes", "a"), "repeated_key")
+        ("invalid_record_from_make_graph", ("nodes", "a"), "repeated_key")
     ]
 
 
@@ -2969,7 +3000,7 @@ def test_a_record_validator_refusal_of_what_make_graph_wrote_says_to_fix_make_gr
     [problem] = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "invalid_record_from_make_graph",
-        ("record", "nodes", "shout", "inputs", "text", "sources"),
+        ("nodes", "shout", "inputs", "text", "sources"),
         "repeated_source",
     )
     assert problem.msg.endswith("Fix make_graph's arguments.")
@@ -3022,7 +3053,7 @@ def test_make_graph_refuses_an_output_with_a_field_as_the_record_does():
         make_graph(_hello, outputs={"r": "hello.result.x"})
 
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record_from_make_graph", ("record", "outputs", "r"), "output_has_field"),
+        ("invalid_record_from_make_graph", ("outputs", "r"), "output_has_field"),
     ]
 
 

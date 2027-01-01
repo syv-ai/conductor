@@ -702,7 +702,7 @@ print(dumps(data))
     <p class="muted"><code>Graph.compile</code> takes a <code>GraphRecord</code>, its JSON text, or that JSON as plain data.</p>
   </div>
 
-    <figcaption>Getting the shape right is the caller's job, so a wrong shape raises <a href="problems.html#moments"><code>InvalidCallError</code></a> with one <code>invalid_record</code> <a href="problems.html">problem</a> per fault, at <code>("record", *where)</code>. Each problem's <code>ctx.errors</code> holds the fault's one error, such as <code>extra_forbidden</code> or <code>repeated_key</code>. A record of the right shape can still be a wrong graph. That's the graph's business, so it becomes a <code>Problem</code> and an editor can keep showing the graph while a person draws it.</figcaption>
+    <figcaption>Getting the shape right is the caller's job, so a wrong shape raises <a href="problems.html#moments"><code>InvalidCallError</code></a> with one <code>invalid_record</code> <a href="problems.html">problem</a> per fault, at its path in the record. Each problem's <code>ctx.errors</code> holds the fault's one error, such as <code>extra_forbidden</code> or <code>repeated_key</code>. A record of the right shape can still be a wrong graph. That's the graph's business, so it becomes a <code>Problem</code> and an editor can keep showing the graph while a person draws it.</figcaption>
     <p class="small">Solid boxes are public. The dashed boxes are internal.</p>
     </div>
     <div class="stack">
@@ -765,7 +765,7 @@ except InvalidCallError as error:
     (p,) = error.problems
     print(p.type, p.loc, p.ctx["errors"][0]["type"])</pre>
       <pre class="out">{'nodes': {'a': {'node': 'join'}}}
-invalid_record ('record',) repeated_key</pre>
+invalid_record () repeated_key</pre>
     </div>
   </div>
 </section>
@@ -787,7 +787,7 @@ except InvalidCallError as error:
     (p,) = error.problems
     print(p.type, p.loc, p.ctx["errors"][0]["type"])
     print(p.msg)</pre>
-      <pre class="out">invalid_record ('record', 'nodes', 's', 'inputs', 'line') one_of_constant_graph_input_sources
+      <pre class="out">invalid_record ('nodes', 's', 'inputs', 'line') one_of_constant_graph_input_sources
 This isn't a valid graph record. At 'nodes.s.inputs.line': an input must get exactly one of a constant, a graph input or sources. Fix the record's JSON.</pre>
     </div>
     <div class="stack">
@@ -802,8 +802,8 @@ except InvalidCallError as error:
     print([p.type for p in error.problems])</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
       <pre class="out labelled">&lt;Graph of 2 nodes, 2 problems&gt;
-input_has_no_value ('s', 'line') 'line' gets no value. Wire an edge into it, give it a constant, or make it a graph input.
-type_mismatch_series_given_one_value ('j', 'texts') 's.result' gives each call of 'j' one str, but 'j.texts' takes a Series of str. To give it every item of a loop, collect them first in a node outside the loop that takes a Series. Else make it an input that takes one str.
+input_has_no_value ('nodes', 's', 'inputs', 'line') 'line' gets no value. Wire an edge into it, give it a constant, or make it a graph input.
+type_mismatch_series_given_one_value ('nodes', 'j', 'inputs', 'texts') 's.result' gives each call of 'j' one str, but 'j.texts' takes a Series of str. To give it every item of a loop, collect them first in a node outside the loop that takes a Series. Else make it an input that takes one str.
 ['input_has_no_value', 'type_mismatch_series_given_one_value']</pre>
       <p class="muted">The half-drawn graph has two problems, and each is true of it as drawn. With no edge into <code>s.line</code>, <code>s</code> is in no <a href="series-and-tables.html#loop">loop</a>. So it gives <code>j</code> one value, and <code>j.texts</code> takes a <code>Series</code>.</p>
     </div>
@@ -1210,7 +1210,7 @@ for p in broken.problems:
 print(broken.describe().nodes["route"].found)</pre>
     </div>
     <div class="stack">
-      <pre class="out">compute_hook_raised ('route',) ValueError | The node couldn't work out its inputs and outputs: its hook raised ValueError. Check the node's constants and what is wired into it; its developer can find the details in the conductor log.
+      <pre class="out">compute_hook_raised ('nodes', 'route') ValueError | The node couldn't work out its inputs and outputs: its hook raised ValueError. Check the node's constants and what is wired into it; its developer can find the details in the conductor log.
 False</pre>
       <p class="muted">When the hook raised its own <code>ValueError</code>, the problem was <code>compute_hook_raised</code>. Its <code>ctx.error</code> is only the class name, and its message doesn't quote the exception's text, since that text might quote a value. The text and the traceback went to the <a href="running-and-streaming.html#failures"><code>conductor</code> logger</a>. <code>route</code> was left out, so <code>describe()</code> gives it <code>found</code> false.</p>
     </div>
@@ -1411,7 +1411,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
     input_has_no_value: "A required input has no entry. The graph still compiles and describe() still draws lines. Running it would raise [InvalidCallError](problems.html#moments) with this [problem](problems.html). lines.text was the last entry that took the graph input text, so deleting it leaves text declared under inputs with nothing that takes it, and that is a problem of its own, graph_input_not_used: remove the declaration too.",
     several_edges_into_one_input: "A fourth node, more, is added. Several sources on one input must be alternatives, from different [branches](nodes-and-types.html#outputs) of one node. These two can both have a value on the same call. shout.line is missing then, so join.texts gets one value too.",
     cycle: "Every node on the cycle gets the [problem](problems.html). Compiling goes on from join, the first of them by id, so the edge into join.texts comes from a node not compiled yet, and that input is missing. The cycle wires lines.text to join instead of the graph input text, so text is declared and nothing takes it: graph_input_not_used.",
-    graph_output_not_found: "This [problem](problems.html) belongs to the graph, not to a node, so its [loc](subgraphs.html#places) is empty and no node is marked.",
+    graph_output_not_found: "This [problem](problems.html) is at the graph output, outputs.result in the record, so no node is marked.",
     one_of_constant_graph_input_sources: "This is a fault in the record's shape. Graph.compile raises instead of returning a Graph, so there's nothing to draw.",
     not_a_name: "A name can't contain . / @ or ~, since places are written with them. Reading the record refuses it where it's written.",
   };
@@ -1475,7 +1475,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
       m.append(el("path", { class: c, d: "M0 0 L10 5 L0 10 z" })); defs.append(m);
     });
     svg.append(defs);
-    const probNodes = new Set((b.problems || []).filter((p) => p.loc.length).map((p) => p.loc[0]));
+    const probNodes = new Set((b.problems || []).filter((p) => p.loc[0] === "nodes").map((p) => p.loc[1]));
     const edgesG = el("g", {}), nodesG = el("g", {});
     svg.append(edgesG, nodesG);
     Object.entries(b.record.nodes).forEach(([id, n]) => {

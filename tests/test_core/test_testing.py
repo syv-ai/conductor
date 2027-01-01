@@ -234,16 +234,16 @@ def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_the
     assert [
         (p.type, p.ctx["problem"], p.ctx["loc"]) for p in check_registry(registry_of(upper, twice))
     ] == [
-        ("subgraph_broken", "invalid_value", ["a", "times"]),
-        ("subgraph_broken", "invalid_value", ["b", "times"]),
+        ("subgraph_broken", "invalid_value", ["nodes", "a", "inputs", "times"]),
+        ("subgraph_broken", "invalid_value", ["nodes", "b", "inputs", "times"]),
     ]
 
 
 def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_shape():
     """``ctx.loc`` is the ``loc`` of the problem behind it, as it is, so nothing about its shape is guessed.
 
-    An edge from a missing node and an output a node lacks end in an input; a hook's name that is no name ends in
-    the name; a missing context ends in the node's ``Context`` parameter.
+    An edge from a missing node and an output a node lacks are at an input, a hook's failure is at the node, and a
+    missing context at the call's argument.
     """
     edges = subgraph(
         "edges",
@@ -271,10 +271,10 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
     )
 
     assert [(p.type, p.ctx["problem"], p.ctx["loc"]) for p in checked] == [
-        ("example_refused", "context_missing", ["who", "ctx"]),
-        ("example_hook_failed", "compute_hook_returned_invalid", ["columns", "a.b"]),
-        ("subgraph_broken", "edge_names_missing_node", ["j", "text"]),
-        ("subgraph_broken", "unknown_output", ["k", "text"]),
+        ("example_refused", "context_missing", ["context"]),
+        ("example_hook_failed", "compute_hook_returned_invalid", ["nodes", "columns"]),
+        ("subgraph_broken", "edge_names_missing_node", ["nodes", "j", "inputs", "text"]),
+        ("subgraph_broken", "unknown_output", ["nodes", "k", "inputs", "text"]),
     ]
 
 

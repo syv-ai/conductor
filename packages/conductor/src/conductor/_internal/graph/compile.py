@@ -326,8 +326,7 @@ class Compiler:
         ``graph_input_used_two_ways`` and no value.
 
         The default is the record's, converted by the type. One the type refuses is ``invalid_value``, and the graph
-        input is required. The problem is at the first input that has the type, else at the first that takes the graph
-        input, else at none. The default isn't read where the inputs don't agree.
+        input is required. The default isn't read where the inputs don't agree.
 
         A graph input the record doesn't offer (``GraphRecord.inputs_offered``) is checked the same way, but isn't
         returned.
@@ -359,16 +358,11 @@ class Compiler:
             typed = [taker for taker in takers if taker.port.whole.hint == given.port.whole.hint]
             default, declared = REQUIRED, self.record.inputs[name].default
             if declared is not MISSING and not not_agreeing:
-                # one that no input takes is no node's, so its problem has no place
-                at = next(iter([*typed, *takers]), None)
-                port = given.port if at is None else replace(given.port, name=at.port.name)
+                port = replace(given.port, name=name)
                 try:
-                    default = ConstantValidator("" if at is None else at.node_id, port)(declared)
+                    default = ConstantValidator(port, "inputs", name)(declared)
                 except InvalidCallError as invalid:
-                    self.graph_problems += [
-                        problem if at is not None else problem.model_copy(update={"loc": ()})
-                        for problem in invalid.problems
-                    ]
+                    self.graph_problems += invalid.problems
             if name in offered:
                 ports[name] = _graph_port(
                     name,
@@ -427,7 +421,7 @@ class Compiler:
             self.record.inputs.keys() - graph_inputs_taken(self.record.nodes.values())
         ):
             if self.record.inputs[name].type is None:
-                self.graph_problems.append(compile_problems.graph_input_not_used(graph_input=name))
+                self.graph_problems.append(compile_problems.graph_input_not_used(name))
 
     def _graph_outputs(self) -> dict[str, Port]:
         """Returns each graph output whose node compiled, by name, as the port of the node output behind it.
@@ -439,8 +433,7 @@ class Compiler:
         a branch is never a branch of a subgraph node that uses this graph: a branch is a function node's output.
 
         A graph output that names a node the record doesn't have gets the problem ``graph_output_names_missing_node``,
-        and one that names an output its node doesn't have gets ``graph_output_not_found``. Neither is on any node.
-        One whose node didn't compile is left out with no problem of its own, since that node already has a problem
+        and one that names an output its node doesn't have gets ``graph_output_not_found``. One whose node didn't compile is left out with no problem of its own, since that node already has a problem
         saying why. One whose node is switched off is checked the same way, but isn't returned, since the record
         doesn't offer it (``GraphRecord.outputs_offered``).
         """
@@ -472,13 +465,13 @@ class Compiler:
             if node is None:
                 self.graph_problems.append(
                     compile_problems.graph_output_names_missing_node(
-                        output=name, source=named, missing=source.node
+                        name, source=named, missing=source.node
                     )
                 )
                 continue
             self.graph_problems.append(
                 compile_problems.graph_output_not_found(
-                    output=name,
+                    name,
                     source=named,
                 )
             )
@@ -900,8 +893,9 @@ class Compiler:
         The constant is converted by the input's type. Where the type refuses it, the graph gets ``invalid_value``
         and the input gets a ``MissingInput``.
         """
+        check = ConstantValidator(port, "nodes", node_id, "inputs", port.name)
         try:
-            return ConstantInput(port, ConstantValidator(node_id, port)(value))
+            return ConstantInput(port, check(value))
         except InvalidCallError as refused:
             self.problems[node_id] += refused.problems
             return MissingInput(port)

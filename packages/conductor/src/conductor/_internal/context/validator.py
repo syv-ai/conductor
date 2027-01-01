@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from conductor._internal.base import NodePath, Validator
+from conductor._internal.base import NodePath, Validator, place_text
 from conductor._internal.problem import InvalidCallError, call_problems
 
 from .type import ContextParameter
@@ -48,7 +48,10 @@ class ContextValidator(Validator[Any, Any]):
         self._context_type = context_type
         self._missing = [
             call_problems.context_missing(
-                *node_path, parameter.name, parameter=parameter.name, needs=parameter.cls.__name__
+                "context",
+                node=place_text(node_path),
+                parameter=parameter.name,
+                needs=parameter.cls.__name__,
             )
             for node_path, parameter in takers
         ]

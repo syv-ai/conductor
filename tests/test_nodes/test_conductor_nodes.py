@@ -167,7 +167,7 @@ def test_a_separator_that_isnt_on_the_list_is_an_invalid_value() -> None:
     record = make_graph(text.join, constants={"text-join.separator": " + "})
 
     assert [(p.type, p.loc) for p in Graph.compile(record, conductor_nodes.registry).problems] == [
-        ("invalid_value", ("text-join", "separator"))
+        ("invalid_value", ("nodes", "text-join", "inputs", "separator"))
     ]
 
 
@@ -217,8 +217,8 @@ def test_an_if_after_a_subgraph_is_written_with_the_ports_its_cases_give() -> No
             constants={"control-if.cases": [{"name": "a"}, {"name": "a"}]},
         )
     assert [(p.type, p.loc, p.ctx.get("error")) for p in refused.value.problems] == [
-        ("compute_hook_failed", ("control-if",), "case_given_twice"),
-        ("hook_outputs_not_named", ("control-if",), None),
+        ("compute_hook_failed", ("nodes", "control-if"), "case_given_twice"),
+        ("hook_outputs_not_named", ("nodes", "control-if"), None),
     ]
 
 
@@ -262,7 +262,9 @@ def test_an_if_with_several_cases_takes_the_first_one_that_holds(
 def test_an_if_with_a_condition_nothing_is_wired_to_is_a_problem_when_compiled() -> None:
     graph = _if_or_switch("control-if", [{"name": "large"}, {"name": "seven"}], large=True)
 
-    assert [(p.type, p.loc) for p in graph.problems] == [("input_has_no_value", ("way", "seven"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("input_has_no_value", ("nodes", "way", "inputs", "seven"))
+    ]
 
 
 @pytest.mark.parametrize(
@@ -410,7 +412,11 @@ def test_a_case_no_way_can_be_named_after_is_a_problem_when_compiled(
     graph = _if_or_switch(node_id, [{"name": name} for name in names])
 
     (problem,) = [p for p in graph.problems if p.type == "compute_hook_failed"]
-    assert (problem.loc, problem.ctx["error"], problem.ctx["error_ctx"]) == (("way",), error, ctx)
+    assert (problem.loc, problem.ctx["error"], problem.ctx["error_ctx"]) == (
+        ("nodes", "way"),
+        error,
+        ctx,
+    )
 
 
 @pytest.mark.parametrize("node_id", ["control-if", "control-switch"])
@@ -440,7 +446,7 @@ def test_cases_of_another_shape_are_an_invalid_value_when_compiled(
         p for p in _if_or_switch(node_id, cases, a=True).problems if p.type == "invalid_value"
     ]
 
-    assert problem.loc == ("way", "cases")
+    assert problem.loc == ("nodes", "way", "inputs", "cases")
     assert [error["type"] for error in problem.ctx["errors"]] == [fault]
 
 
@@ -499,7 +505,7 @@ def test_two_cases_of_a_switch_that_match_one_text_are_a_problem_when_compiled(
 ) -> None:
     (problem,) = _if_or_switch("control-switch", cases).problems
 
-    assert (problem.type, problem.loc) == ("compute_hook_failed", ("way",))
+    assert (problem.type, problem.loc) == ("compute_hook_failed", ("nodes", "way"))
     assert problem.ctx["error"] == "case_text_given_twice"
     assert problem.ctx["error_ctx"] == {"text": cases[0].get("equals", cases[0]["name"])}
 
@@ -508,7 +514,7 @@ def test_a_case_of_an_if_takes_no_equals() -> None:
     graph = _if_or_switch("control-if", [{"name": "a", "equals": "3.5"}], a=True)
 
     (problem,) = [p for p in graph.problems if p.type == "invalid_value"]
-    assert problem.loc == ("way", "cases")
+    assert problem.loc == ("nodes", "way", "inputs", "cases")
     assert [error["type"] for error in problem.ctx["errors"]] == ["extra_forbidden"]
 
 

@@ -276,23 +276,23 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
 @pytest.mark.parametrize(
     ("record", "faults"),
     [
-        ('{"nodes": [', [(("record",), "json_invalid")]),
-        (b'{"nodes": \xff}', [(("record",), "json_invalid")]),
-        ('{"nodes": ' + "1" * 5000 + "}", [(("record",), "json_invalid")]),
+        ('{"nodes": [', [((), "json_invalid")]),
+        (b'{"nodes": \xff}', [((), "json_invalid")]),
+        ('{"nodes": ' + "1" * 5000 + "}", [((), "json_invalid")]),
         (
             json.dumps({"nodes": {"u": {"type": "upper"}}}),
             [
-                (("record", "nodes", "u", "node"), "missing"),
-                (("record", "nodes", "u", "type"), "extra_forbidden"),
+                (("nodes", "u", "node"), "missing"),
+                (("nodes", "u", "type"), "extra_forbidden"),
             ],
         ),
         (
             json.dumps({"nodes": [{"id": "u", "node": "upper"}]}),
-            [(("record", "nodes"), "dict_type")],
+            [(("nodes",), "dict_type")],
         ),
         (
             json.dumps({"nodes": {"u": {"node": "upper", "valuse": {"text": "x"}}}}),
-            [(("record", "nodes", "u", "valuse"), "extra_forbidden")],
+            [(("nodes", "u", "valuse"), "extra_forbidden")],
         ),
         (
             json.dumps(
@@ -306,11 +306,11 @@ def test_a_node_record_is_at_version_1_unless_it_says_and_is_frozen():
                     },
                 }
             ),
-            [(("record", "nodes", "u", "inputs", "text"), "one_of_constant_graph_input_sources")],
+            [(("nodes", "u", "inputs", "text"), "one_of_constant_graph_input_sources")],
         ),
         (
             json.dumps({"nodes": {"u": {"node": "upper"}}, "outputs": {"result": "u.result"}}),
-            [(("record", "outputs", "result"), "model_type")],
+            [(("outputs", "result"), "model_type")],
         ),
     ],
     ids=[
@@ -490,7 +490,7 @@ def test_a_none_constant_is_refused_unless_the_input_takes_none():
             "nodes": {"u": {"node": "upper", "inputs": {"text": {"constant": None}}}},
             "outputs": {"result": {"node": "u", "output": "result"}},
         }
-    ) == [("invalid_value", ("u", "text"))]
+    ) == [("invalid_value", ("nodes", "u", "inputs", "text"))]
     graph = Graph.compile(
         {
             "nodes": {"m": {"node": "maybe", "inputs": {"text": {"constant": None}}}},
@@ -510,7 +510,7 @@ def test_a_constant_its_types_own_validator_refuses_is_a_problem_on_its_input():
         REGISTRY,
     )
     [problem] = graph.problems
-    assert (problem.type, problem.loc) == ("invalid_value", ("n", "text"))
+    assert (problem.type, problem.loc) == ("invalid_value", ("nodes", "n", "inputs", "text"))
     # The message leaves out the type's own error text, since that may quote the value.
     assert "empty" not in problem.msg
 
@@ -540,7 +540,7 @@ def test_a_single_value_as_the_constant_of_a_series_input_is_refused_not_wrapped
         },
         REGISTRY,
     ).problems
-    assert (problem.type, problem.loc) == ("invalid_value", ("j", "texts"))
+    assert (problem.type, problem.loc) == ("invalid_value", ("nodes", "j", "inputs", "texts"))
     assert problem.ctx["reason"] == "Input should be a valid array"
 
 
@@ -753,7 +753,7 @@ def test_a_description_of_a_broken_graph_is_json_and_includes_its_problems():
     described = json.loads(graph.describe().model_dump_json())
     assert not graph.is_runnable
     assert [(p["type"], p["loc"]) for p in described["problems"]] == [
-        ("invalid_value", ["n", "text"])
+        ("invalid_value", ["nodes", "n", "inputs", "text"])
     ]
     assert list(described["inputs"]) == ["text"]
 
@@ -778,7 +778,10 @@ def test_nodes_reading_each_other_are_a_cycle_on_each_and_the_graph_does_not_run
         },
         REGISTRY,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("cycle", ("a",)), ("cycle", ("b",))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("cycle", ("nodes", "a")),
+        ("cycle", ("nodes", "b")),
+    ]
     assert not graph.is_runnable
     assert [p.type for p in _refused_run(graph)] == ["cycle", "cycle"]
 
@@ -802,8 +805,8 @@ def test_an_unknown_node_is_one_problem_and_adds_no_inputs_or_outputs():
         registry_of(upper, tail),
     )
     [problem] = graph.problems
-    assert (problem.type, problem.loc) == ("unknown_node", ("x",))
-    assert problem.ctx == {"node": "uper"}
+    assert (problem.type, problem.loc) == ("unknown_node", ("nodes", "x"))
+    assert problem.ctx == {"node_id": "x", "node": "uper"}
     assert list(graph.inputs) == ["text"] and list(graph.outputs) == ["result"]
 
 
@@ -814,8 +817,8 @@ def test_a_version_the_node_does_not_have_is_a_problem_never_the_nearest_version
     ).problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "unknown_version",
-        ("u",),
-        {"node": "upper", "version": 2, "newest": 1},
+        ("nodes", "u"),
+        {"node_id": "u", "node": "upper", "version": 2, "newest": 1},
     )
 
 
@@ -825,7 +828,7 @@ def test_a_hook_that_raises_is_a_problem_on_its_node_never_an_exception():
     ).problems
     assert (problem.type, problem.loc, problem.ctx["error"]) == (
         "compute_hook_raised",
-        ("r",),
+        ("nodes", "r"),
         "ValueError",
     )
 
@@ -839,7 +842,9 @@ def test_a_constant_its_type_refuses_never_reaches_a_hook_and_is_one_problem():
         },
         REGISTRY,
     ).problems
-    assert [(p.type, p.loc) for p in problems] == [("invalid_value", ("r", "mode"))]
+    assert [(p.type, p.loc) for p in problems] == [
+        ("invalid_value", ("nodes", "r", "inputs", "mode"))
+    ]
 
 
 def test_a_subtype_output_fits_an_input_of_its_parent_type_and_not_the_other_way():
@@ -872,7 +877,7 @@ def test_a_subtype_output_fits_an_input_of_its_parent_type_and_not_the_other_way
             "outputs": {"result": {"node": "n", "output": "result"}},
         }
     ) == [
-        ("type_mismatch", ("n", "text")),
+        ("type_mismatch", ("nodes", "n", "inputs", "text")),
     ]
 
 
@@ -935,7 +940,7 @@ def test_a_none_inside_a_value_must_be_taken_by_the_input_or_the_edge_is_a_type_
 ) -> None:
     """A node is never called for a ``None`` that is the whole value, but a ``None`` inside a value reaches it."""
     assert [(p.type, p.loc) for p in _wiring(gives, takes, field).problems] == [
-        ("type_mismatch", ("take", "value"))
+        ("type_mismatch", ("nodes", "take", "inputs", "value"))
     ]
 
 
@@ -956,7 +961,9 @@ def test_a_type_variable_fed_a_list_with_none_items_binds_to_its_items_with_none
         make_graph(give_maybe, same_list, take_ints),
         registry_of(give_maybe, same_list, take_ints),
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("type_mismatch", ("take_ints", "values"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("type_mismatch", ("nodes", "take_ints", "inputs", "values"))
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1061,7 +1068,7 @@ def test_one_mistyped_edge_among_several_into_a_series_input_is_a_type_mismatch(
         },
         "outputs": {"result": {"node": "j", "output": "result"}},
     }
-    assert _problems(record) == [("type_mismatch", ("j", "texts"))]
+    assert _problems(record) == [("type_mismatch", ("nodes", "j", "inputs", "texts"))]
 
 
 def test_an_edge_from_another_nodes_input_is_not_a_source():
@@ -1080,7 +1087,7 @@ def test_an_edge_from_another_nodes_input_is_not_a_source():
         REGISTRY,
     ).problems
     assert [(p.type, p.loc, p.ctx["source"]) for p in problems] == [
-        ("unknown_output", ("u", "text"), "h.text")
+        ("unknown_output", ("nodes", "u", "inputs", "text"), "h.text")
     ]
 
 
@@ -1159,7 +1166,7 @@ def test_an_edge_reads_only_a_field_the_class_declares(source, field, fields):
         )
 
     (found,) = Graph.compile(edge_to(field), registry).problems
-    assert (found.type, found.loc) == ("unknown_output_field", ("u", "text"))
+    assert (found.type, found.loc) == ("unknown_output_field", ("nodes", "u", "inputs", "text"))
     assert [Graph.compile(edge_to(name), registry).problems for name in fields] == [
         [] for _ in fields
     ]
@@ -1181,7 +1188,7 @@ def test_a_broken_edge_is_one_problem_not_repeated_on_the_nodes_downstream():
         },
         "outputs": {"result": {"node": "c", "output": "result"}},
     }
-    assert _problems(record) == [("unknown_output", ("b", "text"))]
+    assert _problems(record) == [("unknown_output", ("nodes", "b", "inputs", "text"))]
 
 
 def test_an_edge_from_a_node_that_did_not_compile_is_not_reported_again():
@@ -1195,7 +1202,7 @@ def test_an_edge_from_a_node_that_did_not_compile_is_not_reported_again():
         },
         "outputs": {"result": {"node": "u", "output": "result"}},
     }
-    assert _problems(unknown) == [("unknown_node", ("x",))]
+    assert _problems(unknown) == [("unknown_node", ("nodes", "x"))]
 
 
 # -- what a caller gives ---------------------------------------------------------------------------
@@ -1292,7 +1299,7 @@ def test_two_inputs_naming_one_graph_input_with_different_types_is_graph_input_u
     b = {"node": "both_ints", "inputs": {"a": {"graph_input": "x"}, "b": {"constant": 1}}}
     graph = Graph.compile({"inputs": {"x": {}}, "nodes": {"a": a, "b": b}}, REGISTRY)
     [problem] = graph.problems
-    assert (problem.type, problem.loc[0], problem.ctx["graph_input"]) == (
+    assert (problem.type, problem.loc[1], problem.ctx["graph_input"]) == (
         "graph_input_used_two_ways",
         "b",
         "x",
@@ -1390,7 +1397,7 @@ def test_two_inputs_of_one_graph_input_that_each_refuse_values_of_the_other_are_
     [problem] = graph.problems
     assert (problem.type, problem.loc, problem.ctx["graph_input"]) == (
         "graph_input_used_two_ways",
-        ("b", "n"),
+        ("nodes", "b", "inputs", "n"),
         "x",
     )
     sources = {name: node.inputs[0].source.mode for name, node in graph.describe().nodes.items()}
@@ -1421,10 +1428,10 @@ def test_a_graph_input_has_the_narrowest_type_of_the_inputs_it_feeds_whichever_c
         assert graph.inputs == alone
 
 
-def test_a_default_of_a_graph_input_is_read_by_the_narrowest_type_at_the_input_that_has_it():
+def test_a_default_of_a_graph_input_is_read_by_the_narrowest_type_of_the_inputs_that_take_it():
     limited = Annotated[int, Param(ge=0)]
     graph = _one_graph_input_feeding(int, limited, defaults={"a.n": -1})
-    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("b", "n"))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("inputs", "x"))]
 
 
 def test_a_type_that_comes_last_can_be_the_one_that_two_others_agree_on():
@@ -1466,12 +1473,12 @@ def test_each_input_that_does_not_fit_is_told_in_its_place_among_the_problems_of
         registry_of(whole, two),
     )
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("invalid_value", ("b", "first")),
-        ("invalid_value", ("b", "last")),
-        ("unknown_input", ("b", "gone")),
-        ("graph_input_used_two_ways", ("b", "x")),
-        ("graph_input_used_two_ways", ("b", "y")),
-        ("input_has_no_value", ("c", "n")),
+        ("invalid_value", ("nodes", "b", "inputs", "first")),
+        ("invalid_value", ("nodes", "b", "inputs", "last")),
+        ("unknown_input", ("nodes", "b", "inputs", "gone")),
+        ("graph_input_used_two_ways", ("nodes", "b", "inputs", "x")),
+        ("graph_input_used_two_ways", ("nodes", "b", "inputs", "y")),
+        ("input_has_no_value", ("nodes", "c", "inputs", "n")),
     ]
 
 
@@ -1738,7 +1745,9 @@ def test_a_constant_for_an_input_the_subgraph_does_not_offer_is_unknown_input():
         },
         REGISTRY,
     ).problems
-    assert [(p.type, p.loc) for p in named_like_an_output] == [("unknown_input", ("e", "result"))]
+    assert [(p.type, p.loc) for p in named_like_an_output] == [
+        ("unknown_input", ("nodes", "e", "inputs", "result"))
+    ]
     with pytest.raises(InvalidCallError) as by_inner_source:
         Graph.compile(
             json.dumps(
@@ -1747,7 +1756,7 @@ def test_a_constant_for_an_input_the_subgraph_does_not_offer_is_unknown_input():
             REGISTRY,
         )
     assert [(p.type, p.loc) for p in by_inner_source.value.problems] == [
-        ("invalid_record", ("record", "nodes", "e", "inputs", "upper.text", "[key]"))
+        ("invalid_record", ("nodes", "e", "inputs", "upper.text", "[key]"))
     ]
 
 
@@ -1848,7 +1857,7 @@ BROKEN = registry_of(upper, pair, nonempty, formula, gone_inside, invalid_inside
 def test_a_hook_is_not_called_without_a_required_input_and_the_problem_says_it_needs_a_constant():
     graph = Graph.compile({"nodes": {"f": {"node": "formula"}}, "outputs": {}}, BROKEN)
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("input_has_no_value_constant_only", ("f", "formula"))
+        ("input_has_no_value_constant_only", ("nodes", "f", "inputs", "formula"))
     ]
     given = Graph.compile(
         {
@@ -1904,7 +1913,10 @@ def test_an_input_a_hook_reads_is_a_constant_of_the_graph_never_a_graph_input():
         },
         registry,
     ).problems
-    assert (problem.type, problem.loc) == ("input_takes_only_a_constant", ("m", "mode"))
+    assert (problem.type, problem.loc) == (
+        "input_takes_only_a_constant",
+        ("nodes", "m", "inputs", "mode"),
+    )
     assert (
         Graph.compile({"nodes": {"f": {"node": "formula"}}, "outputs": {}}, BROKEN).problems[0].type
         == "input_has_no_value_constant_only"
@@ -1916,14 +1928,14 @@ def test_an_invalid_constant_inside_a_subgraph_makes_the_outer_graph_not_runnabl
         {"nodes": {"i": {"node": "invalid_inside"}}, "outputs": {}},
         BROKEN,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("i",))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("nodes", "i"))]
     with pytest.raises(InvalidCallError):
         graph.run_sync()
 
 
 def test_a_subgraph_whose_inner_node_has_a_required_input_with_no_entry_is_input_has_no_value():
     [problem] = Graph.compile(unfed_inside.graph, BROKEN).problems
-    assert (problem.type, problem.loc) == ("input_has_no_value", ("pair", "b"))
+    assert (problem.type, problem.loc) == ("input_has_no_value", ("nodes", "pair", "inputs", "b"))
 
 
 def test_a_constant_on_a_broken_subgraph_node_adds_no_second_problem():
@@ -1934,7 +1946,7 @@ def test_a_constant_on_a_broken_subgraph_node_adds_no_second_problem():
         },
         BROKEN,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("g",))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("subgraph_has_problems", ("nodes", "g"))]
 
 
 @node("both_halves", title="Both halves", description="For a test.")
@@ -2195,8 +2207,8 @@ def test_a_node_with_a_refused_edge_is_described_with_its_inputs_and_so_is_each_
         REGISTRY,
     )
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("type_mismatch", ("u", "text")),
-        ("type_mismatch_series_given_one_value", ("j", "texts")),
+        ("type_mismatch", ("nodes", "u", "inputs", "text")),
+        ("type_mismatch_series_given_one_value", ("nodes", "j", "inputs", "texts")),
     ]  # u falls out of fan's loop, so as drawn j is given one value
     assert _described(graph, "u") == (
         True,
@@ -2243,7 +2255,10 @@ def test_the_nodes_on_a_cycle_and_a_node_downstream_are_described_with_their_inp
         },
         REGISTRY,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("cycle", ("a",)), ("cycle", ("b",))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("cycle", ("nodes", "a")),
+        ("cycle", ("nodes", "b")),
+    ]
     assert _described(graph, "a") == (
         True,
         None,
@@ -2277,7 +2292,7 @@ def test_an_input_looping_over_a_series_not_nested_with_the_others_is_marked_mis
         },
         REGISTRY,
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("series_not_nested", ("b",))]
+    assert [(p.type, p.loc) for p in graph.problems] == [("series_not_nested", ("nodes", "b"))]
     assert _described(graph, "b") == (
         True,
         "x.result",
@@ -2317,9 +2332,9 @@ def test_a_node_not_found_or_whose_hook_failed_has_no_inputs_or_outputs_and_the_
         REGISTRY,
     )
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("unknown_node", ("gone",)),
-        ("unknown_version", ("old",)),
-        ("compute_hook_raised", ("r",)),
+        ("unknown_node", ("nodes", "gone")),
+        ("unknown_version", ("nodes", "old")),
+        ("compute_hook_raised", ("nodes", "r")),
     ]
     for unknown in ("gone", "old", "r"):
         assert _described(graph, unknown)[:4] == (False, None, {}, [])
@@ -2337,7 +2352,7 @@ def test_an_input_a_hook_adds_under_a_name_the_node_declares_is_the_hooks_failur
     ).problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        ("d",),
+        ("nodes", "d"),
         "added_input_exists",
     )
 
@@ -2358,18 +2373,18 @@ def test_a_wrong_source_on_a_subgraph_node_is_unknown_output_or_unknown_input_on
         record(
             {"text": {"constant": "a"}}, {"text": {"sources": [{"node": "e", "output": "nope"}]}}
         )
-    ) == [("unknown_output", ("u", "text"))]
+    ) == [("unknown_output", ("nodes", "u", "inputs", "text"))]
     assert found(
         record(
             {"text": {"constant": "a"}}, {"text": {"sources": [{"node": "e", "output": "tail"}]}}
         )
-    ) == [("unknown_output", ("u", "text"))]
+    ) == [("unknown_output", ("nodes", "u", "inputs", "text"))]
     assert found(
         record(
             {"text": {"constant": "a"}, "tail": {"sources": [{"node": "u", "output": "result"}]}},
             {"text": {"constant": "a"}},
         )
-    ) == [("unknown_input", ("e", "tail"))]
+    ) == [("unknown_input", ("nodes", "e", "inputs", "tail"))]
 
 
 @pytest.mark.parametrize(
@@ -2412,7 +2427,7 @@ def test_an_outer_edge_cannot_read_an_inner_node_by_its_node_path():
     [problem] = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "invalid_record",
-        ("record", "nodes", "u", "inputs", "text", "sources", 0, "node"),
+        ("nodes", "u", "inputs", "text", "sources", 0, "node"),
         "not_a_name",
     )
 
@@ -2432,7 +2447,7 @@ def test_an_edge_from_a_missing_node_into_a_subgraph_node_is_a_problem_at_the_in
     ).problems
     assert (problem.type, problem.loc, problem.ctx["missing"]) == (
         "edge_names_missing_node",
-        ("e", "text"),
+        ("nodes", "e", "inputs", "text"),
         "ghost",
     )
     assert (problem.ctx["source"], problem.ctx["target"]) == ("ghost.result", "e.text")
@@ -2456,7 +2471,7 @@ def test_an_inner_input_a_hook_reads_is_not_offered_so_a_constant_for_it_on_the_
         },
         OUTSIDE,
     ).problems
-    assert (problem.type, problem.loc) == ("unknown_input", ("p", "mode"))
+    assert (problem.type, problem.loc) == ("unknown_input", ("nodes", "p", "inputs", "mode"))
 
 
 def test_a_subgraph_nodes_inputs_are_given_by_the_graph_inputs_the_outer_record_names():
@@ -2690,7 +2705,7 @@ def test_a_series_wired_into_a_list_input_says_to_declare_the_input_a_series_and
     (problem,) = Graph.compile(make_graph(words, glue), registry_of(words, glue)).problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "type_mismatch_series_into_list",
-        ("glue", "parts"),
+        ("nodes", "glue", "inputs", "parts"),
         {
             "node_id": "glue",
             "input": "parts",

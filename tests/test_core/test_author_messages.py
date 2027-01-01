@@ -109,7 +109,10 @@ def problem(nodes: dict[str, str], edges: list[tuple[str, str]]):
 
 def test_a_whole_table_into_an_input_of_one_value_says_to_make_a_series():
     found = problem({"read": "contacts", "send": "send"}, [("read.result", "send.to")])
-    assert (found.type, found.loc) == ("type_mismatch_whole_table_or_list", ("send", "to"))
+    assert (found.type, found.loc) == (
+        "type_mismatch_whole_table_or_list",
+        ("nodes", "send", "inputs", "to"),
+    )
     assert found.ctx == {
         "node_id": "send",
         "input": "to",
@@ -135,7 +138,7 @@ def test_a_whole_table_or_list_into_an_input_of_one_value_says_to_make_a_series(
     found = problem({source: source, "send": "send"}, [(f"{source}.result", "send.to")])
     assert (found.type, found.loc, found.ctx["kind"]) == (
         "type_mismatch_whole_table_or_list",
-        ("send", "to"),
+        ("nodes", "send", "inputs", "to"),
         kind,
     )
     assert found.msg.startswith(
@@ -152,7 +155,7 @@ def test_a_field_named_on_a_whole_table_is_no_output_and_says_to_make_a_series()
     found = problem({"read": "contacts", "send": "send"}, [("read.result.email", "send.to")])
     assert (found.type, found.loc) == (
         "unknown_output_field_of_whole_table_or_list",
-        ("send", "to"),
+        ("nodes", "send", "inputs", "to"),
     )
     assert found.ctx == {
         "node_id": "send",
@@ -199,7 +202,10 @@ def test_a_field_of_a_record_of_unknown_columns_is_any_value_read_when_it_arrive
 
 def test_a_table_without_a_column_the_input_names_says_which():
     found = problem({"read": "contacts", "report": "report"}, [("read.result", "report.table")])
-    assert (found.type, found.loc) == ("type_mismatch_missing_column", ("report", "table"))
+    assert (found.type, found.loc) == (
+        "type_mismatch_missing_column",
+        ("nodes", "report", "inputs", "table"),
+    )
     assert found.ctx == {
         "node_id": "report",
         "input": "table",
@@ -250,7 +256,7 @@ def test_two_series_that_do_not_nest_are_refused_and_the_message_says_how_to_pai
         {"docs": "documents", "list": "questions", "ask": "ask"},
         [("list.result", "ask.question"), ("docs.result", "ask.document")],
     )
-    assert (found.type, found.loc) == ("series_not_nested", ("ask",))
+    assert (found.type, found.loc) == ("series_not_nested", ("nodes", "ask"))
     assert found.ctx == {
         "node_id": "ask",
         "series": ["list.result", "docs.result"],

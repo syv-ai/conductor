@@ -545,7 +545,7 @@ def test_an_edge_reads_a_subgraph_output_by_its_declared_name():
     graph = compile_graph({"e": "columns-inner", "u": "upper"}, [("e.a", "u.text")])
     assert graph.is_runnable and list(graph.outputs) == ["result"]
     assert problems(compile_graph({"e": "shout-inner", "u": "upper"}, [("e.ex", "u.text")])) == [
-        ("unknown_output", ("u", "text"))
+        ("unknown_output", ("nodes", "u", "inputs", "text"))
     ]
 
 
@@ -559,18 +559,20 @@ def test_an_unwired_required_input_of_a_subgraph_node_is_a_problem_as_on_any_nod
         },
         "outputs": {"e": {"node": "e", "output": "result"}, "x": {"node": "x", "output": "result"}},
     }
-    assert problems(Graph.compile(record, REGISTRY)) == [("input_has_no_value", ("e", "text"))]
+    assert problems(Graph.compile(record, REGISTRY)) == [
+        ("input_has_no_value", ("nodes", "e", "inputs", "text"))
+    ]
 
 
 def test_an_inner_input_a_hook_reads_is_set_inside_and_not_offered():
     assert list(compile_graph({"e": "columns-inner"}).inputs) == ["text"]
     with_constant = compile_graph({"e": "columns-inner"}, constants={"e.names": "a,b"})
-    assert problems(with_constant) == [("unknown_input", ("e", "names"))]
+    assert problems(with_constant) == [("unknown_input", ("nodes", "e", "inputs", "names"))]
 
 
 def test_a_node_that_uses_a_broken_subgraph_has_one_problem_and_no_ports():
     graph = inside_a_loop_with_problems("broken-inner")
-    assert problems(graph) == [("subgraph_has_problems", ("e",))]
+    assert problems(graph) == [("subgraph_has_problems", ("nodes", "e"))]
     described = graph.describe().nodes["e"]
     assert not described.found and described.problems == graph.problems
     assert described.inputs == [] and described.outputs == []
@@ -583,8 +585,16 @@ def inside_a_loop_with_problems(inner: str):
 def test_a_subgraph_that_contains_itself_is_refused_at_each_node_that_uses_it():
     graph = Graph.compile({"nodes": {"e": {"node": "self-a"}, "f": {"node": "self-b"}}}, REGISTRY)
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
-        ("subgraph_contains_itself", ("e",), {"node": "self-a", "version": 1, "through": "x"}),
-        ("subgraph_contains_itself", ("f",), {"node": "self-b", "version": 1, "through": "y"}),
+        (
+            "subgraph_contains_itself",
+            ("nodes", "e"),
+            {"node_id": "e", "node": "self-a", "version": 1, "through": "x"},
+        ),
+        (
+            "subgraph_contains_itself",
+            ("nodes", "f"),
+            {"node_id": "f", "node": "self-b", "version": 1, "through": "y"},
+        ),
     ]
 
 
@@ -666,7 +676,7 @@ def test_subgraphs_that_all_contain_each_other_give_one_problem_for_each_node_th
     calls.clear()
     graph = Graph.compile(make_graph(registry["g0"]), registry)
 
-    assert problems(graph) == [("subgraph_contains_itself", ("g0",))] and calls == []
+    assert problems(graph) == [("subgraph_contains_itself", ("nodes", "g0"))] and calls == []
 
 
 def _broken(*levels: Mapping[str, Mapping[str, str]]) -> NodeRegistry[None]:
@@ -684,16 +694,25 @@ def test_a_broken_subgraphs_problems_are_in_its_own_graph_and_one_is_on_each_nod
     )
     graph = _a_and_b(registry, "both", "broken")
 
-    assert problems(graph) == [("subgraph_has_problems", ("a",)), ("subgraph_has_problems", ("b",))]
+    assert problems(graph) == [
+        ("subgraph_has_problems", ("nodes", "a")),
+        ("subgraph_has_problems", ("nodes", "b")),
+    ]
     assert [(p.ctx["node"], p.ctx["version"], p.ctx["count"]) for p in graph.problems] == [
         ("both", 1, 2),
         ("broken", 1, 2),
     ]
-    assert [p.loc for p in graph.describe().nodes["b"].problems] == [("b",)]
+    assert [p.loc for p in graph.describe().nodes["b"].problems] == [("nodes", "b")]
     assert {name: problems(_own_graph(registry, name)) for name in ("both", "left", "broken")} == {
-        "both": [("subgraph_has_problems", ("l",)), ("subgraph_has_problems", ("r",))],
-        "left": [("subgraph_has_problems", ("x",)), ("subgraph_has_problems", ("y",))],
-        "broken": [("unknown_node", ("gone",)), ("unknown_node", ("lost",))],
+        "both": [
+            ("subgraph_has_problems", ("nodes", "l")),
+            ("subgraph_has_problems", ("nodes", "r")),
+        ],
+        "left": [
+            ("subgraph_has_problems", ("nodes", "x")),
+            ("subgraph_has_problems", ("nodes", "y")),
+        ],
+        "broken": [("unknown_node", ("nodes", "gone")), ("unknown_node", ("nodes", "lost"))],
     }
 
 
@@ -724,15 +743,15 @@ def test_what_is_wrong_beside_a_broken_subgraph_is_still_told():
         _broken(),
     )
     assert sorted(problems(graph)) == [
-        ("input_has_no_value", ("unfed", "text")),
-        ("subgraph_has_problems", ("e",)),
-        ("subgraph_has_problems", ("off",)),
+        ("input_has_no_value", ("nodes", "unfed", "inputs", "text")),
+        ("subgraph_has_problems", ("nodes", "e")),
+        ("subgraph_has_problems", ("nodes", "off")),
     ]
 
 
 def test_an_input_of_a_subgraph_node_with_no_value_is_on_the_node():
     graph = Graph.compile({"nodes": {"e": {"node": "s"}}}, _nested([{"s": {"in": "upper"}}], upper))
-    assert problems(graph) == [("input_has_no_value", ("e", "text"))]
+    assert problems(graph) == [("input_has_no_value", ("nodes", "e", "inputs", "text"))]
 
 
 def _run_the_line_in(message: str, registry: NodeRegistry[None]) -> list[Problem]:
@@ -753,7 +772,7 @@ def test_the_line_in_the_message_lists_the_problems_of_the_subgraph(subgraph_id:
     (problem,) = refused.value.problems
     assert problem.ctx["node"] == subgraph_id
     assert [(p.type, p.loc) for p in _run_the_line_in(problem.msg, registry)] == [
-        ("unknown_node", ("gone",))
+        ("unknown_node", ("nodes", "gone"))
     ]
     assert PROBLEMS.words(problem) == problem.msg
 
@@ -765,9 +784,9 @@ def test_the_line_in_the_message_leads_through_the_levels_to_the_problem():
     (last,) = _run_the_line_in(second.msg, registry)
 
     assert [(p.type, p.loc) for p in (first, second, last)] == [
-        ("subgraph_has_problems", ("outer",)),
-        ("subgraph_has_problems", ("in",)),
-        ("unknown_node", ("gone",)),
+        ("subgraph_has_problems", ("nodes", "outer")),
+        ("subgraph_has_problems", ("nodes", "in")),
+        ("unknown_node", ("nodes", "gone")),
     ]
 
 
@@ -875,8 +894,8 @@ def test_what_a_circle_s_problem_says_is_true_of_each_subgraph_and_mending_it_en
 def test_a_subgraph_between_two_circles_is_on_neither():
     registry = _nested([CIRCLES["two-circles-with-one-between"]], upper)
     assert problems(_a_and_b(registry, "p", "between")) == [
-        ("subgraph_contains_itself", ("a",)),
-        ("subgraph_has_problems", ("b",)),
+        ("subgraph_contains_itself", ("nodes", "a")),
+        ("subgraph_has_problems", ("nodes", "b")),
     ]
 
 
@@ -901,9 +920,9 @@ def test_a_graph_nested_too_deep_is_a_problem_on_the_node_that_adds_one_too_many
     graph, registry = _chain(subgraphs)
 
     outermost = "subgraphs_nested_too_deep" if subgraphs == 51 else "subgraph_has_problems"
-    assert problems(graph) == [(outermost, (f"s{subgraphs}",))]
+    assert problems(graph) == [(outermost, ("nodes", f"s{subgraphs}"))]
     (problem,) = Graph.compile(make_graph(registry["s51"]), registry).problems
-    assert (problem.type, problem.loc) == ("subgraphs_nested_too_deep", ("s51",))
+    assert (problem.type, problem.loc) == ("subgraphs_nested_too_deep", ("nodes", "s51"))
     assert problem.ctx["node"] == "s51" and problem.ctx["limit"] == 50
     assert len(graph.describe().nodes) == 1
     assert Graph.compile(make_graph(registry["s50"]), registry).problems == []
@@ -915,7 +934,7 @@ def test_a_long_circle_of_subgraphs_is_a_problem_and_never_raises():
     registry = _nested([{name: {"on": after} for name, after in zip(names, following)}])
 
     graph = Graph.compile(make_graph(registry["c0"]), registry)
-    assert problems(graph) == [("subgraph_contains_itself", ("c0",))]
+    assert problems(graph) == [("subgraph_contains_itself", ("nodes", "c0"))]
 
 
 def test_everything_a_graph_at_the_limit_is_asked_works_from_a_call_deep_already():
@@ -1012,7 +1031,7 @@ def test_a_subgraph_that_contains_its_own_version_is_still_refused():
     )
     loud_v2 = subgraph("loud", looping, title="Loud", description="For a test.", replaces=loud_v1)
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
-    assert problems(graph) == [("subgraph_contains_itself", ("loud",))]
+    assert problems(graph) == [("subgraph_contains_itself", ("nodes", "loud"))]
 
 
 def test_a_circle_is_told_with_the_version_used_and_the_first_node_by_id_that_leads_back():
@@ -1024,7 +1043,7 @@ def test_a_circle_is_told_with_the_version_used_and_the_first_node_by_id_that_le
     (problem,) = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2)).problems
 
     assert problem.type == "subgraph_contains_itself"
-    assert problem.ctx == {"node": "loud", "version": 2, "through": "a"}
+    assert problem.ctx == {"node_id": "loud", "node": "loud", "version": 2, "through": "a"}
 
 
 @pytest.mark.parametrize(
@@ -1148,7 +1167,7 @@ def test_a_branch_inside_a_subgraph_is_not_a_branch_of_the_subgraph_node():
     joined = compile_graph(
         {"e": subgraph_of("decide"), "j": "exclaim"}, [("e.short", "j.text"), ("e.long", "j.text")]
     )
-    assert problems(joined) == [("several_edges_into_one_input", ("j", "text"))]
+    assert problems(joined) == [("several_edges_into_one_input", ("nodes", "j", "inputs", "text"))]
     one = compile_graph({"e": subgraph_of("decide"), "j": "exclaim"}, [("e.long", "j.text")])
     assert one.run_sync({"text": "ab"}).results["j"] == {
         "result": None
@@ -1175,7 +1194,7 @@ def test_two_outputs_on_different_branches_inside_a_subgraph_are_merged_inside_i
             ("j.result", "n.items"),
         ],
     )
-    assert problems(inside) == [("several_edges_into_one_input", ("j", "text"))]
+    assert problems(inside) == [("several_edges_into_one_input", ("nodes", "j", "inputs", "text"))]
     assert problems(one_graph) == []
     ran_flat = one_graph.run_sync({"text": "ab long cd"})
     assert ran_flat.results["j"] == {"result": ["ab!!", "LONG!", "cd!!"]}
@@ -1198,7 +1217,7 @@ def test_two_collected_branches_of_a_loop_inside_a_subgraph_cannot_share_one_inp
     assert (
         problems(inside)
         == problems(one_graph)
-        == [("several_edges_into_one_input", ("g", "value"))]
+        == [("several_edges_into_one_input", ("nodes", "g", "inputs", "value"))]
     )
 
 
@@ -1214,7 +1233,11 @@ def test_two_lists_collected_from_different_branches_inside_a_subgraph_are_refus
     )
     # a word is short or long, so each list leaves some words out. p takes one item of each, but no word is in both.
     # The compiler follows each output of the subgraph node to the branch it needs inside.
-    assert problems(inside) == problems(one_graph) == [("series_from_different_branches", ("p",))]
+    assert (
+        problems(inside)
+        == problems(one_graph)
+        == [("series_from_different_branches", ("nodes", "p"))]
+    )
 
 
 def subgraph_of(node_id: str) -> str:
@@ -1547,7 +1570,7 @@ def test_a_waiting_subgraph_inside_a_loop_is_half_answered_in_another_process_an
     ]  # an inner node is saved as any node is, under its node path
 
 
-def test_a_wrong_answer_inside_a_subgraph_is_refused_by_its_node_path():
+def test_a_wrong_answer_inside_a_subgraph_is_refused_at_the_id_it_was_given_for():
     graph = inside_a_loop("asking-inner")
     run = graph.run_sync({"text": "ab cd"})
     first, second = (w.id for w in run.waiting)
@@ -1556,17 +1579,17 @@ def test_a_wrong_answer_inside_a_subgraph_is_refused_by_its_node_path():
             {"e@5/q": "x", "e@1/q~00000000": "y", "e@0/up": "z", "e@x/q": "w", "e@1/q@x": "v"}
         )
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("not_waiting", ("e", 5, "q")),
-        ("answer_stale", ("e", 1, "q")),
-        ("not_waiting", ("e", 0, "up")),
-        ("not_waiting", ("e",)),
-        ("not_waiting", ("e", 1, "q")),  # an id is read up to the index that is not a number
+        ("not_waiting", ("answers", "e@5/q")),
+        ("answer_stale", ("answers", "e@1/q~00000000")),
+        ("not_waiting", ("answers", "e@0/up")),
+        ("not_waiting", ("answers", "e@x/q")),
+        ("not_waiting", ("answers", "e@1/q@x")),
     ]
     assert refused.value.problems[1].ctx["current"] == second
     with pytest.raises(InvalidCallError) as twice:
         run.with_answers({first: "a", "e@0/q": "b"})
     assert [(p.type, p.loc) for p in twice.value.problems] == [
-        ("answer_given_twice", ("e", 0, "q"))
+        ("answer_given_twice", ("answers", "e@0/q"))
     ]
     assert run.with_answers("e@1/q", "by place").resume_sync().results["e"]["result"] == [
         None,
@@ -1574,23 +1597,25 @@ def test_a_wrong_answer_inside_a_subgraph_is_refused_by_its_node_path():
     ]
     with pytest.raises(InvalidCallError) as misplaced:
         run.with_answers("e/q@1", "an index after the node outside whose loop it is")
-    assert [(p.type, p.loc) for p in misplaced.value.problems] == [("not_waiting", ("e", "q", 1))]
+    assert [(p.type, p.loc) for p in misplaced.value.problems] == [
+        ("not_waiting", ("answers", "e/q@1"))
+    ]
 
 
 @pytest.mark.parametrize(
-    ("waiting_id", "loc"),
+    "waiting_id",
     [
-        ("", ()),
-        ("~00000000", ()),
-        ("/q", ()),
-        ("e@0//q", ("e", 0)),
-        ("e@0/q/", ("e", 0, "q")),
-        ("e@0/q.x", ("e", 0)),
-        ("e@01/q", ("e",)),
-        ("e@+1/q", ("e",)),
-        ("e@ 1/q", ("e",)),
-        ("e@1_0/q", ("e",)),
-        ("e@١/q", ("e",)),
+        "",
+        "~00000000",
+        "/q",
+        "e@0//q",
+        "e@0/q/",
+        "e@0/q.x",
+        "e@01/q",
+        "e@+1/q",
+        "e@ 1/q",
+        "e@1_0/q",
+        "e@١/q",
     ],
     ids=[
         "empty",
@@ -1606,15 +1631,16 @@ def test_a_wrong_answer_inside_a_subgraph_is_refused_by_its_node_path():
         "an-index-in-another-script",
     ],
 )
-def test_a_waiting_id_is_read_only_up_to_a_node_id_or_an_item_index_the_run_would_not_write(
-    waiting_id: str, loc: tuple[str | int, ...]
+def test_a_waiting_id_with_a_node_id_or_an_item_index_the_run_would_not_write_names_no_call(
+    waiting_id: str,
 ):
-    """A node id is a name, so a waiting id is read up to the first one that isn't, as up to a wrong index. An index
-    Python's ``int`` reads, but that the run would write otherwise, names no item."""
+    """A node id is a name. An index Python's ``int`` reads, but that the run would write otherwise, names no item."""
     run = inside_a_loop("asking-inner").run_sync({"text": "ab cd"})
     with pytest.raises(InvalidCallError) as refused:
         run.with_answers(waiting_id, "x")
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("not_waiting", loc)]
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("not_waiting", ("answers", waiting_id))
+    ]
 
 
 # -- policy: an inner node is called, retried, timed out and cancelled as in one graph -------------
@@ -1800,7 +1826,7 @@ def test_a_subgraph_inside_a_subgraph_is_addressed_by_its_node_path():
     )
     with pytest.raises(InvalidCallError) as refused:
         run.with_answers("e@1/in/q~00000000", "x")
-    assert refused.value.problems[0].loc == ("e", 1, "in", "q")
+    assert refused.value.problems[0].loc == ("answers", "e@1/in/q~00000000")
     done = (
         Run.from_json(run.with_answers({ids[1]: "two"}).resume_sync().to_json(), graph)
         .with_answers(ids[0], "one")
@@ -2014,7 +2040,7 @@ def test_forget_refuses_a_path_that_names_no_node(path):
     with pytest.raises(InvalidCallError) as refused:
         run.with_inputs(forget=["e/in/up", path])
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("node_not_in_graph", ("forget", path))
+        ("node_not_in_graph", ("forget", 1))
     ]
 
 

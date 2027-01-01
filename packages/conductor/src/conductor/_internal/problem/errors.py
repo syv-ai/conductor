@@ -566,15 +566,14 @@ class NodeDeclarationError(ConductorError, TypeError):
     fix it, in code, so it is an exception rather than one of a graph's problems. Its type, like ``input_without_type``, is
     ``error.problems[0].type``, and it stays the same between versions.
 
-    The problem's ``loc`` says where the fault is, as a graph problem's does: ``("fetch",)`` for the node, and
-    ``("fetch", "url")`` for one of its inputs or outputs. It is ``()`` for a fault that is about no one node, such as
+    The problem's ``loc`` says where the fault is: ``("fetch",)`` for the node, and ``("fetch", "url")`` for one of its
+    inputs or outputs. It is ``()`` for a fault that is about no one node, such as
     a ``@host_type`` or two registries that disagree. The error's text is the ``loc``, written as a place is, with
     the node's version after its id, like ``fetch (version 2).url``, and then the message. So two versions of one node
     read apart.
 
-    ``loc[0]`` is the node definition's id, such as ``"upper"``, where a graph problem's is a node's id in the graph
-    record. The version is in the text only: ``loc`` is the place, as a graph problem's is. The text doesn't name the
-    function; the traceback's decorator line shows it.
+    ``loc[0]`` is the node definition's id, such as ``"upper"``. The version is in the text only. The text doesn't name
+    the function; the traceback's decorator line shows it.
 
     Attributes:
         problems: One problem, whose ``type`` is like ``input_without_type`` above. Every type is in
@@ -598,7 +597,7 @@ class NodeDeclarationError(ConductorError, TypeError):
         located = problem.model_copy(update={"loc": (*place, *problem.loc)})
         text = located.msg
         if located.loc:
-            # a declaration's loc is a node's id, then maybe one of its ports, as a graph problem names a place
+            # a declaration's loc is a node's id, then maybe one of its ports
             node, *inside = located.loc
             named = str(node) if version is None else f"{node} (version {version})"
             text = f"{place_text((named,), *map(str, inside))}: {located.msg}"
@@ -689,6 +688,8 @@ class InvalidCallError(ValidationError, ConductorError):
                 f"{len(problems)} problem(s):",
                 *(
                     f"  {_loc_text(problem)} — {problem.type}: {problem.msg}"
+                    if problem.loc
+                    else f"  {problem.type}: {problem.msg}"
                     for problem in problems
                 ),
             ]

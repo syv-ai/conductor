@@ -233,8 +233,7 @@ def test_a_title_stands_for_the_name_in_the_sentence_and_never_in_its_reason() -
     kinds = {kind.type: kind for kind in PROBLEMS}
     worded = PROBLEMS.with_sentences(errors={"added_input_exists": "'{name}' findes i forvejen"})
     problem = kinds["invalid_value"](
-        "a",
-        "text",
+        input="text",
         reason="taken",
         errors=[{"type": "added_input_exists", "loc": [], "msg": "taken", "ctx": {"name": "b"}}],
     )
@@ -307,7 +306,7 @@ def test_the_words_for_value_error_stand_for_a_types_own_check_with_none_of_its_
         ),
         ({"zzzz": "x"}, {}, "'zzzz' is the type of no problem in this catalogue"),
         ({"missing_input": "{nam}"}, {}, r"has \{nam\}, and the ctx of 'missing_input' has name"),
-        ({"cycle": "{node}"}, {}, r"has \{node\}, and the ctx of 'cycle' has no keys"),
+        ({"cycle": "{node}"}, {}, r"has \{node\}, and the ctx of 'cycle' has node_id"),
         ({"missing_input": "{name!r}"}, {}, "a brace that is no field"),
         ({"missing_input": "{}"}, {}, "a brace that is no field"),
         ({}, {"greater_than_equal": "{gt}"}, r"has \{gt\}, and the ctx of .* has ge, column"),
@@ -429,7 +428,9 @@ _COLUMN_FAULTS = [
     "form", [lambda row: [row], lambda row: pl.DataFrame([row])], ids=["rows", "frame"]
 )
 @pytest.mark.parametrize(
-    ("row", "said"), _COLUMN_FAULTS, ids=["a limit", "a host's type", "a ValueError", "no column"]
+    ("row", "said"),
+    _COLUMN_FAULTS,
+    ids=["a limit", "a host's type", "a ValueError", "no column"],
 )
 def test_an_error_in_a_callers_table_names_its_column(
     form: Any, row: dict[str, Any], said: str
@@ -441,7 +442,9 @@ def test_an_error_in_a_callers_table_names_its_column(
 
 
 @pytest.mark.parametrize(
-    ("row", "said"), _COLUMN_FAULTS, ids=["a limit", "a host's type", "a ValueError", "no column"]
+    ("row", "said"),
+    _COLUMN_FAULTS,
+    ids=["a limit", "a host's type", "a ValueError", "no column"],
 )
 def test_an_error_in_a_constant_or_an_answers_table_names_its_column(
     row: dict[str, Any], said: str

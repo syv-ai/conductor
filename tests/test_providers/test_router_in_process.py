@@ -147,7 +147,7 @@ async def test_again_by_another_user_who_may_see_the_run_is_checked_on_that_user
 async def test_a_previous_run_whose_saved_form_conductor_refuses_is_refused_with_conductors_own_problems() -> (
     None
 ):
-    """A run named as ``previous`` is refused as ``Run.from_json`` refuses the same saved run: code, loc and ctx."""
+    """A run named as ``previous`` is refused as ``Run.from_json`` refuses the same saved run, at ``previous``."""
     full, _, graph = _doubling()
     store = MemoryStore()
 
@@ -165,12 +165,13 @@ async def test_a_previous_run_whose_saved_form_conductor_refuses_is_refused_with
         Run.from_json(json.dumps(edited), Graph.compile(graph, full))
     assert answer.status_code == 422
     assert answer.json()["detail"] == [
-        problem.model_dump(mode="json") for problem in in_python.value.problems
+        problem.model_dump(mode="json") | {"loc": ["body", "previous", *problem.loc]}
+        for problem in in_python.value.problems
     ]
     (problem,) = answer.json()["detail"]
     assert (problem["type"], problem["loc"], problem["ctx"]["where"]) == (
         "saved_run_unreadable",
-        ["saved_run"],
+        ["body", "previous", "saved_run"],
         "outcomes.d.outputs.result.0",
     )
     assert list(store.rows) == [first]
@@ -471,7 +472,7 @@ async def test_a_resume_takes_an_item_limit_or_null_for_none_and_refuses_any_oth
         ] == [
             (
                 "invalid_limit",
-                ["max_items"],
+                ["body", "max_items"],
                 {
                     "limit": "max_items",
                     "expected": "int >= 1",
@@ -545,7 +546,7 @@ async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at
             (b'{"reason": 3}', "string_type", ["body", "reason"]),
             (b'{"reason": ["x"]}', "string_type", ["body", "reason"]),
             # text, but none JSON can write: the worker refuses it
-            (b'{"reason": "\\ud800"}', "invalid_argument", ["reason"]),
+            (b'{"reason": "\\ud800"}', "invalid_argument", ["body", "reason"]),
         ):
             run_id = await held()
             answer = await client.post(f"/runs/{run_id}/cancel", content=body, headers=as_json)
@@ -813,7 +814,9 @@ async def test_a_hosts_own_routes_on_the_route_class_refuse_as_the_routers_do() 
             assert (await client.get(path)).status_code == 200, path
             hidden = await client.get(path, headers={"x-user": "bo"})
             assert hidden.status_code == 404, path
-            assert [problem["type"] for problem in hidden.json()["detail"]] == ["no_such_run"]
+            assert [(problem["type"], problem["loc"]) for problem in hidden.json()["detail"]] == [
+                ("no_such_run", ["path", "run_id"])
+            ]
         refused = await client.get(f"/mine/{run_id}/counted", headers={"count": "secret-123"})
         assert refused.status_code == 422
         assert "secret-123" not in refused.text
@@ -1091,7 +1094,7 @@ async def test_a_graph_that_writes_one_node_id_twice_is_refused_by_every_route_t
             (problem["type"], problem["ctx"]["errors"][0]["type"])
             for problem in answer.json()["detail"]
         ] == [("invalid_record", "repeated_key")]
-        assert all(problem["loc"][0] == "record" for problem in answer.json()["detail"])
+        assert [problem["loc"][0] for problem in answer.json()["detail"]] == ["body"]
     assert store.rows == {}
 
 
@@ -1139,7 +1142,7 @@ async def test_a_run_of_a_graph_record_of_the_wrong_shape_is_refused_with_conduc
     assert [(problem["type"], problem["ctx"]["errors"][0]["type"]) for problem in detail] == [
         ("invalid_record", error)
     ]
-    assert all(problem["loc"][0] == "record" for problem in detail)
+    assert [problem["loc"] for problem in detail] == [["body", "graph", "nodes", "review", "node"]]
     assert store.rows == {}
 
 
@@ -1285,8 +1288,7 @@ async def test_a_request_fastapi_refuses_is_answered_without_quoting_what_it_sen
 
 async def test_text_that_isnt_json_is_refused_as_conductor_refuses_a_record() -> None:
     """Conductor's refusal is also pydantic's ``ValidationError``, so a body's reader that turns pydantic's errors
-    into FastAPI's would answer it at ``("body", "record")``, with each message in its ``ctx``. It is answered as
-    conductor's problem instead, at ``("record",)``."""
+    into FastAPI's would answer it with each message in its ``ctx``. It is answered as conductor's problem instead."""
     registry, _, _ = _uploads()
     as_json = {"content-type": "application/json"}
 
@@ -1303,7 +1305,7 @@ async def test_text_that_isnt_json_is_refused_as_conductor_refuses_a_record() ->
                     "msg" in problem["ctx"],
                 )
                 for problem in refused.json()["detail"]
-            ] == [("invalid_record", ["record"], "json_invalid", False)], path
+            ] == [("invalid_record", ["body"], "json_invalid", False)], path
 
 
 async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_filter_hides_is_a_404() -> (
@@ -1332,7 +1334,7 @@ async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_fil
         assert (
             refused.status_code,
             [(problem["type"], problem["loc"]) for problem in refused.json()["detail"]],
-        ) == (404, [("no_such_run", ["previous"])])
+        ) == (404, [("no_such_run", ["body", "previous"])])
     assert ended.outputs == {"result": ["a", "b", "c"]}
     assert calls.count("review") == 3  # two for the first run, one for the file the second added
 
@@ -1466,7 +1468,7 @@ async def test_answers_and_again_refuse_a_bare_body_and_anything_but_their_own_k
 
     assert (unknown.status_code, [(p["type"], p["loc"]) for p in unknown.json()["detail"]]) == (
         422,
-        [("node_not_in_graph", ["forget", "nope"])],
+        [("node_not_in_graph", ["body", "forget", 0])],
     )
 
 
@@ -1521,7 +1523,7 @@ async def test_again_forgets_one_node_inside_a_subgraph_by_its_path() -> None:
         assert calls == ["fetch"]
         unknown = await client.post(f"/runs/{run_id}/again", json={"forget": ["pages/gone"]})
         assert [(p["type"], p["loc"]) for p in unknown.json()["detail"]] == [
-            ("node_not_in_graph", ["forget", "pages/gone"])
+            ("node_not_in_graph", ["body", "forget", 0])
         ]
 
 

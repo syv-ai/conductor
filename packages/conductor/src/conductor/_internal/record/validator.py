@@ -3,7 +3,7 @@
 A host hands conductor a record as JSON text, as plain data or as a ``GraphRecord``. ``RecordValidator`` checks
 that it has a record's shape and returns a ``GraphRecord``. Say a host compiles the text
 ``'{"nodes": {"shout": {}}}'``. The node doesn't say which node it uses, so the record is refused with one
-``invalid_record`` problem at ``("record", "nodes", "shout", "node")``.
+``invalid_record`` problem at ``("nodes", "shout", "node")``.
 
 ``WrittenValuesValidator`` checks the Python values that ``make_graph`` and ``registry.upgrade`` write into a
 record, and converts them to JSON, as a caller's value for an ``Any`` input is. A date becomes its ISO text. A set
@@ -70,7 +70,7 @@ def read_json(text: str | bytes) -> JsonValue:
     ``body = read_json(await request.body())``, and hand the data on to ``Graph.compile``.
 
     Raises:
-        InvalidCallError: One ``invalid_record`` problem at ``("record",)``. Its ``ctx.errors`` has ``json_invalid``
+        InvalidCallError: One ``invalid_record`` problem with an empty ``loc``. Its ``ctx.errors`` has ``json_invalid``
             if the text isn't JSON (bytes that aren't UTF-8 included), or ``repeated_key`` if a key is written twice.
     """
     try:
@@ -99,7 +99,6 @@ def refused_record(
     """
     error = shape_error(fault)
     return kind(
-        "record",
         *where,
         where=".".join(map(str, where)) or "record",
         reason=error["msg"],
@@ -121,7 +120,7 @@ class RecordValidator(Validator[GivenRecord, GraphRecord]):
 
     Raises (when called):
         InvalidCallError: One problem per fault, ``invalid_record`` or the ``kind`` given, each at
-            ``("record", *where)``. The faults include text that isn't JSON, a key written twice, a key
+            its path in the record. The faults include text that isn't JSON, a key written twice, a key
             a record doesn't have, an id that isn't a name, and an input given more than one kind of entry.
     """
 
@@ -159,7 +158,7 @@ class WrittenValuesValidator(Validator[Mapping[str, Any], dict[str, JsonValue]])
     by its own class's schema. The input's type reads it when the graph is compiled.
 
     Raises (when called):
-        InvalidCallError: One ``invalid_value`` problem at ``(node_id, input)`` for each value that can't be written
+        InvalidCallError: One ``invalid_value`` problem at the node's input for each value that can't be written
             as JSON (``no_json_form``), a frame among them, that has a set in it (``set_has_no_order``), or that
             holds a number that isn't finite (``finite_number``).
     """
@@ -185,7 +184,14 @@ class WrittenValuesValidator(Validator[Mapping[str, Any], dict[str, JsonValue]])
                 written[name] = plain_json(read_as_output(UNTYPED, value))
             except ValidationError as error:
                 problems.append(
-                    compile_problems.invalid_value(self._node_id, name, **UNTYPED.refusal(error))
+                    compile_problems.invalid_value(
+                        "nodes",
+                        self._node_id,
+                        "inputs",
+                        name,
+                        input=name,
+                        **UNTYPED.refusal(error),
+                    )
                 )
         if problems:
             raise InvalidCallError(problems)

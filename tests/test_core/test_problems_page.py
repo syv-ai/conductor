@@ -121,18 +121,19 @@ _OF_A_GRAPH = [
 
 
 @pytest.mark.parametrize("kind", _OF_A_GRAPH, ids=[kind.type for kind in _OF_A_GRAPH])
-def test_a_graphs_problem_that_names_an_input_or_an_output_has_it_and_its_node_in_ctx(
+def test_a_graphs_problem_that_names_the_input_it_is_at_has_it_in_ctx(
     kind: ProblemKind[...], monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """A host finds the port a message names under one set of keys, whatever the kind, with no text to split."""
     monkeypatch.chdir(tmp_path)
     for problem in run_problem_example(kind.type).made:
-        if len(problem.loc) != 2 or not re.search(
-            rf"['.]{re.escape(str(problem.loc[1]))}'", problem.msg
-        ):
-            continue
-        ports = [problem.ctx.get(key) for key in ("input", "output", "parameter")]
-        assert problem.ctx["node_id"] == problem.loc[0] and problem.loc[1] in ports
+        match problem.loc:
+            case ("nodes", _, "inputs", port) if re.search(
+                rf"['.]{re.escape(str(port))}'", problem.msg
+            ):
+                assert problem.ctx["input"] == port
+            case _:
+                pass
 
 
 @pytest.mark.parametrize(
@@ -151,7 +152,7 @@ def test_a_graphs_problem_that_names_an_input_or_an_output_has_it_and_its_node_i
         ),
         Problem(
             type="invalid_record",
-            loc=("record", "nodes", "a"),
+            loc=("nodes", "a"),
             msg="This isn't a valid graph record. At 'nodes.a': It is given twice. Fix make_graph's arguments.",
             ctx={
                 "where": "nodes.a",

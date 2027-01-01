@@ -618,14 +618,14 @@ def test_a_node_the_run_context_does_not_fit_is_shown_at_compile_and_its_run_is_
         async with _workers(served, count=1) as (a,):
             compiled = (await a.client.post("/compile", json=_graph({"needs_missing": {}}))).json()
             assert [(p["type"], p["loc"]) for p in compiled["problems"]] == [
-                ("context_does_not_fit", ["needs_missing", "value"])
+                ("context_does_not_fit", ["nodes", "needs_missing"])
             ]
             created = await a.client.post(
                 "/runs", json={"graph": _graph({"needs_missing": {}}), "inputs": {}}
             )
             assert created.status_code == 422
             assert [(p["type"], p["loc"]) for p in created.json()["detail"]] == [
-                ("context_does_not_fit", ["needs_missing", "value"])
+                ("context_does_not_fit", ["body", "graph", "nodes", "needs_missing"])
             ]
 
     _run(scenario)

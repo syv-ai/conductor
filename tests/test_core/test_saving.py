@@ -1469,7 +1469,7 @@ def test_saving_a_run_with_an_output_that_has_no_json_form_raises_naming_the_out
     )
 
 
-def test_a_fault_of_a_saved_run_or_a_record_as_a_whole_is_placed_by_the_arguments_name():
+def test_a_fault_of_a_saved_run_or_a_record_as_a_whole_names_the_whole_in_where():
     """``ctx.where`` is steps, which a host shows as they are. So one for the whole is a name too, not a phrase."""
 
     @node("same", title="Same", description="For a test.")
@@ -1477,14 +1477,14 @@ def test_a_fault_of_a_saved_run_or_a_record_as_a_whole_is_placed_by_the_argument
         return text
 
     graph = Graph.compile(make_graph(same), registry_of(same))
-    for read, where in (
-        (lambda: Run.from_json("[]", graph), "saved_run"),
-        (lambda: Graph.compile("[]", registry_of(same)), "record"),
+    for read, loc, where in (
+        (lambda: Run.from_json("[]", graph), ("saved_run",), "saved_run"),
+        (lambda: Graph.compile("[]", registry_of(same)), (), "record"),
     ):
         with pytest.raises(InvalidCallError) as refused:
             read()
         (problem,) = refused.value.problems
-        assert (problem.loc, problem.ctx["where"]) == ((where,), where)
+        assert (problem.loc, problem.ctx["where"]) == (loc, where)
 
 
 @node("fails", title="Fails", description="For a test.")
@@ -2376,8 +2376,8 @@ def test_a_saved_run_read_into_a_graph_missing_a_node_definition_is_refused_with
 
     assert refused.value.problems == narrow.problems and (
         narrow.problems[0].type,
-        narrow.problems[0].loc[0],
-    ) == ("unknown_node", gone)
+        narrow.problems[0].loc,
+    ) == ("unknown_node", ("nodes", gone))
 
 
 def test_a_float_that_is_not_finite_in_a_model_reads_back_by_the_type_of_its_field():

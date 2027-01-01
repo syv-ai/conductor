@@ -76,15 +76,24 @@ def _body(schema: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _part_of(request: Request, loc: tuple[str | int, ...]) -> str:
+    """The part of the request that has what a problem is about, as FastAPI names it: ``"path"`` for a parameter of the
+    route's path, else ``"body"``."""
+    return "path" if loc and loc[0] in request.path_params else "body"
+
+
 class RefusalRoute(APIRoute):
     """A FastAPI route class that answers conductor's ``InvalidCallError`` with its problems, and FastAPI's 422
     without the value it refused.
 
     An ``InvalidCallError`` raised by the route or by one of its dependencies is answered with its problems as the
     ``detail``. The first problem's type picks the status: 404 for ``no_such_run``, 409 for
-    ``new_item_limit_not_taken``, and 422 for every other type. A request FastAPI refuses, such as a header that
-    isn't a number, is FastAPI's own 422, each error without the ``input`` pydantic keeps the refused value in: a
-    refusal never quotes what the request sent (``python -m conductor.about errors``).
+    ``new_item_limit_not_taken``, and 422 for every other type. Each problem's ``loc`` starts with the part of the
+    request, as in FastAPI's own errors: ``("body", "inputs", "text")``, or ``("path", "run_id")`` for a parameter of
+    the route's path. So a route gives its body's fields the names of the arguments it hands them to. A request
+    FastAPI refuses, such as a header that isn't a number, is FastAPI's own 422, each error without the ``input``
+    pydantic keeps the refused value in: a refusal never quotes what the request sent
+    (``python -m conductor.about errors``).
 
     A ``RunError``, as when a route reads the outputs of a run whose node failed, is no refusal: it is a 500, as any
     other error of the server.
@@ -107,7 +116,12 @@ class RefusalRoute(APIRoute):
                 raise RequestValidationError(errors) from None
             except InvalidCallError as refused:
                 status = STATUS.get(refused.problems[0].type, 422)
-                detail = [problem.model_dump(mode="json") for problem in refused.problems]
+                detail = [
+                    problem.model_copy(
+                        update={"loc": (_part_of(request, problem.loc), *problem.loc)}
+                    ).model_dump(mode="json")
+                    for problem in refused.problems
+                ]
                 raise HTTPException(status, detail) from None
 
         return handled

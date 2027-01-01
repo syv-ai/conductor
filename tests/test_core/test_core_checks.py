@@ -211,10 +211,10 @@ def test_a_half_finished_graph_record_compiles_with_every_problem_and_refuses_to
     graph = Graph.compile(record, invoicing)
     found = sorted((p.type, p.loc) for p in graph.problems)
     assert found == [
-        ("edge_names_missing_node", ("approve", "amount")),
-        ("invalid_value", ("rep", "times")),
-        ("unknown_node", ("mystery",)),
-        ("unknown_output_field", ("rep", "text")),
+        ("edge_names_missing_node", ("nodes", "approve", "inputs", "amount")),
+        ("invalid_value", ("nodes", "rep", "inputs", "times")),
+        ("unknown_node", ("nodes", "mystery")),
+        ("unknown_output_field", ("nodes", "rep", "inputs", "text")),
     ], found
     try:
         graph.run_sync({"text": CSV})
@@ -249,8 +249,8 @@ def test_every_problem_of_one_node_is_reported_at_once():
         registry,
     )
     assert [(p.type, p.loc) for p in later.problems] == [
-        ("input_has_no_value", ("b", "text")),
-        ("type_mismatch", ("b", "times")),
+        ("input_has_no_value", ("nodes", "b", "inputs", "text")),
+        ("type_mismatch", ("nodes", "b", "inputs", "times")),
     ]
     unbound = Graph.compile(
         {

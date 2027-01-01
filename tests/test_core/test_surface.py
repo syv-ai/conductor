@@ -202,7 +202,7 @@ def test_a_problem_dumps_to_json_and_reads_back():
 
     assert dumped == {
         "type": "unknown_input",
-        "loc": ["s", "facter"],
+        "loc": ["nodes", "s", "inputs", "facter"],
         "msg": told.msg,
         "ctx": {"node_id": "s", "input": "facter", "version": 1},
     }
@@ -282,7 +282,7 @@ def test_a_wrong_constant_names_the_input_and_the_type_but_never_the_value():
     )
 
     (found,) = graph.problems
-    assert (found.type, found.loc) == ("invalid_value", ("s", "factor"))
+    assert (found.type, found.loc) == ("invalid_value", ("nodes", "s", "inputs", "factor"))
     assert "integer" in found.msg
     assert "seventy" not in found.msg and "seventy" not in json.dumps(found.ctx)
 
@@ -293,7 +293,7 @@ def test_a_refused_run_lists_each_problem_with_its_place_and_code():
 
     assert (
         str(raised.value)
-        == "1 problem(s):\n  s.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
+        == "1 problem(s):\n  nodes.s.inputs.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
     )
 
 

@@ -15,16 +15,17 @@ from typing import Any
 from conductor._internal.base import SEPARATORS
 from conductor._internal.utils import comma_separated
 
+from .compile_problems import InputName, NodeId
 from .type import ProblemCatalogue
 
 #: This module's section of the problems page, with its kinds.
 CALL_PROBLEMS = ProblemCatalogue(
     "Refused calls",
     "A call raises these as `InvalidCallError` when it is given something it can't act on. That is `graph.run`, "
-    "`run.with_answers`, `Run.from_json`, `make_graph` and the like, and `error.problems` lists them. `loc` says what "
-    'in the call is wrong. It can be an argument (`("timeout",)`), a name inside one (`("inputs", "text")`), the '
-    'steps to the fault in a graph record or a saved run (`("record", "nodes", "u", "node")`), or the node the '
-    'problem is about, with the parameter that is wrong (`("approve",)`, `("who", "ctx")`).',
+    "`run.with_answers`, `Run.from_json`, `make_graph` and the like, and `error.problems` lists them. `loc` starts with "
+    'the argument that is wrong, and then goes inside it: `("timeout",)`, `("inputs", "text")` for a graph input, or '
+    '`("answers", waiting_id)` for an answer. What `make_graph` and `registry.upgrade` find in the graph they write, or '
+    'move, is at its path in the graph record, as in `("nodes", "u")`.',
 )
 
 
@@ -38,7 +39,7 @@ def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
     To fix it, give the call one answer.
 
     Args:
-        loc: The node and the item indexes of the call.
+        loc: ``"answers"`` and the second waiting id.
         waiting_id: The second waiting id that names the call.
 
     Example:
@@ -62,7 +63,7 @@ def answer_stale(
     lists it.
 
     Args:
-        loc: The node and the item indexes of the call the answer is for.
+        loc: ``"answers"`` and the waiting id, or ``"waiting_id"`` for a decline.
         waiting_id: The waiting id the answer was given for.
         current: The waiting id of the question that waits in its place.
         moved_to: The waiting id the same question has now, if it waits for another call of the node. That happens
@@ -81,14 +82,14 @@ def answer_stale(
 
 @CALL_PROBLEMS.problem
 def cannot_move_to_version(
-    *loc: str | int, node: str, version: int, target: int, versions: list[int]
+    node_id: NodeId, /, *, node: str, version: int, target: int, versions: list[int]
 ) -> str:
     """``registry.upgrade`` is asked to move a node to a version it can't reach from the version it is at.
 
     To fix it, ask for a version in ``ctx.versions``, or leave ``to`` out to get the newest.
 
     Args:
-        loc: The node.
+        node_id: The node.
         node: The id of its node definition.
         version: The version the node is at.
         target: The version asked for.
@@ -102,7 +103,9 @@ def cannot_move_to_version(
 
 @CALL_PROBLEMS.problem
 def cannot_move_to_version_rewrite_failed(
-    *loc: str | int,
+    node_id: NodeId,
+    /,
+    *,
     node: str,
     version: int,
     target: int,
@@ -124,7 +127,7 @@ def cannot_move_to_version_rewrite_failed(
     refuses a full name.
 
     Args:
-        loc: The node.
+        node_id: The node.
         node: The id of its node definition.
         version: The version the step moves from.
         target: The version the step moves to.
@@ -161,7 +164,9 @@ def cannot_move_to_version_rewrite_failed(
 
 @CALL_PROBLEMS.problem
 def cannot_move_to_version_rewrite_returned_invalid(
-    *loc: str | int,
+    node_id: NodeId,
+    /,
+    *,
     node: str,
     version: int,
     target: int,
@@ -182,7 +187,7 @@ def cannot_move_to_version_rewrite_returned_invalid(
     returns a list of pairs.
 
     Args:
-        loc: The node.
+        node_id: The node.
         node: The id of its node definition.
         version: The version the step moves from.
         target: The version the step moves to.
@@ -216,7 +221,7 @@ def cannot_move_to_version_rewrite_returned_invalid(
 
 @CALL_PROBLEMS.problem
 def cannot_move_to_version_raised(
-    *loc: str | int, node: str, version: int, target: int, error: str
+    node_id: NodeId, /, *, node: str, version: int, target: int, error: str
 ) -> str:
     """``registry.upgrade`` ran the ``rewrite`` of a version's ``Upgrade``, and it raised an exception that isn't a ``NodeError``.
 
@@ -229,7 +234,7 @@ def cannot_move_to_version_raised(
     can have.
 
     Args:
-        loc: The node.
+        node_id: The node.
         node: The id of its node definition.
         version: The version the step moves from.
         target: The version the step moves to.
@@ -261,7 +266,7 @@ def cannot_move_to_version_raised(
 
 
 @CALL_PROBLEMS.problem
-def context_missing(*loc: str | int, parameter: str, needs: str) -> str:
+def context_missing(*loc: str | int, node: str, parameter: str, needs: str) -> str:
     """A node takes the run's context, and the call that starts or resumes the run gives no ``context``.
 
     A run never saves its context, so every call that goes on with the run must pass it again. Every node that takes
@@ -271,14 +276,15 @@ def context_missing(*loc: str | int, parameter: str, needs: str) -> str:
     and ``run.stream(context=...)``.
 
     Args:
-        loc: The node's path, then its ``Context`` parameter.
+        loc: ``"context"``.
+        node: The node, as its path in text. For one inside a subgraph, the subgraph node comes first: ``"loud/who"``.
         parameter: The node's ``Context`` parameter, which is its first.
         needs: The name of the class inside ``Context[...]``.
 
     Example:
         refused(lambda: Graph.compile(make_graph(who), registry).run_sync())
     """
-    return f"The node takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
+    return f"The node '{node}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
 
 
 @CALL_PROBLEMS.problem
@@ -302,7 +308,7 @@ def invalid_answer(
     To fix it, answer one question with a value of its type, and several with a mapping by output name.
 
     Args:
-        loc: The node and the item indexes of the call the answer is for.
+        loc: ``"answers"`` and the waiting id.
         waiting_id: The waiting id the answer was given for.
         reason: What is wrong with the answer: the first error's message.
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``, none quoting the answer.
@@ -335,7 +341,7 @@ def invalid_answer_to_question(
     To fix it, answer the question with a value of its type. In the example, ``hours`` takes a number.
 
     Args:
-        loc: The node and the item indexes of the call the answer is for.
+        loc: ``"answers"``, the waiting id and the question's name.
         waiting_id: The waiting id the answer was given for.
         question: The question that is wrong: the output's name.
         reason: What is wrong with the answer to it: the first error's message.
@@ -495,7 +501,7 @@ def invalid_record(*loc: str | int, where: str, reason: str, errors: list[dict[s
     conductor's own, such as ``json_invalid`` for text that isn't JSON or ``repeated_key`` for a key written twice.
 
     Args:
-        loc: ``"record"`` and the steps to the fault inside the graph record.
+        loc: The path to the fault in the graph record. Empty for the graph record as a whole.
         where: The same steps as one text, joined by dots, or ``record`` for the graph record as a whole.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
@@ -518,7 +524,7 @@ def invalid_record_from_make_graph(
     To fix it, change the argument that wrote what ``ctx.where`` names. In the example, the same edge is given twice.
 
     Args:
-        loc: ``"record"`` and the steps to the fault inside the graph record.
+        loc: The path to the fault in the graph record. Empty for the graph record as a whole.
         where: The same steps as one text, joined by dots.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
@@ -553,11 +559,11 @@ def invalid_record_from_upgrade(
     graph input.
 
     Args:
-        loc: ``"record"`` and the steps to the fault inside the graph record.
+        loc: The path to the fault in the graph record. Empty for the graph record as a whole.
         node: The id of the node definition the ``Upgrade`` is of.
         version: The version the step moves from.
         target: The version the step moves to.
-        where: The same steps as ``loc``'s inside the record, as one text, joined by dots.
+        where: The same steps as one text, joined by dots.
         reason: What is wrong there.
         errors: The fault's error, with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 
@@ -596,7 +602,7 @@ def missing_answer(*loc: str | int, waiting_id: str, question: str) -> str:
     To fix it, answer the question too. In the example, ``note`` has no default.
 
     Args:
-        loc: The node and the item indexes of the call the answer is for.
+        loc: ``"answers"``, the waiting id and the question's name.
         waiting_id: The waiting id the answer was given for.
         question: The question left out: the output's name.
 
@@ -645,7 +651,8 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
     To fix it, name one of the graph's nodes, which its record has under ``nodes``, or leave the id out.
 
     Args:
-        loc: ``"forget"`` or ``"up_to"`` and the id, for an id given in one of them. Otherwise the id alone.
+        loc: The argument, and where in it: ``("forget", 0)``, ``("up_to", 1)``, ``("node_id",)`` of
+            ``registry.upgrade``, or the place of ``make_graph``'s that names the node, as for ``invalid_place``.
         node_id: The id given.
 
     Example:
@@ -656,7 +663,7 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
 
 
 @CALL_PROBLEMS.problem
-def hook_outputs_not_named(node_id: str, /) -> str:
+def hook_outputs_not_named(node_id: NodeId, /) -> str:
     """``make_graph`` can't work out the outputs of a node whose hook reads types, in a graph with a subgraph.
 
     A ``compute_outputs`` hook with a parameter annotated ``type`` may name its outputs by the type that arrives. The
@@ -695,7 +702,7 @@ def hook_outputs_not_named(node_id: str, /) -> str:
 
 
 @CALL_PROBLEMS.problem
-def not_a_chain(node_id: str, /, *, before: str, inputs: list[str], outputs: list[str]) -> str:
+def not_a_chain(node_id: NodeId, /, *, before: str, inputs: list[str], outputs: list[str]) -> str:
     """``make_graph`` is given no edges, and it can't wire one of its nodes to the node before it.
 
     Without ``edges=``, ``make_graph`` wires the nodes in a chain. It takes the one output of the node before, and wires
@@ -727,7 +734,7 @@ def not_a_chain(node_id: str, /, *, before: str, inputs: list[str], outputs: lis
 
 
 @CALL_PROBLEMS.problem
-def not_a_chain_constant_only(node_id: str, /, *, before: str, inputs: list[str]) -> str:
+def not_a_chain_constant_only(node_id: NodeId, /, *, before: str, inputs: list[str]) -> str:
     """``make_graph`` is given no edges, and the node's required inputs only take a constant.
 
     An input whose description says ``constant_only`` takes a constant, never an edge. So ``make_graph`` has nothing to
@@ -796,7 +803,7 @@ def graph_input_given_two_defaults(*loc: str | int, name: str, inputs: list[str]
 
 
 @CALL_PROBLEMS.problem
-def input_given_two_ways(node_id: str, input: str, /, *, ways: list[str]) -> str:
+def input_given_two_ways(node_id: NodeId, input: InputName, /, *, ways: list[str]) -> str:
     """``make_graph`` is given one input in two ways, such as an edge in ``edges=`` and a graph input in ``inputs=``,
     or two graph inputs in ``inputs=``.
 
@@ -948,7 +955,7 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
     call's questions.
 
     Args:
-        loc: The node and the item indexes of the call the answer is for.
+        loc: ``"answers"``, the waiting id and the question's name.
         waiting_id: The waiting id the answer was given for.
         question: The name that isn't a question.
 
@@ -980,8 +987,7 @@ def not_waiting(*loc: str | int, waiting_id: str, status: str, moved_to: str | N
     To fix it, use one of the ids in ``run.waiting``.
 
     Args:
-        loc: The node and the item indexes the waiting id names. If one of the indexes isn't a number, or a node id
-            isn't a name (it is empty, or has a ``.`` in it), only what comes before it, so ``""`` is ``()``.
+        loc: ``"answers"`` and the waiting id, or ``"waiting_id"`` for a decline.
         waiting_id: The waiting id the answer was given for.
         status: The run's status.
         moved_to: The waiting id the same question has now, if it waits for another call of the node. That happens

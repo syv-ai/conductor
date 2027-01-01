@@ -864,7 +864,7 @@ def test_a_node_that_does_not_take_a_declared_type_has_the_problem_an_edge_gives
     graph = _declared({"type": "float"}, whole, half)
 
     [problem] = graph.problems
-    assert (problem.type, problem.loc) == ("type_mismatch", ("whole", "value"))
+    assert (problem.type, problem.loc) == ("type_mismatch", ("nodes", "whole", "inputs", "value"))
     assert problem.ctx["source"] == "x"
     assert graph.inputs["x"].type == "float"
 
@@ -888,7 +888,7 @@ def test_a_declared_table_names_its_columns() -> None:
     rows = [{"region": "b", "amount": 2}, {"region": "a", "amount": 1}]
     assert graph.run_sync({"x": rows}).outputs["sort"].rows() == [("a", 1.0), ("b", 2.0)]
     [problem] = _declared(declared, sort, by={"constant": "amont"}).problems
-    assert (problem.type, problem.loc) == ("invalid_value", ("sort", "by"))
+    assert (problem.type, problem.loc) == ("invalid_value", ("nodes", "sort", "inputs", "by"))
 
 
 @pytest.mark.parametrize("declared", ["Table | None", "list[Table]", "Series[Table]"])
@@ -934,7 +934,7 @@ def test_a_type_not_written_as_one_is_a_problem_of_the_record(
         _declared(declared, same)
 
     [problem] = refused.value.problems
-    assert (problem.type, problem.loc) == ("invalid_record", ("record", "inputs", "x", *at))
+    assert (problem.type, problem.loc) == ("invalid_record", ("inputs", "x", *at))
     assert [fault["type"] for fault in problem.ctx["errors"]] == [error]
 
 
@@ -1052,47 +1052,50 @@ def test_a_column_may_be_of_a_hosts_type() -> None:
 @pytest.mark.parametrize(
     ("declared", "unknown"),
     [
-        ({"type": "itn"}, ["itn"]),
-        ({"type": "Series[document]"}, ["document"]),
-        ({"type": "dict[str,int]"}, ["dict[str,int]"]),
+        ({"type": "itn"}, {("type",): "itn"}),
+        ({"type": "Series[document]"}, {("type",): "document"}),
+        ({"type": "dict[str,int]"}, {("type",): "dict[str,int]"}),
         (
             {
                 "type": "Table",
                 "columns": [{"name": name, "type": f"list[{name}]"} for name in ("a", "int", "b")],
             },
-            ["a", "b"],
+            {("columns", 0, "type"): "a", ("columns", 2, "type"): "b"},
         ),
     ],
 )
-def test_an_id_that_names_no_type_is_a_problem_of_the_graph(
-    declared: dict[str, Any], unknown: list[str]
+def test_an_id_that_names_no_type_is_a_problem_where_the_record_writes_it(
+    declared: dict[str, Any], unknown: dict[tuple[str | int, ...], str]
 ) -> None:
     graph = _declared(declared, same)
 
     assert [(problem.type, problem.loc, problem.ctx) for problem in graph.problems] == [
-        ("unknown_type", (), {"graph_input": "x", "type": type_id}) for type_id in unknown
+        ("unknown_type", ("inputs", "x", *where), {"graph_input": "x", "type": type_id})
+        for where, type_id in unknown.items()
     ]
     assert graph.inputs == {}
 
 
 @pytest.mark.parametrize(
-    ("declared", "error"),
+    ("declared", "where", "written", "error"),
     [
-        ({"type": "Series[Series[int]]"}, "nested_series"),
-        ({"type": "set"}, "type_not_supported_set"),
+        ({"type": "Series[Series[int]]"}, ("type",), "Series[Series[int]]", "nested_series"),
+        ({"type": "set"}, ("type",), "set", "type_not_supported_set"),
         (
             {"type": "Table", "columns": [{"name": "a", "type": "Series[int]"}]},
+            ("columns", 0, "type"),
+            "Series[int]",
             "table_cell_not_kept",
         ),
     ],
 )
-def test_a_type_no_node_could_declare_is_a_problem_of_the_graph(
-    declared: dict[str, Any], error: str
+def test_a_type_no_node_could_declare_is_a_problem_where_the_record_writes_it(
+    declared: dict[str, Any], where: tuple[str | int, ...], written: str, error: str
 ) -> None:
     [problem] = _declared(declared, same).problems
 
-    assert (problem.type, problem.loc) == ("graph_input_type_invalid", ())
-    assert (problem.ctx["graph_input"], problem.ctx["type"]) == ("x", declared["type"])
+    assert (problem.type, problem.loc) == ("graph_input_type_invalid", ("inputs", "x", *where))
+    assert (problem.ctx["graph_input"], problem.ctx["type"]) == ("x", written)
     assert [fault["type"] for fault in problem.ctx["errors"]] == [error]
 
 
@@ -1206,15 +1209,15 @@ def test_a_declared_graph_input_that_nothing_takes_is_one_a_caller_gives() -> No
     assert graph.run_sync({"x": 1, "later": 2}).status == "complete"
 
 
-@pytest.mark.parametrize(
-    ("nodes", "loc"), [((), ()), ((half,), ("half", "value")), ((half, whole), ("whole", "value"))]
-)
-def test_a_default_a_declared_type_refuses_is_at_an_input_that_takes_it(
-    nodes: tuple[Any, ...], loc: tuple[str, ...]
+@pytest.mark.parametrize("nodes", [(), (half,), (half, whole)])
+def test_a_default_a_declared_type_refuses_is_at_the_graph_input_whatever_takes_it(
+    nodes: tuple[Any, ...],
 ) -> None:
     graph = _declared({"type": "int", "default": "many"}, *nodes)
 
-    assert [(problem.type, problem.loc) for problem in graph.problems] == [("invalid_value", loc)]
+    assert [(problem.type, problem.loc) for problem in graph.problems] == [
+        ("invalid_value", ("inputs", "x"))
+    ]
 
 
 def test_a_subgraph_that_declares_a_type_lets_a_none_in_to_the_nodes_that_take_it() -> None:

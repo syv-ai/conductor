@@ -149,6 +149,43 @@ It is called on your event loop, where it was called on a thread. If it reads a 
 | `registry.upgrade(record)` moves the whole graph. | Nothing. A loop over the record's nodes, with one call for each, can go. |
 | `asked.question.prompt` is `asked.prompt`, and so for `loc`, `node`, `version`, `questions` and `inputs`. `Question` is gone. | Take `.question` out, in Python and in what reads the JSON. |
 | A plain run, `graph.run_sync` or `run.resume_sync`, fails a node that hands `emit` a value the registry's `event_type` refuses, with `invalid_event`. It dropped the value unchecked, and only a stream failed the node. | Emit a value of that type, or add the class to the union. |
+| The `loc` of a problem in `graph.problems`, and in what a route answers for a graph, is the path in the graph record. The table [below](#where-a-problem-is) has each. | An editor that marks a node by `loc[0]` reads `loc[1]` where `loc[0]` is `"nodes"`. It can mark a graph input and a graph output too, which had an empty `loc`. |
+| The `loc` of a refused answer is the answer's place in the call, `("answers", waiting_id)`, where it named the node. | Find the question by `loc[1]`, or by `ctx.waiting_id` as before. |
+| Over HTTP, a refusal's `loc` starts with `body`, or with `path` for the id in the route. | Read it as you read FastAPI's own errors. |
+| `run.with_decline(waiting)` names its argument `waiting_id`. It is given by position, as before. | Nothing, unless you read `ctx.argument` or the `loc` of its refusals. |
+| `graph.values_of(cls)` gives each value's path in the graph record, `("nodes", "read", "inputs", "document")`, where it gave `("read", "document")`. | Read the node as `loc[1]` and the input as `loc[3]`. A graph input's is `("inputs", name)`, as it was. |
 | `questions` of a waiting and of an asked call is a dict by output name, in the JSON too. | `waiting.questions[0]` is `waiting.questions["result"]` for a node of one output. A loop over the questions is one over `questions.values()`, or in JavaScript `Object.values(waiting.questions)`. |
 | A row's `outcome` and an event that a worker of 5.0 writes have `questions` as an object, which 4.x can't read. | Stop the workers of 4.x before those of 5.0 start on the same table. 5.0 reads what 4.x wrote. |
 | A stored event is sent as it was written, and a row keeps its `outcome` until the run is written again. | A client that replays the events of a 4.x run gets `questions` as a list, and SQL of yours over `outcome` meets both a list and an object. Take both for as long as you keep such runs. |
+
+## Where a problem is
+
+Here `shout` is a node with the input `mark`, and `mark` a graph input. A problem of a run still names the call, `("shout", 1)`, in `run.cause`, in events and in `Waiting`.
+
+| The problem | `loc` in 4.7 | `loc` in 5.0 |
+|---|---|---|
+| of a node | `("shout",)` | `("nodes", "shout")` |
+| of a node's input | `("shout", "mark")` | `("nodes", "shout", "inputs", "mark")` |
+| of a node's output, or of its `Context` parameter | `("shout", "result")` | `("nodes", "shout")`, with the name in `ctx.output` or `ctx.parameter` |
+| of a name a hook gave a port (`compute_hook_returned_invalid`) | `("shout", "a.b")` | `("nodes", "shout")` |
+| of a graph input nothing takes | `()` | `("inputs", "mark")` |
+| of a graph input's default (`invalid_value`) | the first node input that takes it | `("inputs", "mark")`, with no `ctx.node_id` |
+| of a graph output | `()` | `("outputs", "p")` |
+| in the shape of a graph record | `("record", "nodes", "shout", "foo")` | `("nodes", "shout", "foo")` |
+| of an answer, or of a decline | `("approve", 1)` | `("answers", "approve@1~3fa2c0d1")`, or `("waiting_id",)` |
+| of one question of several | `("approve", 1)` | `("answers", "approve@1~3fa2c0d1", "hours")` |
+| an id in `forget=` or `up_to=` that isn't in the graph | `("forget", "nope")` | `("forget", 0)`, its index |
+| a place given to `make_graph` that names no node | `("nope",)` | the place, `("edges", 0, 1)` |
+| a node `registry.upgrade` can't move, or doesn't find | `("shout",)` | `("nodes", "shout")`, or `("node_id",)` |
+| `context_missing` | `("shout", "ctx")` | `("context",)`, with the node in `ctx.node` |
+
+Over HTTP, `body` is in front:
+
+| The problem | `loc` in 4.7 | `loc` in 5.0 |
+|---|---|---|
+| in the graph of `POST /runs` | `["shout", "mark"]` | `["body", "graph", "nodes", "shout", "inputs", "mark"]` |
+| in the graph of `POST /compile`, when its shape is wrong | `["record", "nodes", "shout", "foo"]` | `["body", "nodes", "shout", "foo"]` |
+| of a value for a graph input | `["inputs", "text"]` | `["body", "inputs", "text"]` |
+| `previous` names no run | `["previous"]` | `["body", "previous"]` |
+| the route's own run isn't there | `[]` | `["path", "run_id"]` |
+| `new_item_limit_not_taken` | `[]` | `["body", "max_items"]` |

@@ -401,7 +401,7 @@ def _why_no_ports(definition: NodeDefinition, problems: Iterable[Problem]) -> li
     return [
         problem
         for problem in problems
-        if problem.type in Hook.failure_types or not read.isdisjoint(problem.loc[1:2])
+        if problem.type in Hook.failure_types or not read.isdisjoint(problem.loc[3:4])
     ]
 
 
@@ -428,14 +428,14 @@ def _place(
     Returns:
         The parts, or ``None`` when the text isn't a valid place. Then a problem is added to ``problems``. It's
         ``invalid_place`` at ``where`` when the text isn't ``"node.name"`` (with ``field``, it may also be
-        ``"node.name.field"``). It's ``node_not_in_graph`` when the text names a node that wasn't given.
+        ``"node.name.field"``). It's ``node_not_in_graph`` there when the text names a node that wasn't given.
     """
     parts = tuple(text.split(FIELD_SEPARATOR, 2 if field else 1))
     if len(parts) < 2 or not all(map(is_name, parts[:2])) or not all(map(is_field, parts[2:])):
         problems.append(call_problems.invalid_place(*where, text=text))
         return None
     if parts[0] not in definitions:
-        problems.append(call_problems.node_not_in_graph(parts[0], node_id=parts[0]))
+        problems.append(call_problems.node_not_in_graph(*where, node_id=parts[0]))
         return None
     return parts
 

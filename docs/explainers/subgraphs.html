@@ -723,10 +723,10 @@ for p in Graph.compile(registry["broken"].graph, registry).problems:
 # self-a uses self-b, which uses self-a
 for p in Graph.compile(make_graph(loop_a), registry).problems:
     print(p.type, p.loc, p.ctx["through"])</pre>
-<pre class="out">subgraph_has_problems ('broken',)
+<pre class="out">subgraph_has_problems ('nodes', 'broken')
 found: False
-inside: unknown_node ('x',)
-subgraph_contains_itself ('self-a',) x</pre>
+inside: unknown_node ('nodes', 'x')
+subgraph_contains_itself ('nodes', 'self-a') x</pre>
       <p class="small">The circle goes through <code>x</code>, the node inside <code>self-a</code> that uses <code>self-b</code>. Removing it ends the circle.</p>
     </div>
   </div>
@@ -741,7 +741,7 @@ subgraph_contains_itself ('self-a',) x</pre>
   <div class="section-head">
     <p class="eyebrow">Places and ids</p>
     <h2 id="places-h">How a place inside a subgraph is written <span class="lvl pub">Public</span></h2>
-    <p class="muted"><a href="problems.html">Problems</a>, <a href="running-and-streaming.html#stream">events</a>, <a href="asking-a-person.html#host">waiting calls</a> and <a href="saved-runs-and-reuse.html#saved">saved runs</a> all say where something happened. There are four ways to write it. Each is a tuple for code and a text for people. The texts use <code>.</code>, <code>/</code>, <code>@</code> and <code>~</code> as separators, so no node id and no input or output name may contain any of them.</p>
+    <p class="muted"><a href="problems.html">Problems</a>, <a href="running-and-streaming.html#stream">events</a>, <a href="asking-a-person.html#host">waiting calls</a> and <a href="saved-runs-and-reuse.html#saved">saved runs</a> all say where something happened. There are four ways to write it. A problem of a <a href="graph-record-and-compiling.html">graph</a> is at its path in the graph record instead, as <a href="problems.html#moments">Problems</a> shows. Each is a tuple for code and a text for people. The texts use <code>.</code>, <code>/</code>, <code>@</code> and <code>~</code> as separators, so no node id and no input or output name may contain any of them.</p>
   </div>
   <div class="forms">
     <div class="form"><b>Node path</b><span class="ex">loud/shout</span><p>A node's id, after the id of each subgraph node it's inside. A run stores a node's outcomes under it.</p></div>
@@ -904,7 +904,7 @@ for p in g.problems:
     print(p.type, p.loc)
     print(" ", p.ctx["series"], p.ctx["subgraphs"])
     print(textwrap.fill(p.msg, 62))</pre>
-<pre class="out">series_not_nested_inside_subgraph ('pair',)
+<pre class="out">series_not_nested_inside_subgraph ('nodes', 'pair')
   ['per-line/lines.result', 'lines.result'] ['per-line']
 'pair' reads items from per-line/lines.result, lines.result,
 but nothing says which items go together. One of them is made

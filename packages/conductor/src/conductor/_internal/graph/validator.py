@@ -21,7 +21,7 @@ refused.
 
 Constants. These are checked by their input's type when the graph is compiled. Take ``shout(line: str, mark: str =
 "!")`` with ``{"node": "shout", "inputs": {"mark": {"constant": "?"}}}``. It gets ``"?"`` on every call. The
-constant ``3`` is refused with ``invalid_value`` at ``("shout", "mark")``. The problem says what the type refused,
+constant ``3`` is refused with ``invalid_value`` at ``("nodes", "shout", "inputs", "mark")``. The problem says what the type refused,
 without quoting the value. A record stores JSON, so a value is read strictly, as a caller's graph input is:
 ``"2026-01-02"`` is a ``date`` for an input that takes one, and ``"3"`` is no ``int``.
 """
@@ -329,13 +329,17 @@ class ConstantValidator(Validator[JsonValue, Any]):
     ``int``, as ``graph.run({"n": "3"})`` is, and ``"2026-01-02"`` is a ``date``.
 
     Raises (when called):
-        InvalidCallError: The type refuses the value: one ``invalid_value`` problem at ``(node_id, input)``.
+        InvalidCallError: The type refuses the value: one ``invalid_value`` problem at ``loc``.
     """
 
-    def __init__(self, node_id: str, port: Port) -> None:
-        """Builds the validator for the input ``port`` of the node ``node_id``."""
-        self._node_id = node_id
-        self._port = port
+    def __init__(self, port: Port, *loc: str) -> None:
+        """Builds the validator for the value of one input.
+
+        Args:
+            port: The node's input, or the graph input, by its name.
+            loc: Its path in the graph record, for the problem.
+        """
+        self._port, self._loc = port, loc
 
     def __call__(self, value: JsonValue) -> Any:
         """Checks ``value`` and returns it read by the input's type.
@@ -347,5 +351,5 @@ class ConstantValidator(Validator[JsonValue, Any]):
         try:
             return read_as_argument(whole, value)
         except ValidationError as error:
-            found = compile_problems.invalid_value(self._node_id, name, **whole.refusal(error))
+            found = compile_problems.invalid_value(*self._loc, input=name, **whole.refusal(error))
         raise InvalidCallError([found])

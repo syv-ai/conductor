@@ -92,7 +92,7 @@ def _with_node_moved(
     """
     node_record = graph.nodes.get(node_id)
     if node_record is None:
-        raise InvalidCallError([call_problems.node_not_in_graph(node_id, node_id=node_id)])
+        raise InvalidCallError([call_problems.node_not_in_graph("node_id", node_id=node_id)])
     if node_record.node not in nodes:
         raise InvalidCallError([compile_problems.unknown_node(node_id, node=node_record.node)])
     newest = nodes[node_record.node]

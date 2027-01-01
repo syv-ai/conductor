@@ -312,9 +312,9 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: The graph can't run on ``metadata``'s nodes, or refuses the inputs, each with
-                conductor's problems. Else no run has the id ``previous`` (``no_such_run``, at ``loc`` ``("previous",)``). Or the previous run
+                conductor's problems, those of the graph at ``("graph", ...)``. Else no run has the id ``previous`` (``no_such_run``, at ``loc`` ``("previous",)``). Or the previous run
                 can't be loaded on those nodes, with the problems ``Run.from_json`` gives for its saved run, such as
-                ``saved_run_unreadable``. Start without ``previous`` then.
+                ``saved_run_unreadable``, at ``("previous", ...)``. Start without ``previous`` then.
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: The store failed to read ``previous`` or to store the run. It may have stored the run
                 before it raised, so a host that tries again gives a ``run_id`` of its own to tell.
@@ -541,7 +541,9 @@ class Worker(Generic[M, X]):
             state = row.state
             if state.status not in RUN_ENDED_EARLY:
                 if max_items is not MISSING:
-                    raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
+                    raise InvalidCallError(
+                        [new_item_limit_not_taken("max_items", status=state.status)]
+                    )
                 return await self._taken(row) if state.is_running else row
             changed = None
             if max_items is not MISSING:
@@ -809,14 +811,17 @@ class Worker(Generic[M, X]):
         return None if run_id is None else (await self._row(run_id, allows, "previous")).stored
 
     async def _row(
-        self, run_id: str, allows: Callable[[M], bool] | None = None, *loc: str
+        self,
+        run_id: str,
+        allows: Callable[[M], bool] | None = None,
+        argument: str = "run_id",
     ) -> RunRow[M]:
         """A run's row, as the store has it, if ``allows`` lets it through.
 
         Args:
             run_id: The run's id.
             allows: The request's run filter, or ``None`` for the worker's own reads.
-            loc: Where the id was given, for the problem: ``"previous"``, or nothing for the route's own run.
+            argument: The argument the id was given in, for the problem.
 
         Raises:
             InvalidCallError: No run has the id, or ``allows`` turns its metadata away (``no_such_run``). The two
@@ -824,7 +829,7 @@ class Worker(Generic[M, X]):
         """
         row = await self._store.get(run_id)
         if row is None or (allows is not None and not allows(row.metadata)):
-            raise InvalidCallError([no_such_run(*loc)])
+            raise InvalidCallError([no_such_run(argument)])
         return row
 
     async def _started(self, stored: StoredRun) -> RunView:

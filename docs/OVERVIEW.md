@@ -242,7 +242,7 @@ With a compiled graph at hand, `graph.fingerprint` leaves out the same labels an
 
 ## When something fails
 
-Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes by `type`, and may [word it itself](#in-your-own-words).
+Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A host routes by `type`, and may [word it itself](#in-your-own-words). The `loc` of a problem in `graph.problems` is its path in the graph record, such as `("nodes", "shout", "inputs", "mark")`, so an editor marks the place by it alone. A refused call's starts with the argument, and a failed run's names the call, `("shout", 1)`.
 
 - Compiling puts its problems in `graph.problems`.
 - A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead.
@@ -307,7 +307,7 @@ print(start({"price": 200.0, "percent": 80}, "en")[0])
 
 `words` takes any problem: one of a graph, a refused call, a run's `cause`, or one in a saved run or a run's view, which keep the English `msg`. So word a problem where you show it, not where you save it. A problem that an older version of conductor saved with another message, and a message a node wrote itself, are shown as they are.
 
-In a problem about an input, `{name}` or `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the type. In a kind of problem you declare yourself, keep `{name}` and `{input}` for the input it is about, and use only one of them. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `(node_id, input)`, and one of a run has the input's name in `ctx["input"]`.
+In a problem about an input, `{name}` or `{input}` is the input's name in the graph. To show your own title, give it as `name=`, as `start` does above. It stands in place of whichever of the two the sentence has, so you never look at the type. In a kind of problem you declare yourself, keep `{name}` and `{input}` for the input it is about, and use only one of them. A sentence with neither stays as it is, and so does a message shown as it is. `name=None` keeps the graph's name, as for `price`, which has no title. The problem itself is left as it is. A refused input's `loc` is `("inputs", name)`. A problem of a graph with an `{input}` has `("nodes", node_id, "inputs", input)`, and one of a run has the input's name in `ctx["input"]`.
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-types`.
 
@@ -375,10 +375,10 @@ Without `reuse_when_inputs_match=False`, Bo's run would reuse the text opened fo
 To tell a person already while they edit, look for the documents the graph sets. `graph.values_of(Document)` yields each one with its place:
 
 ```python
-print(list(opening.values_of(Document)))  # [(('open', 'document'), Document(id='pay'))]
+print(list(opening.values_of(Document)))  # [(('nodes', 'open', 'inputs', 'document'), Document(id='pay'))]
 ```
 
-It finds a constant on a node's input, at `(node, input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's id in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once.
+It finds a constant on a node's input, at `("nodes", node, "inputs", input)`, and a graph input's default, at `("inputs", name)`. It finds the same inside each subgraph, with the subgraph node's path in front, and a value inside a list, a dict's values or a field of a model or a dataclass. With `inputs=`, it checks a caller's inputs as a run would, and finds them in place of the defaults. A value set twice is yielded twice, so collect them into a set to have each once.
 
 A constant on an input that takes any value, such as `Any`, stays the plain JSON the record holds, and a later node may read it as a `Document`. This walk reads every value that way:
 

@@ -15,6 +15,7 @@ from conductor._internal.port import Port
 from conductor._internal.problem import (
     InvalidCallError,
     NodeDeclarationError,
+    Problem,
     compile_problems,
     in_conductors_words,
     shape_error,
@@ -39,40 +40,68 @@ def declared_port(name: str, declared: GraphInputRecord, types: Mapping[str, Any
         types: The registry's types, by id.
 
     Raises:
-        InvalidCallError: An ``unknown_type`` for each id that names no type, or ``graph_input_type_invalid`` for a type
-            ``@node`` refuses.
+        InvalidCallError: An ``unknown_type`` for each id that names no type, or a ``graph_input_type_invalid`` for each
+            type ``@node`` refuses, at the type in the record: the graph input's own, or a column's.
     """
     assert declared.type is not None, "the record declares the graph input's type"
-    unknown: dict[str, None] = {}
     known: dict[str, Any] = {**types, **OWN_TYPES}
+    unknown: list[Problem] = []
 
-    def named(type_id: str) -> Any:
-        if type_id not in known:
-            unknown[type_id] = None
-        return known.get(type_id, Any)
-
-    if declared.columns is not None:
-        columns = tuple((each.name, Type(hint_of(each.type, named))) for each in declared.columns)
-        known["Table"] = with_arguments(Table, (_row_of(columns),))
-    hint = hint_of(declared.type, named)
-    if unknown:
-        raise InvalidCallError(
-            compile_problems.unknown_type(graph_input=name, type=type_id) for type_id in unknown
+    def read(text: str, *loc: str | int) -> Any:
+        ids: list[str] = []
+        hint_of(text, ids.append)
+        unknown.extend(
+            compile_problems.unknown_type(name, *loc, type=type_id)
+            for type_id in dict.fromkeys(ids)
+            if type_id not in known
         )
+        return hint_of(text, lambda type_id: known.get(type_id, Any))
+
+    columns = [
+        (each.name, Type(read(each.type, "columns", index, "type")))
+        for index, each in enumerate(declared.columns or ())
+    ]
+    if columns:
+        known["Table"] = _table_of(*columns)
+    hint = read(declared.type, "type")
+    if unknown:
+        raise InvalidCallError(unknown)
+    # a column a table doesn't keep is refused in a table of that column alone, which says which one it is
+    refused = [
+        problem
+        for index, (column, each) in enumerate(zip(columns, declared.columns or ()))
+        for problem in _refusals(name, _table_of(column), each.type, "columns", index, "type")
+    ] or _refusals(name, hint, declared.type, "type")
+    if refused:
+        raise InvalidCallError(refused)
+    return Port(name, hint, is_output=False)
+
+
+def _refusals(name: str, hint: Any, written: str, *loc: str | int) -> list[Problem]:
+    """Returns the problem of a type that ``@node`` refuses on an input, or none.
+
+    Args:
+        name: The graph input's name.
+        hint: The type.
+        written: The type as the record writes it.
+        loc: Where the record writes it, inside the graph input.
+    """
     try:
-        port = Port(name, hint, is_output=False)
-        port.whole.check_declared()
+        Port(name, hint, is_output=False).whole.check_declared()
     except NodeDeclarationError as error:
         (refusal,) = error.problems
         refused = shape_error(in_conductors_words(refusal.type, refusal.msg.rstrip(".")))
-        raise InvalidCallError(
-            [
-                compile_problems.graph_input_type_invalid(
-                    graph_input=name, type=declared.type, reason=refused["msg"], errors=[refused]
-                )
-            ]
-        ) from None
-    return port
+        return [
+            compile_problems.graph_input_type_invalid(
+                name, *loc, type=written, reason=refused["msg"], errors=[refused]
+            )
+        ]
+    return []
+
+
+def _table_of(*columns: tuple[str, Type]) -> Any:
+    """Returns the type of a table with ``columns``."""
+    return with_arguments(Table, (_row_of(columns),))
 
 
 def _row_of(columns: _Columns) -> Any:

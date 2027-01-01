@@ -1007,7 +1007,7 @@ record = GraphRecord.model_validate(
     {"nodes": {"f": {"node": "fragile", "inputs": {"names": {"constant": "a"}}}}})
 for problem in Graph.compile(record, registry).problems:
     print(problem.type, problem.loc, problem.ctx)</pre>
-<pre class="out">compute_hook_raised ('f',) {'error': 'ValueError'}</pre>
+<pre class="out">compute_hook_raised ('nodes', 'f') {'node_id': 'f', 'error': 'ValueError'}</pre>
     </div>
   </div>
 </section>
@@ -1055,7 +1055,7 @@ for problem in Graph.compile(make_graph(lookup), registry).problems:
       <p class="label">printed</p>
       <pre class="out">Done, Ida
 ['text']
-context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run's context as HasDatabase, but the registry's context class, HostContext, has no database. Add what the node reads to HostContext, or change what the node asks for.</pre>
+context_does_not_fit_missing_member ('nodes', 'lookup') 'lookup' asks for the run's context as HasDatabase, but the registry's context class, HostContext, has no database. Add what the node reads to HostContext, or change what the node asks for.</pre>
     </div>
   </div>
 </section>
