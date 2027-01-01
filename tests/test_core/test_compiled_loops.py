@@ -335,7 +335,7 @@ def test_problems_of_every_kind_come_cycles_first_then_per_node_edges_one_value_
     def tri(a: str, b: str, s: Series[str], t: Series[str]) -> str: ...
 
     registry = NodeRegistry()
-    registry.add(*REGISTRY, tri)
+    registry.add(*REGISTRY.values(), tri)
     graph = compile_graph(
         {
             **{"d1": "documents", "d2": "documents", "t0": "upper", "u1": "upper", "u2": "upper"},
@@ -662,8 +662,8 @@ def _with_subgraph(inner_nodes: dict[str, str], inner_edges: list[tuple[str, str
     registry = NodeRegistry()
     registry.add_subregistry(REGISTRY)
     registry.add(
-        subgraph("inner", title="Inner", description="A subgraph.")(
-            record_of(inner_nodes, inner_edges)
+        subgraph(
+            "inner", record_of(inner_nodes, inner_edges), title="Inner", description="A subgraph."
         )
     )
     return registry
@@ -725,8 +725,8 @@ def test_an_input_with_no_value_inside_a_subgraph_is_a_problem_of_the_subgraphs_
         "outputs": {"result": {"node": "p", "output": "result"}},
     }
     registry.add(
-        subgraph("inner", title="Inner", description="A subgraph.")(
-            GraphRecord.model_validate(inner)
+        subgraph(
+            "inner", GraphRecord.model_validate(inner), title="Inner", description="A subgraph."
         )
     )
     assert problems(compile_graph({"e": "inner"}, [], registry)) == [

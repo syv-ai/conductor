@@ -25,7 +25,6 @@ from conductor import (
     NodeError,
     NodeRegistry,
     Param,
-    Question,
     Run,
     RunError,
     Series,
@@ -142,7 +141,7 @@ def _registry() -> NodeRegistry:
             "outputs": {"result": {"node": "m", "output": "result"}},
         }
     )
-    registry.add(subgraph("inner", title="Inner", description="For a test.")(inner))
+    registry.add(subgraph("inner", inner, title="Inner", description="For a test."))
     return registry
 
 
@@ -538,7 +537,7 @@ def test_an_answered_call_keeps_what_its_ask_showed_beside_the_answer_and_reads_
     graph = _draft_graph()
     first = graph.run({"text": "a\nb\nc"})
     one, two, _ = first.waiting
-    answered = first.with_answers({one.id: "Yes", two.id: two.questions[0].default})
+    answered = first.with_answers({one.id: "Yes", two.id: two.questions["result"].default})
 
     saved = answered.to_json()
     approve = json.loads(saved)["outcomes"]["reply"]
@@ -590,9 +589,9 @@ def _replies(asked: Any) -> list[tuple[Any, str, Any, Any, Any]]:
     reply."""
     return [
         (
-            one.question.loc,
-            one.question.prompt,
-            [(q.default, [c.id for c in q.choices or []]) for q in one.question.questions],
+            one.loc,
+            one.prompt,
+            [(q.default, [c.id for c in q.choices or []]) for q in one.questions.values()],
             one.answer,
             one.reason,
         )
@@ -636,7 +635,7 @@ def test_run_asked_lists_each_answer_and_the_decline_with_what_the_person_was_sh
         (("reply", 2), "Send a reply to c?", [("Re: c", ["Yes", "Re: c"])], None, "Not now"),
     ]
     assert (declined.cause.type, declined.cause.loc) == ("answer_declined", ("reply", 2))
-    assert [a.question.inputs for a in declined.asked] == [
+    assert [a.inputs for a in declined.asked] == [
         {"line": "a"},
         {"line": "b"},
         {"line": "c"},
@@ -737,14 +736,14 @@ def test_a_saved_declined_call_no_decline_could_have_left_is_refused(damage: Any
 
 
 def test_a_failed_run_saved_under_a_code_no_kind_has_reads_back_with_it_as_it_was_and_resumes():
-    """A problem in a saved run is the record of what went wrong then, so it is never rewritten. A kind's code or its
+    """A problem in a saved run is the record of what went wrong then, so it is never rewritten. A kind's type or its
     ``ctx`` may have changed since, as between two major versions, so a host shows the ``msg`` it can't word itself."""
     broken = [True]
 
     @node("parse", title="Parse", description="For a test.")
     def parse(text: str) -> str:
         if broken:
-            raise NodeError("The text has 1 value.", code="an_older_code", ctx={"values": 1})
+            raise NodeError("The text has 1 value.", type="an_older_code", ctx={"values": 1})
         return text
 
     graph = Graph.compile(make_graph(parse), registry_of(parse))
@@ -847,7 +846,7 @@ def test_a_deploy_that_tightens_an_asking_node_s_type_offers_only_what_it_takes_
     back = Run.from_json(saved, _draft_graph(tightened=tightened))
 
     assert back.status == "waiting" and back.to_json() == saved
-    form, record = back.waiting[0].questions[0], back.asked[0].question.questions[0]
+    form, record = back.waiting[0].questions["result"], back.asked[0].questions["result"]
     assert ([c.id for c in form.choices or []], form.default, form.required) == (
         ["Yes"],
         MISSING,
@@ -877,7 +876,7 @@ def test_a_waiting_call_whose_every_saved_choice_its_type_refuses_is_shown_with_
 
     back = Run.from_json(json.dumps(saved), graph)
 
-    (question,) = back.waiting[0].questions
+    (question,) = back.waiting[0].questions.values()
     assert (question.choices, question.default) == (None, MISSING)
     assert json.loads(back.to_json()) == saved
     assert back.with_answers(back.waiting[0], "Sure").resume().status == "complete"
@@ -910,8 +909,7 @@ def test_a_record_of_run_asked_has_no_id_to_answer_by_and_a_deploy_leaves_it_as_
 
     redeployed = Run.from_json(declined.to_json(), _draft_graph(asks=False))
 
-    assert [type(a.question) for a in declined.asked] == [Question, Question]
-    assert all("id" not in a.question.model_dump() for a in declined.asked)
+    assert all("id" not in a.model_dump() for a in declined.asked)
     assert redeployed.asked == declined.asked
 
 

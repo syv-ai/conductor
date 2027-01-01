@@ -167,7 +167,7 @@ print([port.constant_only for port in cut.describe().inputs])  # [False, True]
 
 An editor then offers no edge for `keep`. A graph that wires an edge to it, or makes it a graph input, gets the problem `input_takes_only_a_constant` when it is compiled.
 
-`@node` makes a node without adding it to a registry, and `registry.add(cut)` adds it later. `cut.describe()` is the node as an editor's palette shows it, and `registry.describe()` is the whole palette. Both are pydantic models, so `model_dump(mode="json")` gives you their JSON.
+`@node` makes a node without adding it to a registry, and `registry.add(cut)` adds it later. `cut.describe()` is the node as an editor's palette shows it, and `registry.describe()` is the whole palette. Both are pydantic models, so `model_dump(mode="json")` gives you their JSON. A registry is a mapping from id to node, so `for id, node in registry.items()` goes through them.
 
 ### Widgets
 
@@ -715,7 +715,7 @@ def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
 
 run = Graph.compile(make_graph(assign), registry).run({"ticket": "T-1"})
 print(run.status)                           # waiting
-print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
+print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
 ```
 
 When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them:
@@ -728,7 +728,7 @@ def pick(ticket: str, team: list[str]) -> str:
 
 
 run = Graph.compile(make_graph(pick), registry).run({"ticket": "T-1", "team": ["ida", "al"]})
-print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
+print(run.waiting[0].questions["result"].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
 ```
 
 A form works the same way, with `Param(choices=)` on a field. Since a form has several questions, an `Ask`'s `choices` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:
@@ -756,13 +756,13 @@ stored = run.to_json()  # store this, and the person may answer next week
 
 run = Run.from_json(stored, graph)  # later, with the same graph compiled again
 (waiting,) = run.waiting
-print([question.name for question in waiting.questions])  # ['approved', 'owner', 'note']
+print(list(waiting.questions))  # ['approved', 'owner', 'note']
 
 run = run.with_answers(waiting, {"approved": True, "owner": "ida"}).resume()  # keep the run it returns
 print(run.outputs)  # {'approved': True, 'owner': 'ida', 'note': None}
 ```
 
-The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong answer, whose `ctx.errors` has pydantic's codes or conductor's (`bool_type`, `not_a_choice`), one [`missing_answer`](problems.md#missing_answer) per question left out, and one [`unknown_question`](problems.md#unknown_question) per name that is no question:
+The answer becomes the node's outputs, and the node isn't called again for that call. `note` has a default, so the answer could leave it out. An answer that doesn't fit its questions is refused before anything runs, with every fault at once: one [`invalid_answer_to_question`](problems.md#invalid_answer_to_question) per wrong answer, whose `ctx.errors` has pydantic's types or conductor's (`bool_type`, `not_a_choice`), one [`missing_answer`](problems.md#missing_answer) per question left out, and one [`unknown_question`](problems.md#unknown_question) per name that is no question:
 
 ```python
 from conductor import InvalidCallError
@@ -811,17 +811,17 @@ graph = Graph.compile(approve_and_pay, registry)
 print(graph.run({"bill": {"number": "B-1", "amount": 100}}).outputs)  # {'result': 'paid B-1'}
 
 run = graph.run({"bill": {"number": "B-2", "amount": 900}})
-print([(question.name, question.type) for question in run.waiting[0].questions])  # [('result', 'bool')]
+print({name: question.type for name, question in run.waiting[0].questions.items()})  # {'result': 'bool'}
 print(run.with_answers(run.waiting[0], False).resume().outputs)  # {'result': 'held B-2'}
 ```
 
 `inputs={"bill": [...]}` gives both nodes one graph input, `bill`. `pay` is called once, with `ok` a real `bool`, so `pay(bill, ok=True)` is its unit test.
 
-To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", description="...")(approve_and_pay)`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
+To offer the two nodes as one entry in a palette, turn the graph into a node: `registry.subgraph("approve_and_pay", approve_and_pay, description="...")`. The question then waits on `approval`, inside the subgraph. [A graph inside a graph](subgraphs.md) shows how.
 
 ## When something fails
 
-Raise `NodeError` for a failure you can explain to a person. The host gets your message as you wrote it, and you choose the `code`:
+Raise `NodeError` for a failure you can explain to a person. The host gets your message as you wrote it, and you choose the `type`:
 
 ```python
 from conductor import NodeError
@@ -831,7 +831,7 @@ from conductor import NodeError
 def parse(text: str) -> int:
     """Reads a text as a whole number."""
     if not text.isdigit():
-        raise NodeError("The text is not a number.", code="not_a_number")
+        raise NodeError("The text is not a number.", type="not_a_number")
     return int(text)
 
 
@@ -842,7 +842,7 @@ if run.cause is not None:  # a run that failed, stopped or timed out says why
 
 `run.cause` is the problem that ended the run, and `None` when nothing went wrong. For anything the host needs beyond the message, pass `ctx=`, a dict of plain JSON values: text, numbers, `True` and `False`, `None`, and lists and dicts of them. The host reads it as `run.cause.ctx`.
 
-A host that shows people [its own words](OVERVIEW.md#in-your-own-words) gives a sentence for each code. So it needs a list of your codes. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The code, the message and the `ctx` are then written once, in the function that declares the kind:
+A host that shows people [its own words](OVERVIEW.md#in-your-own-words) gives a sentence for each problem, by its `type`. So it needs a list of yours. Declare each on a `ProblemCatalogue` of your package, as conductor declares its own, and raise it from there. The `type`, the message and the `ctx` are then written once, in the function that declares the kind:
 
 ```python
 from conductor import ProblemCatalogue
@@ -871,10 +871,10 @@ def parse_strictly(text: str) -> int:
 cause = Graph.compile(make_graph(parse_strictly), registry).run({"text": "twelve"}).cause
 assert cause is not None
 print(cause.type, dict(cause.ctx))  # not_a_whole_number {'text': 'twelve'}
-print([kind.code for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
+print([kind.type for kind in PARSE_PROBLEMS])  # ['not_a_whole_number']
 ```
 
-`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then joins your catalogue with conductor's, `ProblemCatalogue.joined(PROBLEMS, PARSE_PROBLEMS)`, and words your codes with the others. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every code its nodes fail with.
+`NodeError.from_problem` makes the error from the problem, and `ExternalError.from_problem` makes one that is retried. A kind a node raises takes keyword-only parameters alone: conductor fills in the call's `loc`, so a problem with a `loc` of its own is refused with a `TypeError`. A host then joins your catalogue with conductor's, `ProblemCatalogue.joined(PROBLEMS, PARSE_PROBLEMS)`, and words your problems with the others. `syv-conductor-nodes` does the same: `conductor_nodes.PROBLEMS` has every problem its nodes fail with.
 
 Any other exception fails the node too. Its traceback goes to the `conductor` logger, and the host gets a fixed message with only the exception's class name, in `cause.ctx["error"]`. That way a value your node handled never leaks out to the host.
 
@@ -986,7 +986,7 @@ from conductor import NodeError
 def photo_size(photo: str) -> int:
     """Measures a photo."""
     if photo.endswith(".txt"):
-        raise NodeError(f"{photo} is no photo.", code="not_a_photo")
+        raise NodeError(f"{photo} is no photo.", type="not_a_photo")
     return len(photo)
 
 
@@ -1101,14 +1101,13 @@ def summarize(name: str) -> str:
 
 
 ready = Graph.compile(make_graph(files, summarize), registry).with_inputs({"names": ["a.pdf", "b.pdf", "c.pdf"]})
-estimated = ready.resume(only_costs_nothing=True)
+estimated = ready.estimate()
 
-print(estimated.status)                       # ready
-print(estimated.progress.nodes["summarize"])  # finished=0 waiting=0 skipped=0 none_input=0 known=3 total=3
-print(estimated.resume().progress.finished)   # 4
+print(estimated.nodes["summarize"])  # finished=0 waiting=0 skipped=0 none_input=0 known=3 total=3
+print(ready.resume().status)         # complete
 ```
 
-`graph.with_inputs` makes a run without starting it. `resume(only_costs_nothing=True)` calls only the free nodes, and `run.progress` then says `summarize` will be called 3 times. The next `resume()` calls the rest, and doesn't call `files` again.
+`graph.with_inputs` makes a run without starting it. `estimate()` calls only the free nodes, and gives the run's progress after that: `summarize` will be called 3 times. It leaves the run as it was, so `resume()` calls `files` too.
 
 A node that takes the run's context (the next section) can't be marked: it uses the host's objects, so its call isn't free ([`costs_nothing_takes_context`](problems.md#costs_nothing_takes_context)). What `run.progress` counts is in `python -m conductor.about running`.
 
@@ -1297,13 +1296,15 @@ def greet(person: str, greeting: str = "Hello") -> str:
 saved = make_graph(greet_v1, constants={"greet.name": "Ida"})
 print(Graph.compile(saved, registry).run().outputs)  # {'result': 'Hello Ida'}: it still runs version 1
 
-moved = registry.upgrade(saved, "greet")
+moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'version': 2, 'inputs': {'person': {'constant': 'Ida'}}}
 ```
 
+`registry.upgrade(saved)` moves every node of the graph to its newest version. `registry.upgrade(saved, "greet")` moves that one node, and with `to=2` to that version. A graph with a node your registry doesn't have is refused, with the problem of every such node.
+
 A port can also go with nothing in its place. Name it in `Upgrade(dropped_inputs=("mood",))` or `dropped_outputs=(...)`: the upgrade removes what the input got, or the edges out of the output and the graph outputs that name it. A port that is gone and named nowhere in the `Upgrade` is refused where the version is declared (`upgrade_missing`), so one lost by accident is caught.
 
-Only the newest version goes on the registry. A saved graph keeps running the version it names, because compiling never upgrades: the host calls `registry.upgrade` and shows the graph's author the result. So `registry["greet"].extra` is the newest version's, and `registry["greet"].versions[1].extra` that of version 1. To tell an editor that a version is going away, and which node to use instead, pass `deprecation=Deprecation(...)`. An editor reads it for a saved graph's node, or an embedded subgraph's release, as `graph.describe().nodes["greet"].deprecation`. The rules are in `python -m conductor.about versions-and-policies`.
+Only the newest version goes on the registry. A saved graph keeps running the version it names, because compiling never upgrades: the host calls `registry.upgrade` and shows the graph's author the result. So `registry["greet"].extra` is the newest version's, and `registry["greet"].versions[1].extra` that of version 1. To say that a version is going away, pass what to use instead: `deprecated="Use version 2"`. An editor reads it for a saved graph's node, or an embedded subgraph's release, as `graph.describe().nodes["greet"].deprecated`. The rules are in `python -m conductor.about versions-and-policies`.
 
 A new version also stops a run made from an earlier one from reusing a node's results after you change something outside its code, such as a library or a data file. A change to the function, or to a prompt template or a helper of its own package that it uses, needs none: reuse sees it (`python -m conductor.about running-again`).
 
@@ -1370,7 +1371,7 @@ def declared(version: NodeDefinition, registry: NodeRegistry[Any]) -> object:
 
 def snapshot(registry: NodeRegistry[Any]) -> dict[str, object]:
     """Returns what each version of each node declares, by ``id@version``."""
-    return {f"{node.id}@{version.version}": declared(version, registry) for node in registry for version in node.versions.values()}
+    return {f"{id}@{number}": declared(version, registry) for id, node in registry.items() for number, version in node.versions.items()}
 
 
 def changed_versions(registry: NodeRegistry[Any], released: dict[str, object]) -> list[str]:

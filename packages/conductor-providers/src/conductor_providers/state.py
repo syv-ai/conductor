@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from conductor_providers.store import StoredRun
 
 #: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.with_cancel`` gives.
-_RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
+_RUN_CANCELLED = {kind.type: kind for kind in PROBLEMS}["run_cancelled"]
 
 
 def reason_in(cancelled: Problem | None) -> str | None:

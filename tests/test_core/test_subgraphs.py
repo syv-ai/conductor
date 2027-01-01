@@ -441,8 +441,11 @@ REGISTRY = registry_of(
 )
 for _id, _record in INNER.items():
     REGISTRY.add(
-        subgraph(_id, title=_id.capitalize(), description=f"The {_id} node.")(
-            GraphRecord.model_validate(_record)
+        subgraph(
+            _id,
+            GraphRecord.model_validate(_record),
+            title=_id.capitalize(),
+            description=f"The {_id} node.",
         )
     )
 
@@ -601,7 +604,7 @@ def _nested(
                 },
                 "outputs": {"result": {"node": next(iter(nodes)), "output": "result"}},
             }
-            registry.add(subgraph(name, title=name, description="For a test.")(record))
+            registry.add(subgraph(name, record, title=name, description="For a test."))
     return registry
 
 
@@ -786,9 +789,9 @@ def _wraps(node_ids: str, used: str, version: int = 1) -> GraphRecord:
 def test_the_line_in_the_message_reads_the_version_the_graph_uses(wrong: int):
     """The subgraph has two versions. One of them compiles, and the graph uses the other."""
     used = {1: "upper", 2: "upper", wrong: "nowhere"}
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(_wraps("x", used[1]))
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
-        _wraps("x", used[2])
+    loud_v1 = subgraph("loud", _wraps("x", used[1]), title="Loud", description="For a test.")
+    loud_v2 = subgraph(
+        "loud", _wraps("x", used[2]), title="Loud", description="For a test.", replaces=loud_v1
     )
     registry = registry_of(upper, loud_v2)
     (problem,) = Graph.compile(make_graph(loud_v2.versions[wrong]), registry).problems
@@ -801,13 +804,13 @@ def test_a_subgraph_left_out_of_the_palette_is_warned_about_with_the_line_that_l
     caplog: LogCaptureFixture,
 ):
     """The broken version isn't the newest, so no warning of its own names what is wrong with it."""
-    wrong = subgraph("loud", title="Loud", description="For a test.")(
-        '{"nodes": {"gone": {"node": "nowhere"}}}'
+    wrong = subgraph(
+        "loud", '{"nodes": {"gone": {"node": "nowhere"}}}', title="Loud", description="For a test."
     )
-    fixed = subgraph("loud", title="Loud", description="For a test.", replaces=wrong)(
-        make_graph(upper)
+    fixed = subgraph(
+        "loud", make_graph(upper), title="Loud", description="For a test.", replaces=wrong
     )
-    uses = subgraph("uses", title="Uses", description="For a test.")(make_graph(wrong))
+    uses = subgraph("uses", make_graph(wrong), title="Uses", description="For a test.")
     registry = registry_of(upper, fixed, uses)
 
     assert "uses" not in [described.id for described in registry.describe().nodes]
@@ -983,9 +986,13 @@ async def _streamed(graph: Graph[None]) -> None:
 
 
 def test_a_subgraphs_new_version_may_contain_its_previous_version():
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
-        make_graph(("first", loud_v1), ("then", upper), edges=[("first.result", "then.text")])
+    loud_v1 = subgraph("loud", make_graph(upper), title="Loud", description="For a test.")
+    loud_v2 = subgraph(
+        "loud",
+        make_graph(("first", loud_v1), ("then", upper), edges=[("first.result", "then.text")]),
+        title="Loud",
+        description="For a test.",
+        replaces=loud_v1,
     )
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
     assert problems(graph) == []
@@ -993,7 +1000,7 @@ def test_a_subgraphs_new_version_may_contain_its_previous_version():
 
 
 def test_a_subgraph_that_contains_its_own_version_is_still_refused():
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
+    loud_v1 = subgraph("loud", make_graph(upper), title="Loud", description="For a test.")
     looping = GraphRecord.model_validate(
         {
             "inputs": {"text": {}},
@@ -1003,16 +1010,16 @@ def test_a_subgraph_that_contains_its_own_version_is_still_refused():
             "outputs": {"result": {"node": "again", "output": "result"}},
         }
     )
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(looping)
+    loud_v2 = subgraph("loud", looping, title="Loud", description="For a test.", replaces=loud_v1)
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
     assert problems(graph) == [("subgraph_contains_itself", ("loud",))]
 
 
 def test_a_circle_is_told_with_the_version_used_and_the_first_node_by_id_that_leads_back():
     """The record lists ``b`` first, and ``a`` leads back too. The version before it is on no circle."""
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
-        _wraps("bac", "loud", 2)
+    loud_v1 = subgraph("loud", make_graph(upper), title="Loud", description="For a test.")
+    loud_v2 = subgraph(
+        "loud", _wraps("bac", "loud", 2), title="Loud", description="For a test.", replaces=loud_v1
     )
     (problem,) = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2)).problems
 
@@ -1020,9 +1027,36 @@ def test_a_circle_is_told_with_the_version_used_and_the_first_node_by_id_that_le
     assert problem.ctx == {"node": "loud", "version": 2, "through": "a"}
 
 
+@pytest.mark.parametrize(
+    "given",
+    [
+        lambda record: record,
+        lambda record: record.model_dump_json(),
+        lambda record: record.model_dump_json().encode(),
+        lambda record: record.model_dump(mode="json"),
+    ],
+    ids=["record", "text", "bytes", "dict"],
+)
+def test_a_subgraph_and_an_upgrade_take_a_record_in_every_form_graph_compile_does(given):
+    record = make_graph(upper)
+    registry = NodeRegistry()
+    registry.add(upper)
+    loud = registry.subgraph("loud", given(record), title="Loud", description="For a test.")
+    assert (registry["loud"], loud.graph) == (loud, record)
+    assert registry.upgrade(given(record), "upper") == Graph.compile(given(record), registry).record
+
+
+def test_a_record_of_the_wrong_shape_given_to_a_subgraph_is_refused_as_graph_compile_refuses_it():
+    with pytest.raises(InvalidCallError) as refused:
+        subgraph("loud", {"nodes": {"shout": {}}}, title="Loud", description="For a test.")
+    with pytest.raises(InvalidCallError) as by_compile:
+        Graph.compile({"nodes": {"shout": {}}}, NodeRegistry())
+    assert refused.value.problems == by_compile.value.problems
+
+
 def test_a_subgraph_keeps_its_own_record_so_changing_the_callers_does_not_change_it():
     record = make_graph(upper)
-    loud = subgraph("loud", title="Loud", description="For a test.")(record)
+    loud = subgraph("loud", record, title="Loud", description="For a test.")
     record.nodes["b"] = NodeRecord(node="exclaim", inputs={"text": input_entry({"constant": "x"})})  # type: ignore[index]
     record.nodes["upper"].inputs["text"] = input_entry({"constant": "y"})  # type: ignore[index]
     assert list(loud.graph.nodes) == ["upper"]
@@ -1193,8 +1227,11 @@ def subgraph_of(node_id: str) -> str:
         record = chain(("d", node_id), outputs=("short", "long"))
         REGISTRY.add(
             subgraph(
-                subgraph_id, title=subgraph_id.capitalize(), description=f"The {subgraph_id} node."
-            )(GraphRecord.model_validate(record))
+                subgraph_id,
+                GraphRecord.model_validate(record),
+                title=subgraph_id.capitalize(),
+                description=f"The {subgraph_id} node.",
+            )
         )
     return subgraph_id
 
@@ -1930,8 +1967,8 @@ def test_results_as_json_refuse_an_inner_value_with_no_json_form_at_its_path():
     def closes(handle: Any) -> str:
         return "closed"
 
-    inside = subgraph("inside", title="Inside", description="For a test.")(
-        make_graph(opens, closes)
+    inside = subgraph(
+        "inside", make_graph(opens, closes), title="Inside", description="For a test."
     )
     run = Graph.compile(make_graph(inside), registry_of(opens, closes, inside)).run({"text": "a"})
 
@@ -2223,7 +2260,7 @@ def _split_and_upper(loop_inside_the_subgraph: bool) -> Graph[Any]:
         if loop_inside_the_subgraph
         else make_graph(upper)
     )
-    registry.add(subgraph("s", title="S", description="The s node.")(inner))
+    registry.add(subgraph("s", inner, title="S", description="The s node."))
     record = (
         make_graph(registry["s"], inputs={"text": "s.text"}, outputs={"r": "s.result"})
         if loop_inside_the_subgraph
@@ -2297,8 +2334,11 @@ def test_a_subgraph_with_no_output_completes_when_its_inner_nodes_do_and_not_bef
 def test_a_subgraph_of_no_nodes_runs_to_empty_results_as_a_graph_of_no_nodes_does():
     registry = registry_of(upper)
     registry.add(
-        subgraph("nothing", title="Nothing", description="The nothing node.")(
-            GraphRecord.model_validate({"nodes": {}})
+        subgraph(
+            "nothing",
+            GraphRecord.model_validate({"nodes": {}}),
+            title="Nothing",
+            description="The nothing node.",
         )
     )
     alone = Graph.compile({"nodes": {}}, registry).run()
@@ -2367,8 +2407,11 @@ def test_a_subgraph_nodes_ports_show_the_labels_its_record_gives_its_graph_ports
     labels its record gives. A graph input of the outer graph that feeds one shows its title, while the ``display``
     stays with the record that declares it."""
     registry = registry_of(shout_labelled)
-    registry.subgraph("loud", title="Loud", description="For a test.")(
-        _labelled_record(title="Text", display={"y": 2})
+    registry.subgraph(
+        "loud",
+        _labelled_record(title="Text", display={"y": 2}),
+        title="Loud",
+        description="For a test.",
     )
     outer = Graph.compile(make_graph(registry["loud"]), registry)
     described = outer.describe().nodes["loud"]
@@ -2387,14 +2430,17 @@ def test_two_subgraph_inputs_with_other_labels_share_one_graph_input_titled_by_t
     """Labels never stop a graph from compiling. Two subgraph inputs whose records give one graph input other
     titles and displays still share it. It shows the outer record's title, else the title both give, else none."""
     registry = registry_of(shout_labelled)
-    registry.subgraph("left", title="Left", description="For a test.")(
-        _labelled_record(title="Text", display={"x": 1})
+    registry.subgraph(
+        "left",
+        _labelled_record(title="Text", display={"x": 1}),
+        title="Left",
+        description="For a test.",
     )
-    registry.subgraph("right", title="Right", description="For a test.")(
-        _labelled_record(title="Words")
+    registry.subgraph(
+        "right", _labelled_record(title="Words"), title="Right", description="For a test."
     )
-    registry.subgraph("same", title="Same", description="For a test.")(
-        _labelled_record(title="Text")
+    registry.subgraph(
+        "same", _labelled_record(title="Text"), title="Same", description="For a test."
     )
 
     def sharing(other: str, **outer_labels: Any) -> Graph[None]:

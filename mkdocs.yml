@@ -9,7 +9,7 @@ nav:
   - Many workers: many-workers.md
   - Runs in your own database: runs-in-your-database.md
   - Illustrated pages: explainers.md
-  - Problem codes: problems.md
+  - Problems: problems.md
   - Upgrading to 5.0: upgrading-to-5.0.md
   - Upgrading to 4.0: upgrading-to-4.0.md
   - Upgrading to 3.0: upgrading-to-3.0.md

@@ -34,7 +34,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 ## What `@node` checks
 
-`@node` checks the declaration when the module is imported. A mistake raises `NodeDeclarationError`. Its `problems` holds one problem, whose `type` is the code.
+`@node` checks the declaration when the module is imported. A mistake raises `NodeDeclarationError`. Its `problems` holds one problem, and its `type` says which mistake it is.
 
 **Id, title and description.**
 - The id is required, since stored graphs hold it.
@@ -119,6 +119,6 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 | Mistake | Fix |
 |---|---|
 | A retry loop inside the node | use `Policy(retries=...)`, and raise `ExternalError` or set `retry_on` |
-| `NodeError(..., code="x")` written out in a package of nodes for others | declare each code once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every code ("When something fails" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md)) |
+| `NodeError(..., type="x")` written out in a package of nodes for others | declare each problem once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every type ("When something fails" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md)) |
 | Catching `Exception` around an `Ask` | `Ask` is a `BaseException`, so `except Exception` lets it through. Don't catch `BaseException` |
 | `Ask(default=value)` on a node with several outputs | write `default={"output_name": value}`, by output name, as the answer is. An `Ask` that doesn't fit the outputs fails the node as `invalid_ask` |

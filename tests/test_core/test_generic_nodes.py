@@ -640,7 +640,7 @@ def test_a_constant_for_a_type_variable_inside_a_subgraph_is_checked_by_the_boun
     inner = make_graph(
         text, kind, edges=[("text.result", f"{kind.id}.value")], constants={f"{kind.id}.extra": 5}
     )
-    inside = subgraph("inside", title="Inside", description="For a test.")(inner)
+    inside = subgraph("inside", inner, title="Inside", description="For a test.")
     graph = Graph.compile(inside.graph, registry_of(text, kind, inside))
     assert [(problem.type, problem.loc) for problem in graph.problems] == [
         ("invalid_value", (kind.id, "extra"))

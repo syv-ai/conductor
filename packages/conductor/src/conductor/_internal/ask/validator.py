@@ -240,7 +240,7 @@ class AnswerValidator(Validator[Any, dict[str, Any]]):
             out that has to be answered, and one ``unknown_question`` per name that isn't a question. For a node of one
             question, and for an answer that is wrong as a whole (no mapping where there are several questions, or
             more than one branch answered), ``invalid_answer``. A wrong answer has ``ctx.errors``, with pydantic's
-            codes and no part of the answer.
+            types and no part of the answer.
     """
 
     def __init__(

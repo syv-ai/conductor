@@ -1474,7 +1474,7 @@ def test_make_graph_never_chains_or_opens_an_input_a_hook_reads_and_compile_says
 
 def _by_name(names: str) -> dict[str, Any]:
     if not names:
-        raise NodeError("no names", code="no_names")
+        raise NodeError("no names", type="no_names")
     return dict.fromkeys(names.split(","), str)
 
 
@@ -1515,7 +1515,7 @@ def _named(person: _Person) -> str:
 
 def _by_field(row: type) -> dict[str, Any]:
     if not type_fields(row):
-        raise NodeError("no fields", code="no_fields")
+        raise NodeError("no fields", type="no_fields")
     return type_fields(row)
 
 
@@ -1593,7 +1593,7 @@ def test_make_graph_names_outputs_by_the_type_an_edge_or_a_graph_input_brings():
 
 def test_make_graph_refuses_a_hook_that_gives_no_outputs_for_a_type_a_subgraph_gives_unless_one_is_named():
     """The nodes inside the subgraph aren't given to ``make_graph``, so it can't know the type. Given too, it can."""
-    found = subgraph("found", title="Found", description="For a test.")(make_graph(_person))
+    found = subgraph("found", make_graph(_person), title="Found", description="For a test.")
 
     for nodes in ((found, _fields), (found, _fields, _shout)):
         with pytest.raises(InvalidCallError) as refused:
@@ -2205,13 +2205,16 @@ def test_a_graph_input_is_given_by_its_name_never_by_a_source_and_an_item_limit_
 
 
 def test_a_subgraph_with_an_unknown_inner_node_is_one_problem_at_the_node_that_uses_it():
-    broken = subgraph("broken", title="Broken", description="For a test.")(
+    broken = subgraph(
+        "broken",
         GraphRecord.model_validate(
             {
                 "nodes": {"x": {"node": "gone"}},
                 "outputs": {"result": {"node": "x", "output": "result"}},
             }
-        )
+        ),
+        title="Broken",
+        description="For a test.",
     )
     graph = Graph.compile(
         {
@@ -2257,8 +2260,9 @@ def split(text: str) -> Series[str]:
     return text.split(",")
 
 
-ENRICH = subgraph("enrich", title="Enrich", description="For a test.")(make_graph(upper, tail))
-PAIR = subgraph("pair", title="Pair", description="For a test.")(
+ENRICH = subgraph("enrich", make_graph(upper, tail), title="Enrich", description="For a test.")
+PAIR = subgraph(
+    "pair",
     GraphRecord.model_validate(
         {
             "inputs": {"x_text": {}, "y_text": {}},
@@ -2275,9 +2279,12 @@ PAIR = subgraph("pair", title="Pair", description="For a test.")(
             },
             "outputs": {"result": {"node": "b", "output": "result"}},
         }
-    )
+    ),
+    title="Pair",
+    description="For a test.",
 )
-COLLECT = subgraph("collect", title="Collect", description="For a test.")(
+COLLECT = subgraph(
+    "collect",
     GraphRecord.model_validate(
         {
             "inputs": {"text": {}},
@@ -2290,7 +2297,9 @@ COLLECT = subgraph("collect", title="Collect", description="For a test.")(
             },
             "outputs": {"result": {"node": "all", "output": "result"}},
         }
-    )
+    ),
+    title="Collect",
+    description="For a test.",
 )
 SUBGRAPHS = registry_of(upper, tail, split, join, both, ENRICH, PAIR, COLLECT)
 
@@ -2345,7 +2354,8 @@ def test_make_graph_makes_a_graph_input_only_of_each_graph_input_a_subgraphs_rec
     ``b`` has a default. ``c`` and ``d`` are each named by two entries, with a default on one of them, so each has a
     default too.
     """
-    halves = subgraph("halves", title="Halves", description="For a test.")(
+    halves = subgraph(
+        "halves",
         GraphRecord.model_validate(
             {
                 "inputs": {
@@ -2370,7 +2380,9 @@ def test_make_graph_makes_a_graph_input_only_of_each_graph_input_a_subgraphs_rec
                     "y": {"node": "y", "output": "result"},
                 },
             }
-        )
+        ),
+        title="Halves",
+        description="For a test.",
     )
 
     record = make_graph(halves)
@@ -3046,7 +3058,7 @@ def test_make_graph_names_an_optional_input_in_inputs_and_the_graph_input_keeps_
 
     assert n_of(("a", _shout), ("b", _shout)) == GraphInputRecord(default=1)
     assert n_of(("a", _shout), ("b", repeat)) == GraphInputRecord()
-    loud = subgraph("loud", title="Loud", description="For a test.")(record)
+    loud = subgraph("loud", record, title="Loud", description="For a test.")
     assert make_graph(loud, inputs={"m": "loud.n"}).inputs["m"] == GraphInputRecord(default=1)
 
 

@@ -632,7 +632,7 @@ def questions(definition, *, leave_out=(), **inputs):
     hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", *leave_out}
     asked = [
         {key: item for key, item in question.items() if key not in hidden}
-        for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"]
+        for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"].values()
     ]
     return asked[0] if len(asked) == 1 else asked
 </script>
@@ -667,8 +667,8 @@ print(run.results)</pre><pre class="out">waiting
   "node": "approve",
   "version": 1,
   "prompt": "Approve 'this is long'?",
-  "questions": [
-    {
+  "questions": {
+    "result": {
       "name": "result",
       "title": null,
       "description": null,
@@ -685,7 +685,7 @@ print(run.results)</pre><pre class="out">waiting
       "takes_any": false,
       "loops": []
     }
-  ],
+  },
   "inputs": {
     "line": "this is long"
   },
@@ -1119,8 +1119,11 @@ def docs(text: str) -&gt; Series[str]:
     """Splits a text into documents."""
     return text.split("\n---\n")
 
-check = subgraph("check", description="Asks about each long line of a document.")(
-    make_graph(lines, approve, edges=[("lines.result", "approve.line")]))
+check = subgraph(
+    "check",
+    make_graph(lines, approve, edges=[("lines.result", "approve.line")]),
+    description="Asks about each long line of a document.",
+)
 registry.add(check)
 checking = Graph.compile(make_graph(docs, check, edges=[("docs.result", "check.text")]), registry)
 print([w.id for w in checking.run({"text": "ok\nfine\n---\nyes\nthis is long"}).waiting])</pre>
@@ -1230,7 +1233,7 @@ print(after.status, after.results["approve"], after.waiting)</pre>
 print([w.id for w in loaded.waiting])
 answered = loaded.with_answers(loaded.waiting[0].id, False)
 print(answered.resume().outputs)
-print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
+print([(a.prompt, a.answer) for a in answered.asked])</pre>
       <pre class="out">['approve@1~23c82614']
 {'result': '2 of 3 approved'}
 [("Approve 'this is long'?", {'result': False})]</pre>
@@ -1265,7 +1268,7 @@ True True</pre>
     <div class="rule">
       <h3>During a stream, the <code>node_waiting</code> event says a call waits</h3>
       <p>A stream sends <a href="running-and-streaming.html#stream"><code>NodeWaiting</code></a> as soon as the <a href="running-and-streaming.html#outcomes">outcome</a> is written, with the <code>Waiting</code> inside.</p>
-      <pre data-lang="py">async for event in graph.with_inputs({"text": "ok\nthis is long\nfine"}).stream():
+      <pre data-lang="py">async for event in graph.stream({"text": "ok\nthis is long\nfine"}):
     print(event.type, event.waiting.id if event.type == "node_waiting" else "")</pre>
       <pre class="out">run_start
 node_start

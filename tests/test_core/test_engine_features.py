@@ -1402,7 +1402,8 @@ def test_again_with_one_subgraph_input_changed_calls_only_the_inner_node_that_re
         calls["confirm"] += 1
         raise Ask(f"ok {b}?")
 
-    box = subgraph("two", title="Two", description="For a test.")(
+    box = subgraph(
+        "two",
         GraphRecord.model_validate(
             {
                 "inputs": {"a": {}, "b": {}},
@@ -1415,7 +1416,9 @@ def test_again_with_one_subgraph_input_changed_calls_only_the_inner_node_that_re
                     "y_result": {"node": "y", "output": "result"},
                 },
             }
-        )
+        ),
+        title="Two",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(("e", box)),

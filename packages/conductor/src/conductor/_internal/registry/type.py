@@ -39,7 +39,7 @@ from typing import Any, Concatenate, Generic, overload
 from pydantic import JsonValue
 
 from conductor._internal.context import C
-from conductor._internal.graph import Graph
+from conductor._internal.graph import Graph, InstanceValidator
 from conductor._internal.node import (
     DeclarationValidator,
     EventValidator,
@@ -57,13 +57,16 @@ from conductor._internal.node import (
     with_defaults,
 )
 from conductor._internal.problem import LOGGER, NodeDeclarationError, declaration_problems
-from conductor._internal.record import GraphRecord
+from conductor._internal.record import GivenRecord, GraphRecord
 from conductor._internal.types import Type
 from conductor._internal.utils import comma_separated, plural, qualified_name
 
 from .describe import RegistryDescription, TypeDescription
 from .upgrade import upgraded
 from .validator import REGISTRY_ARGUMENTS, TitlesValidator
+
+_NODE_ID = InstanceValidator(str, named="str", function="registry.upgrade", argument="node_id")
+_TO = InstanceValidator(int, named="int", function="registry.upgrade", argument="to")
 
 
 def _takes_the_arguments_of[**P, R](
@@ -77,12 +80,13 @@ def _takes_the_arguments_of[**P, R](
     return typed
 
 
-class NodeRegistry(Generic[C]):
+class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
     """The nodes a host offers, by id, and the types they use.
 
-    Look a node up with ``"upper" in registry`` or ``registry["upper"]``. Looping over a registry gives the nodes in
-    the order they were added. It isn't a ``Mapping``, so there is no ``get`` that would quietly answer a misspelled
-    id with ``None``.
+    A registry is a mapping from id to node, in the order the nodes were added: ``registry["upper"]``,
+    ``"upper" in registry``, ``for id, node in registry.items()``. As with any mapping, a loop over it gives the ids,
+    ``==`` compares the ids and their nodes and nothing else, an empty one is false, and it can't be hashed.
+    ``registry["uper"]`` raises a ``KeyError`` that lists the ids, and ``registry.get("uper")`` gives ``None``.
 
     Every node that comes in, by ``add``, ``replace``, ``@registry.node`` or a subregistry, gets the registry's
     defaults. The registry's tags come first, then the node's own. A node's own ``category`` and ``extra`` keys win.
@@ -190,9 +194,6 @@ class NodeRegistry(Generic[C]):
         lines = "".join(f"    {definition!r}\n" for definition in self._nodes.values())
         return f"<NodeRegistry of {plural(len(self._nodes), 'node')}:\n{lines}>"
 
-    def __contains__(self, node_id: object) -> bool:
-        return node_id in self._nodes
-
     def __getitem__(self, node_id: str) -> NodeDefinition:
         """Returns the node with the id ``node_id``.
 
@@ -206,9 +207,9 @@ class NodeRegistry(Generic[C]):
     def __len__(self) -> int:
         return len(self._nodes)
 
-    def __iter__(self) -> Iterator[NodeDefinition]:
-        """Loops over the nodes, in the order they were added."""
-        return iter(self._nodes.values())
+    def __iter__(self) -> Iterator[str]:
+        """Loops over the ids, in the order their nodes were added."""
+        return iter(self._nodes)
 
     # -- the nodes ---------------------------------------------------------------
 
@@ -221,7 +222,12 @@ class NodeRegistry(Generic[C]):
 
         The decorated name is bound to the node as this registry has it, with the registry's defaults applied.
         """
-        return self._adding(node(*args, **kwargs))
+        declare = node(*args, **kwargs)
+
+        def add(function: Callable[..., Any]) -> NodeDefinition:
+            return self._add_one(declare(function))
+
+        return add
 
     @_takes_the_arguments_of(subgraph)
     def subgraph(self, *args: Any, **kwargs: Any) -> Any:
@@ -229,26 +235,17 @@ class NodeRegistry(Generic[C]):
 
         ::
 
-            enrich = registry.subgraph("enrich", description="Adds the company's details.")(record)
+            enrich = registry.subgraph("enrich", record, description="Adds the company's details.")
 
         An id that is already here raises, as with ``registry.node``. What it returns is the node as this registry
         has it, with the registry's defaults applied.
         """
-        return self._adding(subgraph(*args, **kwargs))
+        return self._add_one(subgraph(*args, **kwargs))
 
-    def _adding[T](self, declare: Callable[[T], NodeDefinition]) -> Callable[[T], NodeDefinition]:
-        """Returns ``declare``, which makes a node, with each node it makes added here.
-
-        What the returned function gives back is the node as this registry has it, with the registry's defaults
-        applied.
-        """
-
-        def add(target: T) -> NodeDefinition:
-            definition = declare(target)
-            self.add(definition)
-            return self._nodes[definition.id]
-
-        return add
+    def _add_one(self, definition: NodeDefinition) -> NodeDefinition:
+        """Adds ``definition``, and returns it as this registry has it, with the registry's defaults applied."""
+        self.add(definition)
+        return self._nodes[definition.id]
 
     def add(self, *definitions: NodeDefinition) -> None:
         """Adds nodes, each under its id.
@@ -332,7 +329,7 @@ class NodeRegistry(Generic[C]):
         # named here already is the same type
         held = self._named_types.values()
         named = tuple(dtype for dtype in subregistry._named_types.values() if dtype not in held)
-        self._put(self._added(subregistry), named)
+        self._put(self._added(subregistry.values()), named)
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
         self._category_titles = {**subregistry._category_titles, **self._category_titles}
 
@@ -556,7 +553,7 @@ class NodeRegistry(Generic[C]):
 
         A subgraph offers its own graph's inputs and outputs, and asks when a node inside it asks. Those depend on
         this registry's nodes, so its graph is compiled here once, and kept until the nodes change. When that graph
-        has problems, one warning on the ``conductor`` logger names the subgraph, the codes of its problems and the
+        has problems, one warning on the ``conductor`` logger names the subgraph, the types of its problems and the
         line that lists them, so a host that never runs ``check_registry`` still hears why the subgraph is missing.
         """
         match definition:
@@ -589,13 +586,26 @@ class NodeRegistry(Generic[C]):
 
     # -- graphs ------------------------------------------------------------------
 
-    def upgrade(
-        self, record: GraphRecord | str | bytes, node_id: str, *, to: int | None = None
-    ) -> GraphRecord:
-        """Returns ``record`` with the node ``node_id`` moved to a newer version.
+    @overload
+    def upgrade(self, record: GivenRecord) -> GraphRecord: ...
 
-        The node moves from the version it was saved at to ``to``, or to the newest if ``to`` is ``None``. Each newer
-        version's ``Upgrade`` runs in turn. A step works like this:
+    @overload
+    def upgrade(
+        self, record: GivenRecord, node_id: str, *, to: int | None = None
+    ) -> GraphRecord: ...
+
+    def upgrade(
+        self, record: GivenRecord, node_id: str | None = None, *, to: int | None = None
+    ) -> GraphRecord:
+        """Returns ``record`` with every node moved to its newest version, or with the one node ``node_id`` moved.
+
+        ::
+
+            newest = registry.upgrade(record)
+            step = registry.upgrade(record, "greet", to=2)
+
+        A node moves from the version it was saved at to the newest, or the one node to ``to``. Each newer version's
+        ``Upgrade`` runs in turn. A step works like this:
 
         - Each renamed input takes along what it got: its constant, its graph input or the edges into it.
         - The ``rewrite``, if there is one, gets the node's constants as one dict. Every key it returns becomes a
@@ -613,21 +623,33 @@ class NodeRegistry(Generic[C]):
           if it has no default, and it runs on its default if it has one. Drops apply before renames, by old
           names, so a rename may land on a dropped name.
 
-        A node already at ``to`` gives back a copy of the record, unchanged. The record returned isn't compiled. Compile it to
-        show the author what the newer version makes of it. Compiling never upgrades on its own.
+        With no node id, each node is moved after those it reads, so the order of the record's keys never matters.
+
+        A node already at that version stays as it is. A subgraph is a node like any other: it moves to the newest
+        version of the subgraph, and the nodes inside belong to that version. The record returned is a new one, and it
+        isn't compiled. Compile it to show the author what the newer version makes of it. Compiling never upgrades on its own.
 
         Args:
             record: The graph record to upgrade.
-            node_id: The id of the node in the record to move.
-            to: The version to move it to, or ``None`` for the newest.
+            node_id: The id of the one node in the record to move, or ``None`` for every node.
+            to: The version to move that node to, or ``None`` for the newest.
 
         Raises:
-            InvalidCallError: The record has no node ``node_id``, this registry doesn't have its node, or it can't
+            TypeError: ``to`` is given with no ``node_id``, since a version is that of one node.
+            InvalidCallError: The problems of every node that can't be moved, and then none is. ``node_id`` or ``to`` is of another
+                type (``invalid_argument``), the record has no node
+                ``node_id``, this registry doesn't have a node or the version it is saved at, or a node can't
                 move to ``to``. Also ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised`` if a rewrite raises,
                 ``cannot_move_to_version_rewrite_returned_invalid`` if it returns no dict of input names,
                 ``invalid_value`` if it returns a value that can't be written as JSON, and
                 ``invalid_record_from_upgrade`` if it gives a value to an input that edges lead into.
         """
+        if to is not None and node_id is None:
+            raise TypeError("registry.upgrade takes to= only with the id of the node to move")
+        if node_id is not None:
+            _NODE_ID(node_id)
+        if to is not None:
+            _TO(to)
         return upgraded(self._nodes, record, node_id, to=to)
 
 

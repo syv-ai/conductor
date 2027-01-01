@@ -1,4 +1,4 @@
-"""Moving one node of a graph record to a newer version of its node, for ``registry.upgrade``.
+"""Moving the nodes of a graph record to newer versions, for ``registry.upgrade``.
 
 Say ``split`` at version 1 takes an input ``sep``. Version 2 calls it ``separator``, and says so with
 ``Upgrade(renamed_inputs={"sep": "separator"})``. Upgrading a record whose ``split`` is at version 1 moves whatever
@@ -26,40 +26,70 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any
 
+from conductor._internal.graph import node_order
 from conductor._internal.node import NodeDefinition, RewriteValidator, Upgrade, gone_inputs
 from conductor._internal.problem import (
     InvalidCallError,
+    Problem,
     author_code_problem,
     call_problems,
     compile_problems,
 )
-from conductor._internal.record import GraphRecord, RecordValidator, graph_inputs_taken
+from conductor._internal.record import (
+    GivenRecord,
+    GraphRecord,
+    RecordValidator,
+    graph_inputs_taken,
+)
 
 
 def upgraded(
     nodes: Mapping[str, NodeDefinition],
-    record: GraphRecord | str | bytes,
-    node_id: str,
+    record: GivenRecord,
+    node_id: str | None,
     *,
     to: int | None,
 ) -> GraphRecord:
-    """Returns ``record`` with the node ``node_id`` moved to version ``to``, or to the newest if ``to`` is ``None``.
+    """Returns ``record`` with one node moved to another version, or with every node moved to its newest.
 
-    This is ``registry.upgrade``, whose docstring says what each step does. After each step, the new record is
-    checked again with ``RecordValidator``, so a step can't write a record that breaks the rules. Say a rewrite
-    gives a value to an input that edges lead into, or that takes a graph input. That input would have two kinds of
-    entry at once, so the record is refused, and the problem names the step.
+    A step may drop an output that an input downstream reads, and that input can then take a constant from a rewrite. So
+    each node is moved after those it reads.
+
+    This is ``registry.upgrade``, whose docstring says what each step does.
 
     Args:
         nodes: The registry's nodes, by id.
         record: The graph record to upgrade.
-        node_id: The id of the node in the record to move.
+        node_id: The id of the node in the record to move, or ``None`` for every node.
         to: The version to move it to, or ``None`` for the newest.
+
+    Raises:
+        InvalidCallError: See ``registry.upgrade``. It has the problems of every node that can't be moved.
+    """
+    graph = RecordValidator()(record)
+    problems: list[Problem] = []
+    for moved_id in node_order(graph.nodes)[0] if node_id is None else [node_id]:
+        try:
+            graph = _with_node_moved(nodes, graph, moved_id, to)
+        except InvalidCallError as refused:
+            problems.extend(refused.problems)
+    if problems:
+        raise InvalidCallError(problems)
+    return graph
+
+
+def _with_node_moved(
+    nodes: Mapping[str, NodeDefinition], graph: GraphRecord, node_id: str, to: int | None
+) -> GraphRecord:
+    """Returns ``graph`` with the node ``node_id`` moved to version ``to``, or to the newest if ``to`` is ``None``.
+
+    After each step, the new record is checked again with ``RecordValidator``, so a step can't write a record that
+    breaks the rules. Say a rewrite gives a value to an input that edges lead into, or that takes a graph input. That
+    input would have two kinds of entry at once, so the record is refused, and the problem names the step.
 
     Raises:
         InvalidCallError: See ``registry.upgrade``.
     """
-    graph = RecordValidator()(record)
     node_record = graph.nodes.get(node_id)
     if node_record is None:
         raise InvalidCallError([call_problems.node_not_in_graph(node_id, node_id=node_id)])
@@ -157,7 +187,7 @@ def _rewritten(
     graph input or edges keeps them, and a key the rewrite returns for one gives its entry two kinds, which the
     record validator refuses.
 
-    The rewrite is the node author's code. A ``NodeError`` it raises keeps its code and message. Any other exception
+    The rewrite is the node author's code. A ``NodeError`` it raises keeps its type and message. Any other exception
     goes to the ``conductor`` logger, and the problem has only its class name.
 
     Args:

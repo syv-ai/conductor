@@ -77,7 +77,7 @@ def test_a_waiting_calls_question_and_a_failures_cause_are_written_as_records():
     failed = _payload(NodeFailed(loc=("n",), cause=Problem(type="boom", msg="Boom.", loc=("n", 2))))
 
     waiting_record = _payload(waiting)["waiting"]
-    (question,) = waiting_record["questions"]
+    (question,) = waiting_record["questions"].values()
     assert (
         waiting_record["id"].partition("~")[0],
         waiting_record["prompt"],
@@ -115,7 +115,7 @@ def test_a_completion_is_counts_and_a_float_that_isnt_finite_in_a_question_is_te
             node="n",
             version=1,
             prompt="?",
-            questions=[],
+            questions={},
             inputs={"x": float("nan")},
         ),
     )

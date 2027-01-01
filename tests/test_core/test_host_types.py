@@ -790,8 +790,11 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
     )
     graph = Graph.compile(record, registry)
     run = graph.run({"name": "home"})
-    place = registry.subgraph("place", title="Place", description="For a test.")(
-        make_graph(locate, outputs={"where": "locate.result"})
+    place = registry.subgraph(
+        "place",
+        make_graph(locate, outputs={"where": "locate.result"}),
+        title="Place",
+        description="For a test.",
     )
     outer = Graph.compile(make_graph(place, plot, edges=[("place.where", "plot.point")]), registry)
 
@@ -843,7 +846,7 @@ def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> N
     (waiting,) = run.waiting
     queued = run.with_answers({waiting.id: Point(3, 4)})
 
-    assert [question.name for question in waiting.questions] == ["result"]
+    assert [question.name for question in waiting.questions.values()] == ["result"]
     assert queued.resume().outputs == {"result": Point(3, 4)}
     assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume().outputs == {
         "result": Point(3, 4)
