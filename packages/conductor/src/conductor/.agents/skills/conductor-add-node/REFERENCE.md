@@ -73,13 +73,13 @@ def columns(names: Annotated[str, Param(title="Column names")]) -> Mapping[str, 
 
 
 @dataclass(frozen=True)
-class Checked[T]:                     # generic outputs: each takes the type that arrives on the edge
+class Checked[T]:                     # generic outputs: each takes the type that arrives
     passed: T = SKIPPED
     failed: T = SKIPPED
 
 
 @node("check", title="Check", description="Sends a value one way if it passed and the other if it failed.", category="logic")
-def check[T](value: T, ok: bool) -> Checked[T]:        # a node for any type: T is bound by the edge when a graph is compiled
+def check[T](value: T, ok: bool) -> Checked[T]:        # a node for any type: T is the type that arrives, once a graph is compiled
     return Checked(passed=value) if ok else Checked(failed=value)
 
 
