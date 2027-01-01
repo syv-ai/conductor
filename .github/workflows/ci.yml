@@ -22,18 +22,26 @@ jobs:
         run: uvx ruff@0.17.0 check .
       - name: Ruff format
         run: uvx ruff@0.17.0 format --check .
-
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: "**/pyproject.toml"
       - name: Install
         run: uv sync --all-groups
       - name: Mypy
         run: uv run mypy packages
+
+  # the oldest Python conductor runs on and the newest; the packages' classifiers name the same ones
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: "**/pyproject.toml"
+      - name: Install
+        run: uv sync --all-groups
       - name: Pytest
         run: uv run pytest tests/ -q -m "not slow"
