@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+## [5.0.0]
+
 [Upgrading from 4.x to 5.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-5.0.md) says what to do in a host, step by step, with a function that rewrites stored graphs and a check that finds the stored runs it concerns. The entries below have the details.
 
 - **A description says what its value is made of (additive).** An input or a question whose type is a pydantic model, a dataclass or a `TypedDict` has `fields`, and one whose type is a union of them has `one_of`. Each is a list of `PortDescription`, so an editor draws a form, or a follow-up question, with the code that draws one port.
@@ -1494,7 +1496,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v4.7.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/syv-ai/conductor/compare/v4.7.0...v5.0.0
 [4.7.0]: https://github.com/syv-ai/conductor/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/syv-ai/conductor/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/syv-ai/conductor/compare/v4.5.0...v4.6.0
