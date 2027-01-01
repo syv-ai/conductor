@@ -1659,14 +1659,29 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def host_type_not_supported(*, id: str, cls: str) -> str:
-    """``@host_type`` is put above a class that pydantic can't validate or write as JSON.
+def type_not_supported_by_pydantic(*, cls: str) -> str:
+    """An input's or output's type, what is under an ``@host_type``, or a field of either is a class pydantic can't check.
 
-    To fix it, make the class a pydantic model or a dataclass, with ``@host_type`` above ``@dataclass``. Or give the class its own ``__get_pydantic_core_schema__``.
+    Pydantic knows a model, a dataclass, an enum and the standard library's common classes. Of any other class it can't
+    tell what a value is, or how to write one as JSON. ``@host_type`` gives a class a name, and doesn't say that either.
+
+    To fix it for a class of your own, make it a pydantic model or a dataclass, with any ``@host_type`` above
+    ``@dataclass``. A class from a library can't be changed. Put it in a pydantic model of your own, on a field that
+    says how a value is checked and written, and use the model as the type::
+
+        class Link(BaseModel):
+            url: Annotated[
+                httpx.URL,
+                PlainValidator(httpx.URL, json_schema_input_type=str),
+                PlainSerializer(str, return_type=str),
+            ]
+
+    The function in ``PlainValidator`` gets a value of the class as well as its JSON, and returns one of the class.
+    ``json_schema_input_type`` says what the JSON is, so an editor can show a field for it. The function in
+    ``PlainSerializer`` returns the JSON.
 
     Args:
-        id: The id given.
-        cls: The class.
+        cls: The class, by its module and name.
 
     Example:
         class Plain:
@@ -1674,11 +1689,16 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
                 self.path = path
 
 
-        declaration_refused(lambda: host_type("plain", title="Plain")(Plain))
+        def opened(file: Plain) -> str:
+            return file.path
+
+
+        declaration_refused(lambda: node("opened")(opened))
     """
     return (
-        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a pydantic model or a "
-        "dataclass, with @host_type above @dataclass, or give it its own __get_pydantic_core_schema__."
+        f"pydantic can't check {cls} or write it as JSON. If the class is yours, make it a pydantic model or a dataclass, "
+        "with any @host_type above @dataclass. If it is a library's, put it in a pydantic model of your own, on a field that "
+        f"says how: Annotated[{cls}, PlainValidator(...), PlainSerializer(...)]."
     )
 
 
@@ -1711,7 +1731,7 @@ def type_not_named(*, cls: str, suggested_id: str, suggested_title: str) -> str:
         declaration_refused(lambda: node("unnamed-type")(unnamed_type))
     """
     return (
-        f"{cls} is the type of a port, and it has no @host_type of its own. "
+        f"{cls} is used as a type, and it has no @host_type of its own. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class, also where a parent class '
         "has one, since a subclass doesn't inherit it. A model or a dataclass that has a field needs none."
     )
@@ -1755,7 +1775,7 @@ def type_name_not_an_id(
         declaration_refused(lambda: node("walked")(walked))
     """
     return (
-        f"{cls} is the type of a port, and its name can't be its id: {reason.rstrip('.')}. "
+        f"{cls} is used as a type, and its name can't be its id: {reason.rstrip('.')}. "
         f'Write @host_type("{suggested_id}", title="{suggested_title}") above the class.'
     )
 

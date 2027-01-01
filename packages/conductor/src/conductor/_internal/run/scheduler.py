@@ -1616,18 +1616,15 @@ class Scheduler:
             if isinstance(error, node.policy.retry_on)
             else run_problems.execution_failed
         )
-        where = place_text(node.node_path)
+        where = place_text(loc)
         if retry is None:
-            problem = author_code_problem(
-                error, "node %r failed for item %r", where, item_indexes, raised=kind
-            )
+            problem = author_code_problem(error, "node %r failed", where, raised=kind)
         else:
             next_attempt, due_in = retry
             problem = author_code_problem(
                 error,
-                "node %r failed for item %r on attempt %d of %d; the next attempt is due in %s seconds",
+                "node %r failed on attempt %d of %d; the next attempt is due in %s seconds",
                 where,
-                item_indexes,
                 next_attempt.number,
                 node.policy.retries + 1,
                 due_in,

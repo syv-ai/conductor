@@ -54,8 +54,20 @@ def test_a_section_is_found_by_its_slug_or_a_part_of_it(name: str, heading: str,
     assert heading in body and word in body
 
 
-def test_get_section_unknown_returns_none():
-    assert about.get_section("definitely-not-a-section") is None
+@pytest.mark.parametrize("name", ["unknown_graph_input", "unknown-graph-input"])
+def test_a_problem_is_found_by_its_type_as_an_error_prints_it(name: str):
+    result = _cli(name)
+
+    assert (result.returncode, result.stdout.splitlines()[0]) == (0, "### `unknown_graph_input`")
+
+
+def test_a_section_is_found_by_its_heading():
+    assert about.get_section("Asking a person") == about.get_section("asking-a-person")
+
+
+@pytest.mark.parametrize("name", ["definitely-not-a-section", "?"])
+def test_get_section_unknown_returns_none(name: str):
+    assert about.get_section(name) is None
 
 
 def test_sections_do_not_bleed_past_same_or_higher_heading():

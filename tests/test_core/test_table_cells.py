@@ -1602,6 +1602,121 @@ def test_each_fault_in_rows_a_caller_gives_is_at_its_row_and_column():
     ]
 
 
+class Sale(TypedDict):
+    region: str
+    amount: float
+
+
+_REGION = {"name": "region", "type": "str", "values": ["N", "S"]}
+
+
+@pytest.mark.parametrize(
+    ("columns", "loc", "column", "msg"),
+    [
+        (
+            [_REGION, {"name": "amount", "type": "float", "values": [1.0, "x"]}],
+            ["columns", 1, "values", 1],
+            None,
+            "Input should be a valid number",
+        ),
+        (
+            [_REGION, {"name": "amount", "type": "str", "values": ["x", "y"]}],
+            ["columns", 1, "values", 0],
+            "amount",
+            "column 'amount': Input should be a valid number",
+        ),
+        (
+            [_REGION, {"name": "amount", "values": [1.0, 2.0]}],
+            ["columns", 1],
+            None,
+            "a column's 'type' must be one of bool, int, float, str, bytes, date, datetime, time, timedelta, "
+            "Decimal, json",
+        ),
+        (
+            [_REGION, {"name": "amount", "type": "float"}],
+            ["columns", 1, "values"],
+            None,
+            "required",
+        ),
+        (
+            [_REGION, {"name": "amount", "type": "float", "values": [1.0, None]}],
+            ["columns", 1],
+            "amount",
+            "column 'amount' has a blank cell, and its type doesn't allow blanks",
+        ),
+        (
+            [_REGION],
+            ["columns"],
+            "amount",
+            "the column 'amount' is missing, and the row type needs it",
+        ),
+    ],
+    ids=["not of its word", "not of its row type", "no type", "no values", "blank", "left out"],
+)
+@pytest.mark.parametrize("inside", [False, True], ids=["alone", "in a list"])
+def test_a_fault_in_a_tables_json_is_at_its_path_there(
+    columns: list[dict[str, Any]], loc: list[Any], column: str | None, msg: str, inside: bool
+):
+    """So an editor marks the cell in what it sent, whichever check found the fault."""
+    table = {"columns": columns}
+    with pytest.raises(InvalidCallError) as refused:
+        if inside:
+            _given_to_a_graph(list[Table[Sale]], [table])
+        else:
+            _given_to_a_graph(Table[Sale], table)
+
+    (problem,) = refused.value.problems
+    first = problem.ctx["errors"][0]
+    assert (first["loc"], problem.ctx.get("column")) == ([0, *loc] if inside else loc, column)
+    assert msg in first["msg"]
+
+
+class Stock(TypedDict):
+    region: str
+    count: int
+
+
+@pytest.mark.parametrize(
+    ("table", "loc"),
+    [
+        (
+            {"columns": [_REGION, {"name": "count", "type": "int", "values": [1, 2**70]}]},
+            ["columns", 1],
+        ),
+        (
+            {"columns": [_REGION, {"name": "count", "type": "json", "values": [1, 2**70]}]},
+            ["columns", 1],
+        ),
+        ([{"region": "N", "count": 1}, {"region": "S", "count": 2**70}], ["count"]),
+    ],
+    ids=["columns", "columns, as json", "rows"],
+)
+@pytest.mark.parametrize("hint", [Table[Stock], Table], ids=["with a row type", "bare"])
+@pytest.mark.parametrize("inside", [False, True], ids=["alone", "in a list"])
+def test_a_column_a_saved_run_cant_keep_is_at_its_place_in_the_form_it_was_given_in(
+    table: Any, loc: list[Any], hint: Any, inside: bool
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(list[hint] if inside else hint, [table] if inside else table)
+
+    (problem,) = refused.value.problems
+    (error,) = problem.ctx["errors"]
+    assert error["type"] == "column_not_saved"
+    assert error["loc"] == ([0, *loc] if inside else loc)
+    assert problem.ctx["column"] == "count"
+
+
+def test_what_is_no_table_is_told_the_forms_json_has_for_one():
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(Table[Sale], {"region": ["N"]})
+
+    (problem,) = refused.value.problems
+    assert problem.ctx["reason"] == (
+        "a table must be a list with one object per row, or an object with its columns, as "
+        '{"columns": [{"name", "type", "values"}]}; in Python it may be a polars.DataFrame too'
+    )
+
+
 @pytest.mark.parametrize("hint", [Table, Table[TaskRow]], ids=["bare", "declared"])
 def test_a_row_that_isnt_an_object_is_refused_in_the_words_for_json(hint: Any):
     """A caller may have sent the rows over HTTP, where there is no dictionary."""

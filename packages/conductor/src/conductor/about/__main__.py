@@ -16,7 +16,7 @@ Usage: python -m conductor.about [section]
   (no args)              print the rules
   problems               print every problem, with an example of each
   sections               list the section slugs of both pages
-  <slug>                 print the matching section (prefix/substring ok)
+  <slug or type>         print one section, by its slug, a problem's type, or a part of either
   -h, --help             show this message
 """
 
