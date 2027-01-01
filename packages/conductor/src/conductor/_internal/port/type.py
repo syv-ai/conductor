@@ -210,9 +210,9 @@ class Port:
         The JSON schema is that of the whole value, narrowed to ``limited_to`` (``Type.narrowed``) when it is given. So the
         ``enum`` in it lists the same choices as ``choices``, which a ``Series`` has on its items.
 
-        The title, the description and each choice's title are the registry's own where ``titles`` gives one
-        (``registry.with_titles``), and the node's everywhere else. A choice the ``Ask`` titles itself keeps the
-        ``Ask``'s title: the registry's replaces only the title the port's type gives a choice.
+        The title, the description and those of each choice are the registry's own where ``titles`` gives one
+        (``registry.with_titles``), and the node's everywhere else. A choice the ``Ask`` words itself keeps the
+        ``Ask``'s words: the registry's replace only those the port's type gives a choice.
 
         Args:
             limited_to: Some of the values the type takes, as an ``Ask`` offers them, or ``None`` for all of them.

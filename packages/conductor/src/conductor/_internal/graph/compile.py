@@ -30,7 +30,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple, TypeVar, assert_never
+from typing import Any, Literal, NamedTuple, TypeVar, assert_never, cast
 
 from pydantic import MISSING, JsonValue
 
@@ -66,7 +66,7 @@ from conductor._internal.record import (
     SourcesEntry,
     graph_inputs_taken,
 )
-from conductor._internal.types import Param, Type, choice_key
+from conductor._internal.types import ChoiceTitles, Param, Type, titles_by_key
 
 from .agreed_type import agreed_port, agrees
 from .branches import conflicting_edges, required_by_input, required_for
@@ -1113,8 +1113,8 @@ def _graph_port(
     It has the type of ``of_type``, so it reads and writes the same values, and the widget the ports ``typed`` agree on,
     if any. Its title is the record's, when the record gives one. Otherwise it is the title that every port in
     ``shown_by`` has, and none when they differ, so an editor shows the name. Its description follows the same rule.
-    So does each choice's title, which a registry may give (``registry.with_titles``): the one that every port with
-    choices shows, or else the type's own.
+    So do each choice's title and description, which a registry may give (``registry.with_titles``): the one that every
+    port with choices shows, or else the type's own.
 
     Say ``shout`` and ``whisper`` take the graph input ``line``, titled "Line" and "Text". The graph input has no
     title, unless the record gives it one, as in ``{"title": "Text"}``. Had both been titled "Line", it would be
@@ -1131,14 +1131,20 @@ def _graph_port(
     first = next(iter(typed), of_type)
     same_widget = all(port.description.widget == first.description.widget for port in typed)
     shown_choices = [
-        {choice_key(choice.id): choice.title for choice in port.description.choices}
+        titles_by_key(port.description.choices)
         for port in shown_by
         if port.description.choices is not None
     ]
     choice_titles = {
-        choice_key(choice.id): choice.title
-        for choice in first.description.choices or ()
-        if all(shown.get(choice_key(choice.id)) == choice.title for shown in shown_choices)
+        key: cast(
+            ChoiceTitles,
+            {
+                name: text
+                for name, text in titles.items()
+                if all(shown.get(key, {}).get(name) == text for shown in shown_choices)
+            },
+        )
+        for key, titles in titles_by_key(first.description.choices or ()).items()
     }
     titles = {port.description.title for port in shown_by}
     descriptions = {port.description.description for port in shown_by}

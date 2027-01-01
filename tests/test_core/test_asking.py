@@ -439,10 +439,13 @@ def test_a_hosts_own_choice_is_a_plain_choice_with_its_fields_as_keywords_on_a_p
 
     (given,) = plain.describe().inputs["x"].choices or ()
     (subclassed,) = own.describe().inputs["x"].choices or ()
-    assert (type(given), given.model_dump()) == (Choice, {"id": "ida", "title": "Ida", "team": "s"})
+    assert (type(given), given.model_dump()) == (
+        Choice,
+        {"id": "ida", "title": "Ida", "description": None, "team": "s"},
+    )
     assert (type(subclassed), subclassed.model_dump()) == (
         Choice,
-        {"id": "ida", "title": "Ida", "team": "s", "since": None},
+        {"id": "ida", "title": "Ida", "description": None, "team": "s", "since": None},
     )
 
 
@@ -472,7 +475,13 @@ def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_bac
             choices=[Person("ida", "Ida B.", team="sales", since=datetime.date(2026, 1, 2))],
         )
 
-    expected = {"id": "ida", "title": "Ida B.", "team": "sales", "since": "2026-01-02"}
+    expected = {
+        "id": "ida",
+        "title": "Ida B.",
+        "description": None,
+        "team": "sales",
+        "since": "2026-01-02",
+    }
     described = assign.describe().inputs["team"]
     assert type(described).model_validate_json(described.model_dump_json()) == described
     graph, run = _once(assign, ticket="T-1")
@@ -484,6 +493,46 @@ def test_a_hosts_own_choice_is_shown_the_same_live_in_a_description_and_read_bac
     assert answered.outputs == {"result": "ida"}
     for read in (answered, Run.from_json(answered.to_json(), graph)):
         assert [c.model_dump() for c in read.asked[0].questions[0].choices or ()] == [expected]
+
+
+DATABASES = [Choice("pg", "Postgres", "One server, SQL"), Choice("lite", "SQLite")]
+
+
+def test_a_choices_description_is_shown_wherever_its_title_is():
+    """In the description of an input and of a graph input, in the question, in ``run.asked`` and in a run read back.
+    One with none has the ``description`` ``null``, as a port has, and a saved run leaves it out."""
+
+    @node("pick", title="Pick", description="For a test.", asks=True)
+    def pick(db: Annotated[str, Param(choices=DATABASES)]) -> str:
+        raise Ask("Which one?", choices=DATABASES)
+
+    expected = [
+        {"id": "pg", "title": "Postgres", "description": "One server, SQL"},
+        {"id": "lite", "title": "SQLite", "description": None},
+    ]
+    graph = Graph.compile(make_graph(pick, defaults={"pick.db": "pg"}), registry_of(pick))
+    run = graph.run_sync()
+    loaded = Run.from_json(run.to_json(), graph)
+    answered = loaded.with_answers("pick", "lite")
+    for port in (
+        pick.describe().inputs["db"],
+        graph.inputs["db"],
+        run.waiting[0].questions[0],
+        loaded.waiting[0].questions[0],
+        answered.asked[0].questions[0],
+    ):
+        assert port.model_dump(mode="json")["choices"] == expected
+    saved = json.loads(run.to_json())["outcomes"]["pick"]["questions"]["0"]["choices"]["result"]
+    assert saved == [expected[0], {"id": "lite", "title": "SQLite"}]
+
+
+def test_a_choices_description_is_text_or_none():
+    with pytest.raises(ValidationError) as refused:
+        Choice("pg", "Postgres", description=7)  # type: ignore[arg-type]
+
+    assert [(error["type"], error["loc"]) for error in refused.value.errors()] == [
+        ("string_type", ("description",))
+    ]
 
 
 def test_a_choice_with_a_set_in_a_keyword_is_refused_since_a_set_has_no_order():
@@ -517,7 +566,7 @@ def test_a_choice_is_read_by_the_type_it_is_a_value_of_so_1_on_a_float_is_1_0():
             (2.0, float),
         ]
     assert (
-        '"choices":[{"id":1.0,"title":"1"},{"id":2.0,"title":"Double"}]'
+        '"choices":[{"id":1.0,"title":"1","description":null},{"id":2.0,"title":"Double","description":null}]'
         in scale.describe().model_dump_json()
     )
 
@@ -2476,7 +2525,7 @@ def test_a_question_record_is_json_a_host_draws_from_with_no_graph_loaded():
                 "type_variables": [],
                 "json_schema": {"type": "string", "enum": ["ida"]},
                 "loops": [],
-                "choices": [{"id": "ida", "title": "Ida B."}],
+                "choices": [{"id": "ida", "title": "Ida B.", "description": None}],
                 "default": "ida",
                 "widget": {"type": "textarea", "rows": 4},
                 "description": None,

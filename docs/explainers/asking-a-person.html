@@ -789,7 +789,8 @@ def confirm(ticket: str) -&gt; bool:
 }</pre></template>
   <template id="q-1"><pre data-lang="py" data-slot="code">@node("urgency", asks=True)
 def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
-        Choice("low", "Low"), Choice("high", "High")])]:
+        Choice("low", "Low"),
+        Choice("high", "High", "Someone starts today")])]:
     raise Ask(f"How urgent is {ticket}?")</pre><script type="text/x-python">print(dumps(questions(urgency, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
   "name": "result",
   "is_series": false,
@@ -799,7 +800,18 @@ def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
     "type": "string"
   },
   "required": true,
-  "choices": [{"id": "low", "title": "Low"}, {"id": "high", "title": "High"}]
+  "choices": [
+    {
+      "id": "low",
+      "title": "Low",
+      "description": null
+    },
+    {
+      "id": "high",
+      "title": "High",
+      "description": "Someone starts today"
+    }
+  ]
 }</pre></template>
   <template id="q-2"><pre data-lang="py" data-slot="code">@node("assign", asks=True)
 def assign(ticket: str) -&gt; str:
@@ -815,7 +827,18 @@ def assign(ticket: str) -&gt; str:
   },
   "required": true,
   "default": "bo",
-  "choices": [{"id": "ida", "title": "Ida B."}, {"id": "bo", "title": "Bo K."}]
+  "choices": [
+    {
+      "id": "ida",
+      "title": "Ida B.",
+      "description": null
+    },
+    {
+      "id": "bo",
+      "title": "Bo K.",
+      "description": null
+    }
+  ]
 }</pre><pre data-lang="py" data-slot="code">assigning = run_alone(assign, ticket="T1")
 refused(lambda: assigning.with_answers("assign", None))
 refused(lambda: assigning.with_answers("assign", {}))</pre><pre class="out" data-slot="code">invalid_answer ('answers', 'assign')
@@ -842,15 +865,18 @@ def people(ticket: str) -&gt; Series[str]:
   "choices": [
     {
       "id": "ida",
-      "title": "Ida B."
+      "title": "Ida B.",
+      "description": null
     },
     {
       "id": "bo",
-      "title": "Bo K."
+      "title": "Bo K.",
+      "description": null
     },
     {
       "id": "eva",
-      "title": "Eva L."
+      "title": "Eva L.",
+      "description": null
     }
   ]
 }</pre><pre data-lang="py" data-slot="code">picking = run_alone(people, ticket="T1")
@@ -907,7 +933,18 @@ def close(ticket: str) -&gt; Closing:
   {
     "name": "escalate_to",
     "required": false,
-    "choices": [{"id": "ida", "title": "ida"}, {"id": "bo", "title": "bo"}]
+    "choices": [
+      {
+        "id": "ida",
+        "title": "ida",
+        "description": null
+      },
+      {
+        "id": "bo",
+        "title": "bo",
+        "description": null
+      }
+    ]
   }
 ]</pre></template>
   <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass

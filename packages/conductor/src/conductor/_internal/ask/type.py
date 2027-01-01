@@ -50,7 +50,7 @@ class Ask(BaseException):
         choices: The values the person may pick from, when they come from the run's data, such as a list on an
             input or in the context. Choices you know when you write the node are its contract, so they go on its
             return type instead, with ``Param(choices=)``. Each is a value, or a ``Choice`` to give it a
-            title. For a node with one output, pass a list. For a node with several, pass a mapping from
+            title and a description. For a node with one output, pass a list. For a node with several, pass a mapping from
             output name to list, naming only the outputs you want to limit. On a ``Series`` output, the person may
             pick several.
         default: A proposed answer. It has the answer's shape: a value for a node with one output, or a mapping by

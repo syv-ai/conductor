@@ -1,9 +1,9 @@
 """Choices: a fixed list of values a person picks from.
 
 A type can say which values it takes, with ``Param(choices=...)`` or a ``Literal``. A node that raises ``Ask``
-can offer choices too. Each one is a ``Choice``, an id with a title::
+can offer choices too. Each one is a ``Choice``, an id with a title, and a description if it needs one::
 
-    Annotated[str, Param(choices=[Choice("ida", "Ida B."), Choice("bo", "Bo K.")])]
+    Annotated[str, Param(choices=[Choice("ida", "Ida B."), Choice("bo", "Bo K.", "Away until Monday")])]
 
 Two steps use them. First, the choices are checked against the type and converted to JSON (``choices_schema``,
 which ``read_choices`` checks by). A list of choices offers at least one and none twice (``choice_list``), and a
@@ -12,18 +12,18 @@ Later, each value is checked against the choices. That second step compares JSON
 the text of each choice, ``pick_texts`` the text of each value picked, and ``check_one_of`` refuses a pick that
 isn't one of the choices. A message names the choices with ``choices_in_message``.
 
-A registry may give choices titles of its own (``registry.with_titles``), keyed by ``choice_key``. ``retitled_choices``
-puts them on, for what a host is shown only: the type keeps the choices it declares, and an ``Ask``'s own title for a
-choice wins over the registry's.
+A registry may give choices titles and descriptions of its own (``registry.with_titles``), a ``ChoiceTitles`` for each,
+keyed by ``choice_key``. ``retitled_choices`` puts them on, for what a host is shown only: the type keeps the choices it
+declares, and an ``Ask``'s own words for a choice win over the registry's.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from enum import Enum
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, TypedDict, cast
 
-from pydantic import ConfigDict, GetPydanticSchema, JsonValue, ValidationError
+from pydantic import ConfigDict, GetPydanticSchema, JsonValue, ValidationError, with_config
 from pydantic_core import (
     CoreSchema,
     PydanticKnownError,
@@ -50,9 +50,13 @@ from conductor._internal.problem import (
     value_free_errors,
 )
 
+from .host_type import NotBlank
+
 
 class Choice(ConductorModel):
     """One option a person can pick, with an id and a title: ``Choice("ida", "Ida B.")``.
+
+    A description says more about it: ``Choice("pg", "Postgres", "One server, SQL")``.
 
     A host can add more fields to say more about an option, such as an icon. Pass them as keywords, or declare
     them on a subclass. A choice is kept as its JSON form, as a saved run keeps it: once a type or an ``Ask`` has
@@ -63,31 +67,59 @@ class Choice(ConductorModel):
     Attributes:
         id: The value an answer has when this choice is picked.
         title: What a person sees for it.
+        description: A longer text about it, for an editor to show under the title. ``None`` when there is none.
     """
 
     model_config = ConfigDict(extra="allow")
 
     id: object
     title: str
+    description: str | None = None
 
     # Pydantic checks a choice from data, such as a saved run's, field by field, and doesn't call __init__ for it.
     # Called with the fields as keywords, __init__ would raise a TypeError for a missing title, where pydantic says
     # "missing" at the field.
     @validated_field_by_field
-    def __init__(self, id: object, title: str, **more: object) -> None:  # noqa: A002  "id" is what a host calls it
-        """Makes a choice from its id and title, given in that order.
+    def __init__(
+        self,
+        id: object,  # noqa: A002  "id" is what a host calls it
+        title: str,
+        description: str | None = None,
+        **more: object,
+    ) -> None:
+        """Makes a choice from its id, title and description, given in that order.
 
         Args:
             id: The value an answer has when this choice is picked.
             title: What a person sees for it.
+            description: A longer text about it.
             **more: Any other fields a host gives it.
         """
         fields: dict[str, object] = {
             "id": id,
             "title": title,
+            "description": description,
             **more,
         }  # passed as keywords, since the base class's own signature names no fields
         super().__init__(**fields)
+
+
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class ChoiceTitles(TypedDict, total=False):
+    """A host's own title and description for one choice of an input or output.
+
+    ``registry.with_titles`` gives them to a choice by its id, as in another language. What they leave out keeps the
+    node's words::
+
+        {"title": "Store bogstaver", "description": "Hele teksten med store bogstaver."}
+
+    Attributes:
+        title: The choice's title.
+        description: The choice's longer text.
+    """
+
+    title: NotBlank
+    description: NotBlank
 
 
 def choices_schema(
@@ -296,22 +328,43 @@ def choice_key(choice_id: object) -> str:
     return choice_id if isinstance(choice_id, str) else canonical_json(choice_id)
 
 
-def retitled_choices(
-    choices: Iterable[Choice], titles: Mapping[str, str], own: Iterable[Choice]
-) -> tuple[Choice, ...]:
-    """Returns ``choices``, each with the title ``titles`` gives its key (``choice_key``), where the choice has the
-    title its type gives it.
+def titles_by_key(choices: Iterable[Choice]) -> dict[str, ChoiceTitles]:
+    """Returns the title and the description of each of ``choices``, by its key (``choice_key``).
 
-    ``own`` is the type's own choices. A choice titled otherwise, as an ``Ask`` may title it, keeps its title, since
-    the ``Ask`` is the more specific of the two.
+    A choice with no description has only its title.
     """
-    own_titles = {choice_key(choice.id): choice.title for choice in own}
-    return tuple(
-        choice.model_copy(update={"title": titles[key]})
-        if (key := choice_key(choice.id)) in titles and choice.title == own_titles.get(key)
-        else choice
-        for choice in choices
-    )
+    titles: dict[str, ChoiceTitles] = {}
+    for choice in choices:
+        titles[choice_key(choice.id)] = own = ChoiceTitles(title=choice.title)
+        if choice.description is not None:
+            own["description"] = choice.description
+    return titles
+
+
+def retitled_choices(
+    choices: Iterable[Choice], titles: Mapping[str, ChoiceTitles], own: Iterable[Choice]
+) -> tuple[Choice, ...]:
+    """Returns ``choices``, each with the title and the description ``titles`` gives its key (``choice_key``).
+
+    ``own`` is the type's own choices. An ``Ask`` may give a choice other words than its type does, and keeps them,
+    since the ``Ask`` is the more specific of the two. So each text is replaced only where the choice has the one its
+    type gives it.
+    """
+    own_titles = titles_by_key(own)
+
+    def retitled(choice: Choice) -> Choice:
+        key = choice_key(choice.id)
+        if key not in titles or key not in own_titles:
+            return choice
+        return choice.model_copy(
+            update={
+                name: text
+                for name, text in titles[key].items()
+                if getattr(choice, name) == own_titles[key].get(name)
+            }
+        )
+
+    return tuple(map(retitled, choices))
 
 
 def pick_texts(written: Any, *, several: bool) -> list[str]:

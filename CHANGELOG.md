@@ -4,6 +4,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
+- **A choice has a description (additive).** `Choice("pg", "Postgres", description="One server, SQL")` gives an editor a longer text to show under the title. It is shown wherever the title is: in the description of an input or a graph input, in a question and in `run.asked`.
+  - It is text or `None`, and `null` in the JSON when there is none. A saved run leaves it out then, and reads back as before.
+  - A `Choice` keeps any other keyword too, so a `description` was kept before, whatever it was. **What may stop working:** one that isn't text is refused, in a saved run too.
+- **`registry.with_titles` gives a choice a title and a description (breaking).** Each choice takes the texts a node and a port do, as the new `ChoiceTitles`. An `Ask`'s own text for a choice wins over the registry's, each on its own.
+  - **What a host changes:** `{"choices": {"upper": "Store"}}` is `{"choices": {"upper": {"title": "Store"}}}`. The old form is refused where the registry is built.
 - **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
   - The `Args:` section of the docstring, in Google's style, describes the inputs.
   - A node's descriptions have one source. With `description=` on the decorator, or a `Param`'s or `Field`'s on any input, all are from the code and the docstring isn't read. An output is described in its own `Param` either way.

@@ -206,7 +206,12 @@ from conductor.widgets import Dropdown, Textarea
 def translate(
     text: Annotated[str, Param(title="Text", widget=Textarea())],
     language: Annotated[
-        str, Param(title="Language", choices=[Choice("da", "Danish"), Choice("en", "English")], widget=Dropdown())
+        str,
+        Param(
+            title="Language",
+            choices=[Choice("da", "Danish"), Choice("en", "English", "British spelling")],
+            widget=Dropdown(),
+        ),
     ] = "en",
 ) -> str:
     """Translates a text."""
@@ -214,10 +219,11 @@ def translate(
 
 
 print([port.widget for port in translate.describe().inputs.values()])  # [{'type': 'textarea', 'rows': 4}, {'type': 'dropdown'}]
-print(translate.describe().inputs["language"].choices)  # (Choice(id='da', title='Danish'), Choice(id='en', title='English'))
+print(translate.describe().inputs["language"].model_dump()["choices"])
+# ({'id': 'da', 'title': 'Danish', 'description': None}, {'id': 'en', 'title': 'English', 'description': 'British spelling'})
 ```
 
-`Choice("en", "English")` is the value the input gets, its `id`, and then the `title` a person reads. Without titles, write `Param(choices=["da", "en"])`, or type the input `Literal["da", "en"]`, which gives the same choices and the same `enum` in its JSON schema. A `Literal` takes no `Param(choices=)`, so titled choices always go on the plain type.
+`Choice("en", "English")` is the value the input gets, its `id`, and then the `title` a person reads. A third text is its `description`, for the editor to show under the title. Without titles, write `Param(choices=["da", "en"])`, or type the input `Literal["da", "en"]`, which gives the same choices and the same `enum` in its JSON schema. A `Literal` takes no `Param(choices=)`, so titled choices always go on the plain type.
 
 `describe()` gives each widget as the JSON the editor gets. What each widget is for, and its settings, is in `python -m conductor.about conductor-widgets`.
 
@@ -736,11 +742,11 @@ def assign(ticket: str) -> Annotated[str, Param(choices=["ida", "bo"])]:
 
 
 run = Graph.compile(make_graph(assign), registry).run_sync({"ticket": "T-1"})
-print(run.status)                           # waiting
-print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='bo', title='bo'))
+print(run.status)                               # waiting
+print(run.waiting[0].questions[0].json_schema)  # {'enum': ['ida', 'bo'], 'type': 'string'}
 ```
 
-When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them:
+When the choices are data, such as a team that changes from run to run, they come in on an input, and the `Ask` offers them. Each is a value, or a `Choice` with a title and a description:
 
 ```python
 @registry.node("pick", asks=True)
@@ -750,7 +756,7 @@ def pick(ticket: str, team: list[str]) -> str:
 
 
 run = Graph.compile(make_graph(pick), registry).run_sync({"ticket": "T-1", "team": ["ida", "al"]})
-print(run.waiting[0].questions[0].choices)  # (Choice(id='ida', title='ida'), Choice(id='al', title='al'))
+print(run.waiting[0].questions[0].json_schema)  # {'enum': ['ida', 'al'], 'type': 'string'}
 ```
 
 A form works the same way, with `Param(choices=)` on a field. Since a form has several questions, an `Ask`'s `choices` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:

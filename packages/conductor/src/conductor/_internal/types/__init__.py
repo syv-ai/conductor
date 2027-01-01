@@ -36,6 +36,7 @@ The full rules are in the reference: ``python -m conductor.about types``.
 from .choice import (
     Choice,
     Choices,
+    ChoiceTitles,
     check_one_of,
     choice_key,
     choice_texts,
@@ -43,6 +44,7 @@ from .choice import (
     choices_schema,
     pick_texts,
     retitled_choices,
+    titles_by_key,
 )
 from .column import Column
 from .fields import UnreadableFieldError, field_of
@@ -85,6 +87,7 @@ __all__ = [
     "TYPE_ID",
     "UNTYPED",
     "Choice",
+    "ChoiceTitles",
     "Choices",
     "Column",
     "KindByKey",
@@ -122,6 +125,7 @@ __all__ = [
     "retitled_choices",
     "split_hint",
     "takes_null",
+    "titles_by_key",
     "type_fields",
     "union_members",
     "written_as_json",
