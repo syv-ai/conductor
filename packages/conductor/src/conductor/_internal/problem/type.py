@@ -36,7 +36,12 @@ from pydantic import Field, JsonValue
 from conductor._internal.base import ConductorModel
 from conductor._internal.utils import comma_separated
 
-from .error_types import error_keys, is_of_a_types_own_check, known_error_types
+from .error_types import (
+    error_keys,
+    is_of_a_types_own_check,
+    known_error_types,
+    record_fault_messages,
+)
 from .sentences import NOTHING, fields, filled, sentence_faults
 
 #: The ``ctx`` keys a sentence names an input by: ``name`` for a graph input, and ``input`` for a node's. No kind of
@@ -389,10 +394,9 @@ class ProblemCatalogue:
         and is, are ``–`` in a host's sentence. The words for an error in a table's column come after the column's name,
         ``'age': mindst 18``, unless they or the sentence name it.
 
-        A problem of no kind here is worded by the words for an error of its type, as ``extra_forbidden`` of a graph
-        record is.
+        A fault in the shape of a graph record, such as ``extra_forbidden``, is worded by the words for that error.
 
-        Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a type with no words,
+        Any problem can be given. It is ``problem.msg`` where no sentence here says the same: for a type of no kind here,
         a message a node wrote itself, and a problem that an earlier version saved with another message or ``ctx``.
 
         A sentence has the graph's name for an input. A host that shows its own title for it gives that as ``name``::
@@ -406,14 +410,18 @@ class ProblemCatalogue:
                 the graph's name.
         """
         kind = self._kinds.get(problem.type)
-        if (
-            kind is None
-        ):  # a fault in a record's shape is an error itself, so the words for the error are its own
+        # a fault in a record's shape is an error itself, and no kind made it
+        messages = (
+            record_fault_messages(problem.type, problem.ctx)
+            if kind is None
+            else {filled(kind.sentence, problem.ctx)}
+        )
+        # a message a node wrote itself, or an earlier version did, is shown as it is
+        if problem.msg not in messages:
+            return problem.msg
+        if kind is None:
             worded = self._error_in_words(problem.type, problem.ctx, names_column=False)
             return problem.msg if worded is None else worded
-        # a problem of the kind as it is now has the message the kind's sentence gives
-        if filled(kind.sentence, problem.ctx) != problem.msg:
-            return problem.msg
         own = self._sentences.get(problem.type)
         sentence = kind.sentence if own is None else own
         ctx = dict(problem.ctx)

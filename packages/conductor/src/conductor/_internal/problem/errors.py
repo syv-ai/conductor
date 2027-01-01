@@ -63,7 +63,7 @@ from pydantic_core.core_schema import ErrorType
 from conductor._internal.base import place_text, plain_json, writable_text
 from conductor._internal.utils import comma_separated
 
-from .error_types import OWN_ERRORS, QUOTING_KEYS, ConstantMessage
+from .error_types import OWN_ERRORS, QUOTING_KEYS, ConstantMessage, pydantic_messages
 from .run_problems import external_failed, node_error
 from .type import Problem
 
@@ -510,21 +510,7 @@ def _message_holds_no_value(fault: ErrorDetails) -> bool:
     ctx = fault.get("ctx", {})
     if QUOTING_KEYS & ctx.keys():
         return False
-    known: InitErrorDetails = {"type": cast(ErrorType, fault["type"]), "loc": (), "input": None}
-    if ctx:
-        known["ctx"] = ctx
-    try:
-        # pydantic words some errors one way for a Python value and another for JSON: a list is an array there
-        return fault["msg"] in {
-            ValidationError.from_exception_data("", [known], input_type=read_from).errors()[0][
-                "msg"
-            ]
-            for read_from in ("python", "json")
-        }
-    # the type is any text a validator gave: one pydantic doesn't know (KeyError), or a ctx without the keys its
-    # message needs (TypeError)
-    except (KeyError, TypeError):
-        return False
+    return fault["msg"] in pydantic_messages(fault["type"], ctx)
 
 
 #: Checks the ``ctx`` a node gives its ``NodeError``. It may only have JSON values, since a problem is saved and

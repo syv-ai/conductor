@@ -133,7 +133,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - The problem of a call a run made still names the call, `("shout", 1)`: in `run.cause`, `run.failed_calls`, events and `Waiting`. `run.cause` of a run that couldn't go on at all has the place a refused call has: `("context",)`, `("run_id", "nodes", "shout")`, or `("nodes", "shout", "inputs", "texts")` for a constant list over the item limit.
   - **What a host changes:** read `loc[1]` where it read `loc[0]` for a graph's problem. `docs/upgrading-to-5.0.md` has a table of every old `loc` and its new one.
 - **A fault in the shape of a graph record is a problem of its own type, and `invalid_record` is gone (breaking).** A key a record doesn't have is `extra_forbidden` at `("nodes", "shout", "foo")`, with pydantic's own message, where it was `invalid_record` with the error inside `ctx.errors`. So it reads as `GraphRecord.model_validate` and FastAPI say it, without the value sent. `Graph.compile`, `read_json`, `subgraph`, `registry.upgrade` and the routes give it, one problem for each fault.
-  - `with_sentences(errors={"extra_forbidden": ...})` words such a problem, and any other whose type no kind has.
+  - `with_sentences(errors={"extra_forbidden": ...})` words such a problem. A message a node wrote itself under the same type stays as it is.
   - **What a host changes:** read `problem.type` for `problem.ctx["errors"][0]["type"]`, and take `invalid_record` out of its own sentences.
 - **One mistake has one problem type, whoever makes it (breaking).** Its `loc` says where it is, so the type needn't.
 

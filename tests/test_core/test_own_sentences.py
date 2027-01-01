@@ -70,6 +70,66 @@ def test_a_fault_in_a_records_shape_is_worded_by_the_hosts_words_for_that_error(
     }
 
 
+def _entry(**entry: Any) -> dict[str, Any]:
+    return {"nodes": {"a": {"node": "x", "inputs": {"text": entry}}}}
+
+
+_SHAPE_FAULTS: dict[str, Any] = {
+    "json_invalid": "{",
+    "repeated_key": '{"nodes": {}, "nodes": {}}',
+    "missing": {"nodes": {"a": {}}},
+    "extra_forbidden": {"foo": 1},
+    "model_type": {"outputs": {"o": "a.result"}},
+    "bool_is_not_a_number": {"nodes": {"a": {"node": "x", "version": True}}},
+    "not_a_name": {"nodes": {"a.b": {"node": "x"}}},
+    "not_a_field": _entry(sources=[{"node": "b", "output": "r", "field": ""}]),
+    "repeated_source": _entry(sources=[{"node": "b", "output": "r"}] * 2),
+    "no_sources": _entry(sources=[]),
+    "one_of_constant_graph_input_sources": _entry(),
+    "output_has_field": {"outputs": {"o": {"node": "a", "output": "r", "field": "f"}}},
+    "no_json_form": {"nodes": {"a": {"node": "x\ud83d"}}},
+    "finite_number": _entry(constant=float("nan")),
+    "blank_text": {"inputs": {"i": {"title": " "}}},
+    "not_a_type": {"inputs": {"i": {"type": "int | str"}}},
+    "columns_without_a_table": {
+        "inputs": {"i": {"type": "int", "columns": [{"name": "c", "type": "int"}]}}
+    },
+    "repeated_column": {
+        "inputs": {"i": {"type": "Table", "columns": [{"name": "c", "type": "int"}] * 2}}
+    },
+    "too_short": {"inputs": {"i": {"type": "Table", "columns": []}}},
+}
+
+
+@pytest.mark.parametrize("error_type", _SHAPE_FAULTS)
+def test_a_hosts_words_stand_for_any_fault_in_a_records_shape_and_for_no_message_of_a_nodes_own(
+    error_type: str,
+) -> None:
+    """The type alone says too little: a node may fail with one, and a host may have a kind of that name."""
+    danish = PROBLEMS.with_sentences(errors={error_type: "duer ikke"})
+    with pytest.raises(InvalidCallError) as refused:
+        Graph.compile(_SHAPE_FAULTS[error_type], registry_of())
+    (fault,) = refused.value.problems
+    by_a_node = NodeError("The attachment has no pages", type=error_type).problems[0]
+
+    # the words for an error in a column come after the column's name
+    words = "'c': duer ikke" if "column" in fault.ctx else "duer ikke"
+    assert (fault.type, danish.words(fault)) == (error_type, words)
+    assert danish.words(Problem.model_validate_json(fault.model_dump_json())) == words
+    assert danish.words(by_a_node) == "The attachment has no pages"
+
+
+def test_a_problem_of_a_hosts_kind_named_as_an_error_keeps_its_message() -> None:
+    own = ProblemCatalogue()
+
+    @own.problem
+    def missing(*, file: str) -> str:
+        return f"The file {file} is gone."
+
+    danish = PROBLEMS.with_sentences(errors={"missing": "mangler"})
+    assert danish.words(missing(file="a.txt")) == "The file a.txt is gone."
+
+
 def test_words_that_end_in_a_full_stop_do_not_double_the_sentences() -> None:
     assert DANISH.words(_refused(AGE, "x")) == "'age' kan ikke bruges: Skriv et helt tal."
 
