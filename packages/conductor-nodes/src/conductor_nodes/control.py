@@ -202,7 +202,13 @@ def _conditions(cases: list[Case]) -> dict[str, Any]:
         NodeError: As ``_by_name`` does. ``value`` and ``cases`` are taken, since the node has those inputs already.
     """
     return {
-        name: Annotated[bool | None, param]
+        name: Annotated[
+            bool | None,
+            param,
+            Param(
+                description="Yes sends the value this way, unless an earlier case is yes. A missing answer counts as no."
+            ),
+        ]
         for name, param in _by_name(cases, "value", "cases").items()
     }
 
@@ -254,8 +260,14 @@ def _sent(value: object, taken: str, cases: Sequence[Case]) -> dict[str, Any]:
     policy=Policy(costs_nothing=True),
 )
 def if_[T](
-    value: T,
-    cases: Annotated[list[Case], Param(min_length=1)] = [{"name": "then"}],
+    value: Annotated[T, Param(description="What to send on. It can be anything.")],
+    cases: Annotated[
+        list[Case],
+        Param(
+            min_length=1,
+            description="The ways the value can go, tried in this order. The name of a case adds a yes-or-no input and an output, and its title is what people see. Left out, there is one case, 'then'.",
+        ),
+    ] = [{"name": "then"}],
     **conditions: bool | None,
 ) -> dict[str, Any]:
     """Sends ``value`` to the output of the first of ``cases`` whose condition is true, or to ``else`` when none is.
@@ -286,7 +298,20 @@ def if_[T](
     policy=Policy(costs_nothing=True),
 )
 def switch[T](
-    value: T, case: str, cases: Annotated[list[SwitchCase], Param(min_length=1)]
+    value: Annotated[T, Param(description="What to send on. It can be anything.")],
+    case: Annotated[
+        str,
+        Param(
+            description="The text that says which way to go. It must match a case exactly, capital letters and spaces too."
+        ),
+    ],
+    cases: Annotated[
+        list[SwitchCase],
+        Param(
+            min_length=1,
+            description="The ways the value can go. The name of a case adds an output, and is the text it matches unless you give another as 'equals'. Its title is what people see.",
+        ),
+    ],
 ) -> dict[str, Any]:
     """Sends ``value`` to the output of the one of ``cases`` that matches ``case``, or to ``else`` when none does.
 
@@ -305,7 +330,11 @@ def switch[T](
     description="Gives the first value when the switch is on, and the second when it is off.",
     policy=Policy(costs_nothing=True),
 )
-def choose[T](when: bool | None, then: T, otherwise: T) -> Annotated[T, Param(title="Chosen")]:
+def choose[T](
+    when: Annotated[bool | None, Param(description="The switch. A missing answer counts as off.")],
+    then: Annotated[T, Param(description="The value to give when the switch is on.")],
+    otherwise: Annotated[T, Param(description="The value to give when the switch is off.")],
+) -> Annotated[T, Param(title="Chosen")]:
     """Returns ``then`` when ``when`` is true, and ``otherwise`` when it is false or ``None``.
 
     Both values are inputs, and both must have a value, so a branch not taken on either one skips the node. That
@@ -324,7 +353,15 @@ def choose[T](when: bool | None, then: T, otherwise: T) -> Annotated[T, Param(ti
     description="Gives the value, or the fallback when the value is missing.",
     policy=Policy(costs_nothing=True),
 )
-def default[T](value: T | None, fallback: T) -> T:
+def default[T](
+    value: Annotated[
+        T | None,
+        Param(
+            description="The value to give when there is one. An empty text and 0 are values too."
+        ),
+    ],
+    fallback: Annotated[T, Param(description="What to give when the value is missing.")],
+) -> T:
     """Returns ``value``, or ``fallback`` when ``value`` is ``None``.
 
     When ``value`` is ``None``, the nodes after it get ``fallback``. If ``value`` comes from a skipped branch, this
