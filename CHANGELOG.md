@@ -4,7 +4,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 ## [Unreleased]
 
-- **A run that only waits takes next to no processor time (fix).** An awaited or streamed run woke 20 times a second while it waited for a call, so 300 of them on a server took up to half a core or more. Each now sleeps until it has something to do. One thread, `conductor-flags`, reads the `cancel` and `hand_back` of every such run, and is there only while there are any. A `cancel` is heard as soon as before, within about 50 ms. One whose `is_set` is your own is now read on that thread, so keep it quick.
+- **A run that only waits takes next to no processor time (fix).** An awaited or streamed run woke 20 times a second while it waited for a call, so 300 of them on a server took about a third of a core, and 1,000 took two and a half. Each now sleeps until it has something to do. One thread, `conductor-flags`, reads the `cancel` and `hand_back` of every such run, and is there only while there are any. A `cancel` is heard as soon as before, within about 50 ms. One whose `is_set` is your own is now read on that thread, so keep it quick: a slow one delays the `cancel` of other runs.
 
 ## [5.0.0]
 
