@@ -13,6 +13,7 @@ A node can also be a whole graph record, used as one step in another graph. That
 The package has these parts:
 
 - ``declare.py`` has ``@node`` and ``subgraph()``, which make a node definition.
+- ``docstring.py`` reads a person's texts from a function's docstring.
 - ``type.py`` has what they make, ``FunctionDefinition`` and ``SubgraphDefinition``, and ``Upgrade``, which moves a
   graph from one version of a node to the next.
 - ``hook.py`` has ``Hook``, a function that works out some of a node's inputs or outputs when a graph is compiled.

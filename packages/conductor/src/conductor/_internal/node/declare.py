@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-import itertools
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import Field as DataclassField
@@ -49,6 +48,7 @@ from conductor._internal.record import GivenRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
 from conductor._internal.utils import written_out
 
+from .docstring import read_docstring
 from .hook import Hook
 from .policy import Policy
 from .source import read_code
@@ -108,7 +108,8 @@ def node(
         title: The node's name, as a person reads it in a palette. By default it is the id written out:
             ``"split-lines"`` is "Split lines".
         description: What the node does, for a person. By default it is the first paragraph of the function's
-            docstring, joined to one text. Give it where a person should read something else.
+            docstring, and ``Args:`` there describes the inputs. A node that writes any description in its code, this
+            one or an input's ``Param(description=)``, takes none from its docstring.
         version: The version number. By default it is one more than the version ``replaces`` names, or 1.
         category: A group to show the node under in a palette.
         tags: Words to find the node by in a palette.
@@ -202,14 +203,8 @@ def node(
                 for name in hook.value_inputs
             }
             for name in read_by_a_hook:
-                port = inputs[name]
-                inputs[name] = Port(
-                    name,
-                    annotated(port.hint, Param(constant_only=True)),
-                    port.default,
-                    is_output=False,
-                )
-            described = {**shared, "description": shared["description"] or _summary_of(target)}
+                inputs[name] = _with_param(inputs[name], Param(constant_only=True))
+            node_description, inputs = _described(target, shared["description"], inputs)
             definition = FunctionDefinition(
                 function=target,
                 _inputs=inputs,
@@ -221,7 +216,7 @@ def node(
                 compute_added_inputs=added_inputs_hook,
                 compute_outputs=outputs_hook,
                 asks=asks,
-                **described,
+                **{**shared, "description": node_description},
             )
         # Each fault in the function is placed at the node's id, with its version.
         except NodeDeclarationError as error:
@@ -350,14 +345,27 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
     }
 
 
-def _summary_of(function: Callable[..., Any]) -> str | None:
-    """Returns the first paragraph of a function's own docstring as one text, or ``None`` if it has none.
+def _described(
+    function: Callable[..., Any], description: str | None, inputs: Mapping[str, Port]
+) -> tuple[str | None, dict[str, Port]]:
+    """Returns a node's description, and its inputs with theirs, all from the code or all from the docstring.
 
-    What comes after the first blank line, such as ``Args:``, is for a developer. A method that overrides another
-    doesn't take the other's docstring.
+    They are from the code when it has any of them: ``description=``, or a description in the ``Param`` of an input.
+    Its docstring is then for a developer. A name in the docstring that is no input, such as the ``Context``
+    parameter, is a developer's too.
     """
-    lines = (line.strip() for line in (function.__doc__ or "").strip().splitlines())
-    return " ".join(itertools.takewhile(bool, lines)) or None
+    if description is not None or any(port.param.description for port in inputs.values()):
+        return description, dict(inputs)
+    summary, of_names = read_docstring(function)
+    return summary, {
+        name: _with_param(port, Param(description=of_names[name])) if name in of_names else port
+        for name, port in inputs.items()
+    }
+
+
+def _with_param(port: Port, param: Param) -> Port:
+    """Returns the input ``port`` with ``param`` on top of its hint's own."""
+    return Port(port.name, annotated(port.hint, param), port.default, is_output=False)
 
 
 def _read_signature(
