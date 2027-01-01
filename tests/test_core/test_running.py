@@ -17,6 +17,7 @@ import contextvars
 import gc
 import logging
 import math
+import signal
 import subprocess
 import sys
 import threading
@@ -3588,6 +3589,48 @@ def test_a_run_that_finds_a_cancel_alone_ends_cancelled_though_a_hand_back_is_se
 
     ended = _bounded(last())
     assert (ended.type, ended.run.status) == ("run_end", "cancelled")
+
+
+def test_a_plain_run_with_a_cancel_needs_no_thread(monkeypatch: MonkeyPatch):
+    """It runs where none can start, as when the interpreter shuts down."""
+
+    @node("shout")
+    def shout(text: str) -> str:
+        return text + "!"
+
+    def refused(thread: Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    graph = Graph.compile(make_graph(shout), registry_of(shout))
+    monkeypatch.setattr(Thread, "start", refused)
+    assert graph.run_sync({"text": "a"}, cancel=ThreadEvent()).outputs == {"result": "a!"}
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_kill"), reason="it sends a signal to one thread")
+@pytest.mark.parametrize("limits", [{}, {"timeout": 60.0}, {"cancel": ThreadEvent()}])
+def test_a_ctrl_c_that_another_thread_gets_ends_a_plain_run_that_waits_for_a_call(
+    limits: dict[str, Any],
+):
+    """Python raises it on the main thread, once that thread wakes. The call goes on until the test lets it go."""
+    release = ThreadEvent()
+
+    @node("held", policy=Policy(concurrency=2))
+    def held(text: str) -> str:
+        time.sleep(0.2)  # until the run waits for this call
+        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+        release.wait(BOUND)
+        return text
+
+    began = time.monotonic()
+    # a process a shell started in the background ignores a Ctrl-C
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            Graph.compile(make_graph(held), registry_of(held)).run_sync({"text": "a"}, **limits)
+        assert time.monotonic() - began < BOUND / 2
+    finally:
+        release.set()
+        signal.signal(signal.SIGINT, before)
 
 
 @pytest.mark.parametrize("asked", [("hand_back",), ("cancel",), ("hand_back", "cancel")])
