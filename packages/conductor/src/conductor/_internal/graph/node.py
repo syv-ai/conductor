@@ -152,7 +152,7 @@ class _CompiledNodeBase:
     def described_outputs(self) -> dict[str, PortDescription]:
         """Returns each output as an editor shows it, by name.
 
-        A waiting call shows its questions this way too, when its ``Ask`` sets no choices or default.
+        A waiting call shows its questions this way too, when its ``Ask`` sets no choices, suggestions or default.
         """
         return {name: port.description for name, port in self.outputs.items()}
 
@@ -264,7 +264,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
     def ask_validator(self) -> AskValidator:
         """The validator for an ``Ask`` the node raises. Built when the node first asks.
 
-        It checks the ``Ask``'s choices and default against the node's outputs, which the answer fills. If the node
+        It checks the ``Ask``'s choices, suggestions and default against the node's outputs, which the answer fills. If the node
         doesn't say ``asks=True``, every ``Ask`` is refused with ``ask_not_declared``.
 
         It's built here, after compiling, and not at ``@node``. That's because a generic node's outputs get their
