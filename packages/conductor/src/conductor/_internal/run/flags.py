@@ -11,6 +11,7 @@ waits costs that thread a read of its flags, and doesn't wake. The thread is the
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import os
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -21,10 +22,11 @@ SECONDS_BETWEEN_READS = 0.05
 
 
 class _Watch:
-    """The flags of one run, and how to wake it."""
+    """The flags of one run, and how to wake it. They are read with the context variables of the thread that makes this."""
 
     def __init__(self, flags: Sequence[Callable[[], bool]], wake: Callable[[], None]) -> None:
         self._flags, self._wake = flags, wake
+        self._variables = contextvars.copy_context()
 
     def read(self) -> None:
         """Wakes the run if one of its flags is set.
@@ -33,7 +35,7 @@ class _Watch:
         reads the flag itself and raises what that raises, so the fault stays with the run whose flag it is.
         """
         try:
-            is_set = any(flag() for flag in self._flags)
+            is_set = any(self._variables.run(flag) for flag in self._flags)
         except BaseException:  # noqa: BLE001  the run that is woken raises it
             is_set = True
         if is_set:

@@ -941,6 +941,31 @@ async def test_runs_that_only_wait_sleep_while_one_thread_reads_the_cancel_of_ea
     assert {run.status for run in await asyncio.gather(*runs)} == {"cancelled"}
 
 
+async def test_a_cancel_is_read_with_the_context_variables_of_its_own_run():
+    """A host's own ``is_set`` may look up which run or request it is for."""
+    request: ContextVar[str] = ContextVar("request")
+
+    class AsksForItsRequest(_ReadEvent):
+        def is_set(self) -> bool:
+            requests.append(request.get("none"))
+            return super().is_set()
+
+    requests: list[str] = []
+    runs = []
+    cancels = {"first": AsksForItsRequest(), "second": AsksForItsRequest()}
+    for name, cancel in cancels.items():
+        request.set(name)
+        runs += await _idle_runs([cancel])
+    requests.clear()
+    async with asyncio.timeout(_FOR_EVER):
+        while len(requests) < 6:
+            await asyncio.sleep(0.01)
+    assert set(requests) == {"first", "second"}
+    for cancel in cancels.values():
+        cancel.set()
+    await asyncio.gather(*runs)
+
+
 @pytest.mark.parametrize("fault", [ConnectionError("the flag is out of reach"), CancelledError()])
 async def test_a_cancel_that_raises_as_it_is_read_ends_its_own_run_alone(fault: BaseException):
     """A host may read its flag from elsewhere, in an ``is_set`` of its own, and that can fail."""
