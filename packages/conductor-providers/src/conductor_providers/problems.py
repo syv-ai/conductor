@@ -5,11 +5,11 @@ a request body of the wrong shape and a ``Last-Event-ID`` that isn't a whole num
 own errors. A kind is a function that writes the message, declared the way conductor declares its own. Calling it
 makes the ``Problem``::
 
-    new_item_limit_not_taken(status="waiting")
-    # Problem(type="new_item_limit_not_taken", loc=(), msg="The run is waiting, ...", ctx={"status": "waiting"})
+    new_item_limit_not_taken("max_items", status="waiting")
+    # Problem(type="new_item_limit_not_taken", loc=("max_items",), msg="The run is waiting, ...",
+    #         ctx={"status": "waiting"})
 
-Each one is about a run as a whole, so its ``loc`` is ``()``, but for ``no_such_run`` about the ``previous`` a new
-run names, whose ``loc`` is ``("previous",)``.
+The ``loc`` of a refusal is the argument it is about, as for conductor's own.
 """
 
 from __future__ import annotations
@@ -21,18 +21,17 @@ SERVING_PROBLEMS = ProblemCatalogue()
 
 
 @SERVING_PROBLEMS.problem
-def no_such_run(*loc: str | int) -> str:
+def unknown_run(*loc: str | int) -> str:
     """No run has the id, or the run filter doesn't let this request see the run.
 
     Args:
-        loc: ``("previous",)`` when the id is the ``previous`` a new run was asked to reuse, so a client can tell it
-            from a route's own run; else empty, for the run in the route's path.
+        loc: ``("run_id",)``, or ``("previous",)`` when the id is the ``previous`` a new run was asked to reuse.
     """
     return "There is no run by that id that you may see; check the id."
 
 
 @SERVING_PROBLEMS.problem
-def new_item_limit_not_taken(*, status: RunStatus) -> str:
+def new_item_limit_not_taken(*loc: str | int, status: RunStatus) -> str:
     """A resume gives a new item limit to a run that didn't fail, stop or time out.
 
     Only a run that ended early takes one, a status of ``RUN_ENDED_EARLY``, such as one that stopped at its limit.
@@ -42,6 +41,7 @@ def new_item_limit_not_taken(*, status: RunStatus) -> str:
     To fix it, leave the limit out. If a run that is running or waits stops at its item limit later, give it then.
 
     Args:
+        loc: ``("max_items",)``.
         status: The run's status: ``running``, ``waiting``, ``complete``, ``cancelled`` or ``declined``.
     """
     return f"The run is {status}, and only a run that failed, stopped or timed out takes a new item limit. Leave the limit out."

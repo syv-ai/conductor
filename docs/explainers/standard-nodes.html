@@ -1026,7 +1026,7 @@ print([(f.name, f.type, f.required)
     edges=[("text-length.result", "control-if.value"),
            ("control-if.then", "text-uppercase.text")]), conductor_nodes.registry)
 print([(p.type, p.loc, p.ctx["got"], p.ctx["expected"]) for p in graph.problems])</pre>
-        <pre class="out">[('type_mismatch', ('text-uppercase', 'text'), 'int', 'str')]</pre>
+        <pre class="out">[('type_mismatch', ('nodes', 'text-uppercase', 'inputs', 'text'), 'int', 'str')]</pre>
       </div>
     </div>
 </section>
@@ -1109,7 +1109,7 @@ print(greeted.to_dicts())</pre>
       <pre data-lang="py">whole = Graph.compile(make_graph(read_contacts, greet,
     edges=[("read-contacts.result", "greet.name")]), reg)
 print([(p.type, p.loc) for p in whole.problems])</pre>
-      <pre class="out">[('type_mismatch_whole_table_or_list', ('greet', 'name'))]</pre>
+      <pre class="out">[('type_mismatch_whole_table_or_list', ('nodes', 'greet', 'inputs', 'name'))]</pre>
     </div>
   </div>
 </section>

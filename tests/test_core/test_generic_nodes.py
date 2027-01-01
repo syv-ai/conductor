@@ -217,7 +217,7 @@ def test_in_a_union_the_option_shaped_like_the_arriving_type_binds() -> None:
     assert _types(from_list, "split")["result"] == (True, "Any")
     graph = _compiled(text, split, edges=[["text.result", "split.value"]])
     assert [(p.type, p.loc, p.ctx["got"], p.ctx["expected"]) for p in graph.problems] == [
-        ("type_mismatch", ("split", "value"), "str", "Table | list")
+        ("type_mismatch", ("nodes", "split", "inputs", "value"), "str", "Table | list")
     ]
 
 
@@ -449,7 +449,7 @@ def test_one_variable_bound_to_a_union_json_cant_tell_apart_is_a_problem_on_the_
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
         (
             "union_members_alike_bound",
-            ("either",),
+            ("nodes", "either"),
             {
                 "node_id": "either",
                 "variable": "T",
@@ -487,7 +487,9 @@ def test_one_variable_bound_to_two_host_classes_with_the_same_fields_is_a_proble
     graph = _compiled(
         heron, egret, either, edges=[["heron.result", "either.a"], ["egret.result", "either.b"]]
     )
-    assert [(p.type, p.loc) for p in graph.problems] == [("union_members_alike_bound", ("either",))]
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("union_members_alike_bound", ("nodes", "either"))
+    ]
     assert not graph.is_runnable
 
 
@@ -615,7 +617,7 @@ def test_a_constant_for_a_type_variable_is_checked_by_the_type_the_edge_bound(ki
         text, kind, edges=[["text.result", f"{kind.id}.value"]], constants={kind.id: {"extra": 5}}
     )
     assert [(problem.type, problem.loc) for problem in refused.problems] == [
-        ("invalid_value", (kind.id, "extra"))
+        ("invalid_value", ("nodes", kind.id, "inputs", "extra"))
     ]
     taken = _compiled(
         text, kind, edges=[["text.result", f"{kind.id}.value"]], constants={kind.id: {"extra": "b"}}
@@ -646,7 +648,7 @@ def test_a_constant_for_a_type_variable_inside_a_subgraph_is_checked_by_the_boun
     inside = subgraph("inside", inner, title="Inside", description="For a test.")
     graph = Graph.compile(inside.graph, registry_of(text, kind, inside))
     assert [(problem.type, problem.loc) for problem in graph.problems] == [
-        ("invalid_value", (kind.id, "extra"))
+        ("invalid_value", ("nodes", kind.id, "inputs", "extra"))
     ]
 
 

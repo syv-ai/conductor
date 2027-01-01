@@ -179,7 +179,7 @@ async def test_an_unknown_run_is_refused_as_the_worker_refuses_it() -> None:
     with pytest.raises(InvalidCallError) as refused:
         await resume_here(_worker(MemoryStore(), NodeRegistry()), "nobody")
 
-    assert [problem.type for problem in refused.value.problems] == ["no_such_run"]
+    assert [problem.type for problem in refused.value.problems] == ["unknown_run"]
 
 
 class _AddEventFails(MemoryStore):

@@ -247,7 +247,7 @@ def test_two_uploads_meeting_at_a_node_are_a_problem_and_one_contract_meets_each
     (problem,) = Graph.compile(TWO, registry).problems
     assert (problem.type, problem.loc, problem.ctx["series"]) == (
         "series_not_nested",
-        ("cmp",),
+        ("nodes", "cmp"),
         ["c.result", "a.result"],
     )
     assert ran(ONE_CONTRACT, file="c", files=["a1", "a2"]).outputs == {"result": ["C~a1", "C~a2"]}
@@ -298,7 +298,7 @@ def test_a_list_given_or_set_as_a_constant_at_an_input_of_one_value_is_refused_a
         registry,
     )
     assert [(p.type, p.loc) for p in with_constant.problems] == [
-        ("invalid_value", ("cmp", "contract"))
+        ("invalid_value", ("nodes", "cmp", "inputs", "contract"))
     ]
 
 
@@ -379,10 +379,10 @@ def test_a_subgraph_given_one_file_per_outer_item_runs_per_item_and_one_that_col
         ["rev(X)", "rev(Y)", "rev(Z)"]
     ]
     assert [(p.type, p.loc) for p in Graph.compile(together, reg).problems] == [
-        ("type_mismatch_series_given_one_value", ("overall", "texts"))
+        ("type_mismatch_series_given_one_value", ("nodes", "overall", "inputs", "texts"))
     ]  # read runs once per call of the subgraph, so overall would get one text
     assert [(p.type, p.loc) for p in Graph.compile(outer["together"], reg).problems] == [
-        ("subgraph_has_problems", ("e",))
+        ("subgraph_has_problems", ("nodes", "e"))
     ]
     assert ran(
         record_of(("e", "per"), inputs={"file": "e.file"}, outputs={"result": "e.result"}, reg=reg),

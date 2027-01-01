@@ -54,6 +54,8 @@ from .json_schema import JsonSchemaOfParts, with_keys, without_aliases
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
+    NOT_A_FIELD,
+    NOT_A_NAME,
     SEPARATORS,
     ItemIndexes,
     Loc,
@@ -88,6 +90,8 @@ __all__ = [
     "AliasAskedAgain",
     "JSON_LEAVES",
     "FIELD_SEPARATOR",
+    "NOT_A_FIELD",
+    "NOT_A_NAME",
     "HOSTS_OWN_CLASSES",
     "JSON_CONFIG",
     "JSON_CORE_CONFIG",

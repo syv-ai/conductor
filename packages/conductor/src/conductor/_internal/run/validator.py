@@ -252,7 +252,7 @@ class NodeIdsValidator(Validator[Any, frozenset[NodePath]]):
 
     Raises (when called):
         InvalidCallError: One ``invalid_argument`` when they aren't given that way. Else ``node_not_in_graph`` for
-            each text that names none of the nodes, in the order given, with the argument first in its ``loc``.
+            each text that names none of the nodes, in the order given, at the argument and the text's index in it.
     """
 
     def __init__(self, nodes: Collection[NodePath], *, function: str, argument: str) -> None:
@@ -273,12 +273,11 @@ class NodeIdsValidator(Validator[Any, frozenset[NodePath]]):
         """
         named = _read_argument(_NODE_IDS, self._function, self._argument, given)
         paths = {node_id: parse_node_path(node_id) for node_id in named}
-        unknown = [node_id for node_id, path in paths.items() if path not in self._nodes]
+        unknown = [
+            call_problems.node_not_in_graph(self._argument, index, node_id=node_id)
+            for index, node_id in enumerate(named)
+            if paths[node_id] not in self._nodes
+        ]
         if unknown:
-            raise InvalidCallError(
-                [
-                    call_problems.node_not_in_graph(self._argument, node_id, node_id=node_id)
-                    for node_id in unknown
-                ]
-            )
+            raise InvalidCallError(unknown)
         return frozenset(paths.values())

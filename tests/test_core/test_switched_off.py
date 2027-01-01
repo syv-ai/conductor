@@ -112,7 +112,7 @@ def test_off_is_read_strictly_as_a_yes_or_no():
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile({"nodes": {"u": {"node": "off-upper", "off": 1}}}, REGISTRY)
     [problem] = refused.value.problems
-    assert (problem.type, problem.ctx["errors"][0]["type"]) == ("invalid_record", "bool_type")
+    assert problem.type == "bool_type"
 
 
 def test_a_node_switched_off_is_never_called_and_what_reads_it_is_skipped():

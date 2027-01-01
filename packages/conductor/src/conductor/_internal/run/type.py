@@ -668,21 +668,22 @@ class Run(Generic[C]):
         moved = cache(self._waiting_by_fingerprint)
         for waiting_id, one in given.items():
             try:
-                node, item_indexes, loc, found = self._waiting_call(
-                    waiting_id, parts[waiting_id], status, moved
+                node, item_indexes, found = self._waiting_call(
+                    waiting_id, parts[waiting_id], status, moved, "answers", waiting_id
                 )
             except InvalidCallError as refused:
                 problems.extend(refused.problems)
                 continue
             if (node, item_indexes) in answered:
-                problems.append(call_problems.answer_given_twice(*loc, waiting_id=waiting_id))
+                problems.append(
+                    call_problems.answer_given_twice("answers", waiting_id, waiting_id=waiting_id)
+                )
                 continue
             try:
                 read = AnswerValidator(
                     node.compiled_node.outputs,
                     found.choices,
                     found.defaults,
-                    loc=loc,
                     waiting_id=waiting_id,
                 )(one)
             except InvalidCallError as refused:
@@ -701,7 +702,7 @@ class Run(Generic[C]):
             _last_resume=kept_by_an_answer(self._last_resume),
         )
 
-    def with_decline(self, waiting: Waiting | str, /, *, reason: str | None = None) -> Run[C]:
+    def with_decline(self, waiting_id: Waiting | str, /, *, reason: str | None = None) -> Run[C]:
         """Returns a new run in which a person declined to answer a waiting call, and so ended the run for good.
 
         The run is ``declined``, with ``answer_declined`` as its ``cause``. Every call made before keeps its
@@ -713,7 +714,7 @@ class Run(Generic[C]):
         ``cause.ctx["reason"]`` is ``"Over budget"``.
 
         Args:
-            waiting: The call to decline, as ``run.waiting`` lists it or by its id.
+            waiting_id: The call to decline, as ``run.waiting`` lists it or by its id.
             reason: Why the person declined, for the host to show. It goes in the problem's ``ctx``, and the
                 message doesn't quote it.
 
@@ -728,12 +729,17 @@ class Run(Generic[C]):
                 would be, so ``bytes`` are taken as their base64 text and a ``str`` enum member as its text, and ``1.5`` and a ``str``
                 with a lone surrogate are refused. The run is left as it was.
         """
-        waiting_id = waiting.id if isinstance(waiting, Waiting) else waiting
-        parts = WaitingIdValidator(function="run.with_decline", argument="waiting", keyed=False)(
+        if isinstance(waiting_id, Waiting):
+            waiting_id = waiting_id.id
+        parts = WaitingIdValidator(function="run.with_decline", argument="waiting_id", keyed=False)(
             waiting_id
         )
-        node, item_indexes, _, declined = self._waiting_call(
-            waiting_id, parts[waiting_id], lambda: self.status, self._waiting_by_fingerprint
+        node, item_indexes, declined = self._waiting_call(
+            waiting_id,
+            parts[waiting_id],
+            lambda: self.status,
+            self._waiting_by_fingerprint,
+            "waiting_id",
         )
         reason = ReasonValidator(function="run.with_decline", waiting_id=waiting_id)(reason)
         # The declined question loses its outcome like every other one that waits. It is kept where the run says how it
@@ -790,7 +796,8 @@ class Run(Generic[C]):
         parts: tuple[Loc, NodePath, ItemIndexes, str | None],
         status: Callable[[], RunStatus],
         moved: Callable[[NodePath], Mapping[str, str]],
-    ) -> tuple[BlueprintFunctionNode, ItemIndexes, Loc, Unanswered]:
+        *place: str,
+    ) -> tuple[BlueprintFunctionNode, ItemIndexes, Unanswered]:
         """Finds the call that ``waiting_id`` names, still waiting on the question the id was written for.
 
         ``with_answers`` and ``with_decline`` name a call this way. Only the exact text ``write_waiting_id`` would
@@ -802,9 +809,10 @@ class Run(Generic[C]):
             status: Returns the run's status, for a refusal's message. It is only called when the id is refused.
             moved: Returns the questions waiting on a node (``_waiting_by_fingerprint``), for a refusal's ``moved_to``.
                 It looks at every call of the node, so a caller with many ids keeps what it returns.
+            place: Where the id was given, the argument first, for a refusal's ``loc``.
 
         Returns:
-            The call's node, its item indexes, its loc, and its outcome.
+            The call's node, its item indexes, and its outcome.
 
         Raises:
             InvalidCallError: ``not_waiting`` for an id that names no waiting call. ``answer_stale`` for an id whose
@@ -813,7 +821,7 @@ class Run(Generic[C]):
         loc, nodes, item_indexes, fingerprint = parts
         if write_waiting_id(loc, fingerprint) != waiting_id:
             raise InvalidCallError(
-                [call_problems.not_waiting(*loc, waiting_id=waiting_id, status=status())]
+                [call_problems.not_waiting(*place, waiting_id=waiting_id, status=status())]
             )
         # None when the id names a subgraph, a node the graph doesn't have, or no node at all ("" reads as ())
         node = self.graph._blueprint.function_nodes.get(nodes)
@@ -828,7 +836,7 @@ class Run(Generic[C]):
                 raise InvalidCallError(
                     [
                         call_problems.not_waiting(
-                            *loc, waiting_id=waiting_id, status=status(), moved_to=moved_to
+                            *place, waiting_id=waiting_id, status=status(), moved_to=moved_to
                         )
                     ]
                 )
@@ -839,14 +847,14 @@ class Run(Generic[C]):
             raise InvalidCallError(
                 [
                     call_problems.answer_stale(
-                        *loc,
+                        *place,
                         waiting_id=waiting_id,
                         current=write_waiting_id(outcome_loc(node, item_indexes), asked),
                         moved_to=moved(nodes).get(fingerprint),
                     )
                 ]
             )
-        return node, item_indexes, loc, found
+        return node, item_indexes, found
 
     def _waiting_by_fingerprint(self, nodes: NodePath) -> dict[str, str]:
         """Returns the waiting id of each question waiting on the node at ``nodes``, by the question's fingerprint.
