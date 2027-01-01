@@ -14,12 +14,13 @@ import polars as pl
 from pydantic import Discriminator, GetCoreSchemaHandler, GetPydanticSchema, Tag
 from pydantic_core import CoreSchema, core_schema
 
-from conductor._internal.base import annotated, union_of, with_arguments
+from conductor._internal.base import Loc, annotated, union_of, with_arguments
 from conductor._internal.table import Table, is_bare_table_row, table_and_cells_schema
 from conductor._internal.types import (
     Choice,
     Param,
     Type,
+    Walked,
     is_typed_dict,
     split_hint,
     union_members,
@@ -207,16 +208,17 @@ class SeriesType(Type, of=_Series):
         table = self._table
         return Type(Annotated[Any, GetPydanticSchema(both_forms)]).schema
 
-    def _walked(self, step: int | str) -> tuple[Type, bool, str | None] | None:
-        """Follows one step of a pydantic error's ``loc``, as ``Type._walked`` does.
+    def _walked(self, steps: Loc) -> Walked | None:
+        """Follows the first step of a pydantic error's ``loc``, as ``Type._walked`` does.
 
         For a Series of rows, the first step can be the name of a stored form, which ``returned_schema`` adds.
         That step is dropped from the ``loc``. ``"SeriesItems"`` leads to this type, and ``"SeriesRows"`` to the table
         type of the rows.
         """
+        step, *left = steps
         if self._table is not None:
             if step == SeriesItems.__name__:
-                return self, False, None
+                return Walked(self, (), None, tuple(left))
             if step == SeriesRows.__name__:
-                return self._table, False, None
-        return super()._walked(step)
+                return Walked(self._table, (), None, tuple(left))
+        return super()._walked(steps)

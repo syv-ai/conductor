@@ -77,6 +77,7 @@ from .place import (
 from .pydantic_private import (
     checks_named_by,
     checks_only_a_limit,
+    class_without_a_schema,
     field_checks,
     guessed_limit,
     limit_pydantic_compares,
@@ -156,6 +157,7 @@ __all__ = [
     "with_definitions",
     "with_schemas_in",
     "pydantic_error_keys",
+    "class_without_a_schema",
     "refused_by_pydantic",
     "schema_as_read",
     "with_described_classes",

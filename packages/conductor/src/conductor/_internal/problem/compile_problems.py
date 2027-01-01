@@ -980,9 +980,10 @@ def unknown_graph_input(*loc: str | int, graph_input: str) -> str:
     A record declares each graph input once, under ``inputs``, with its default if it has one, as in
     ``{"inputs": {"text": {}}}``. An entry like ``{"graph_input": "text"}`` on a node's input then names it.
 
-    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has, or declare this one. In Python,
-    ``make_graph`` declares a graph input for each input that has to be given a value. One whose node has a default is
-    left out, so name it: ``make_graph(cut, inputs={"n": "cut.n"})``.
+    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has. Or declare this one, and name it
+    on the node's input that takes it: a graph input that none takes is ``graph_input_not_used``. In Python,
+    ``make_graph`` does both for each input that has to be given a value. One whose node has a default is left out, so
+    name it: ``make_graph(cut, inputs={"n": "cut.n"})``.
 
     Args:
         loc: The path to the name in the call, ``"inputs"`` and the name, or in the graph record, to the node's input.
@@ -993,7 +994,7 @@ def unknown_graph_input(*loc: str | int, graph_input: str) -> str:
             "u": {"node": "upper", "inputs": {"text": {"graph_input": "letter"}}}
         }})
     """
-    return f"The graph has no input '{graph_input}'. Use the name of one of its inputs, or declare '{graph_input}' under the graph's inputs."
+    return f"The graph has no input '{graph_input}'. Use the name of one of its inputs, or declare '{graph_input}' under the graph's inputs and name it as the graph_input of the node's input that takes it."
 
 
 @COMPILE_PROBLEMS.problem
