@@ -63,8 +63,8 @@ class NodeDescription(ConductorModel):
         extra: The host's own data on the node. Conductor never looks at it.
         docs: A longer text or a link about the node.
         deprecated: What to use instead, for a version that is going away. ``None`` for one that isn't.
-        inputs: The node's inputs.
-        outputs: The node's outputs.
+        inputs: The node's inputs, by name, in the order the node declares them.
+        outputs: The node's outputs, by name, in that order too.
         asks: Whether a call may wait for a person. That is a function that raises ``Ask``, or a subgraph with such
             a node somewhere inside. A graph with such a node can pause, so a host can't run it unattended.
         takes_added_inputs: Whether the node's constants can add inputs. Never for a subgraph.
@@ -82,8 +82,8 @@ class NodeDescription(ConductorModel):
     extra: dict[str, JsonValue]
     docs: str | None
     deprecated: str | None
-    inputs: list[PortDescription]
-    outputs: list[PortDescription]
+    inputs: dict[str, PortDescription]
+    outputs: dict[str, PortDescription]
     asks: bool
     takes_added_inputs: bool
     computes_outputs: bool

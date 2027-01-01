@@ -7,7 +7,7 @@ shown. ``base/place.py`` writes the ``id`` that ties an answer to its call, and 
 Say ``approve(line: str) -> bool`` raises ``Ask("approve b?")`` for the second line. ``run.waiting`` then lists::
 
     Waiting(id="approve@1~3fa2c0d1", loc=("approve", 1), node="approve", version=1, prompt="approve b?",
-            questions={"result": ...}, inputs={"line": "b"})
+            questions=[...], inputs={"line": "b"})
 
 Each of its ``questions`` looks just like the output it fills does in ``describe()``, with what the ``Ask`` added.
 So a host can draw a question with the same code that draws an input.
@@ -15,9 +15,7 @@ So a host can draw a question with the same code that draws an input.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, assert_never
-
-from pydantic import BeforeValidator, TypeAdapter
+from typing import Any, assert_never
 
 from conductor._internal.ask import as_asked
 from conductor._internal.base import ConductorModel, ItemIndexes, json_hash, write_waiting_id
@@ -27,19 +25,6 @@ from .blueprint import BlueprintFunctionNode, outcome_loc
 from .call import jsonable
 from .outcome import NoneInput, NotReady, Skipped, Unanswered
 from .outcomes import RunOutcomes
-
-
-def _by_name(questions: object) -> object:
-    """Returns ``questions`` by name where they come as a list.
-
-    Conductor 4 listed them, in the events and the outcome a worker stored, and those are read here too.
-    """
-    if not isinstance(questions, list):
-        return questions
-    return {question.name: question for question in _LISTED.validate_python(questions)}
-
-
-_LISTED = TypeAdapter(list[PortDescription])
 
 
 class AskingCall(ConductorModel):
@@ -59,9 +44,11 @@ class AskingCall(ConductorModel):
             can tell which kind of question it is from this alone, whatever the node's id in the graph.
         version: The version of that definition, as ``GraphNodeDescription`` gives it.
         prompt: The text the node's ``Ask`` gave.
-        questions: One question per output of the node, by the output's name, since the answer fills the outputs. Each
-            is the ``PortDescription`` that ``describe()`` gives the output, with the ``choices`` and ``default`` the
-            ``Ask`` set. Its ``required`` and ``default`` say what happens if the answer leaves it out.
+        questions: One question per output of the node, since the answer fills the outputs. They are in the order of the
+            form, which is that of the outputs. They are a list, since a host stores them, and a store may give the
+            keys of an object back in another order. Each is the ``PortDescription`` that ``describe()`` gives the
+            output, with the ``choices`` and ``default`` the ``Ask`` set, and has the output's ``name``. Its
+            ``required`` and ``default`` say what happens if the answer leaves it out.
         inputs: The values the call was given, as JSON.
     """
 
@@ -69,15 +56,15 @@ class AskingCall(ConductorModel):
     node: str
     version: int
     prompt: str
-    questions: Annotated[dict[str, PortDescription], BeforeValidator(_by_name)]
+    questions: list[PortDescription]
     inputs: dict[str, object]
 
 
 class Waiting(AskingCall):
     """A call of a node that is waiting for a person to answer, as a host shows it.
 
-    It says which call it is (``loc``, ``node``, ``version``), what the person is shown (``prompt``, ``questions`` by
-    output name, ``inputs``), and the ``id`` to answer it by.
+    It says which call it is (``loc``, ``node``, ``version``), what the person is shown (``prompt``, ``questions``,
+    ``inputs``), and the ``id`` to answer it by.
 
     Attributes:
         id: What ``run.with_answers`` takes, such as ``"approve@1~3fa2c0d1"``. It is the node's id, then ``@`` and the
@@ -122,8 +109,10 @@ def asking_call[Shown: AskingCall](
         node=definition.id,
         version=definition.version,
         prompt=asked.prompt,
-        questions=as_asked(
-            node.compiled_node.outputs, asked.choices, asked.defaults, record=record
+        questions=list(
+            as_asked(
+                node.compiled_node.outputs, asked.choices, asked.defaults, record=record
+            ).values()
         ),
         inputs=jsonable(_arguments(node, item_indexes, outcomes), loc),
         **own,

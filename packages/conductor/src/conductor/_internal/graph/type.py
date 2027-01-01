@@ -37,10 +37,8 @@ from pydantic_core import PydanticSerializationError
 from conductor._internal.ask import AnswerAsJsonValidator
 from conductor._internal.base import (
     REQUIRED,
-    Loc,
     canonical_json,
     json_hash,
-    place_text,
     value_parts,
 )
 from conductor._internal.context import C, ContextValidator
@@ -55,6 +53,7 @@ from conductor._internal.record import (
     RecordValidator,
 )
 from conductor._internal.table import own_copy
+from conductor._internal.types import Type
 from conductor._internal.utils import plural
 
 from .describe import (
@@ -63,6 +62,7 @@ from .describe import (
     NodeInputDescription,
     innermost_series,
     input_source_of,
+    series_place,
 )
 from .input import ConstantInput, Edge
 from .no_value import NoValues, WhyNoValue
@@ -70,7 +70,7 @@ from .node import (
     CompiledNode,
     CompiledSubgraphNode,
 )
-from .schemas import GraphSchemas
+from .schemas import GraphSchemas, type_written
 from .unfinished import Unfinished
 from .validator import InputsValidator, InstanceValidator, LimitsValidator
 
@@ -253,17 +253,16 @@ class Graph(Generic[C]):
         ``None``: its type takes it, or its node is left out because an input that doesn't take ``None`` may get it. Or
         it may be skipped, when a run takes a branch that leaves it out.
 
-        One that may be ``None`` is described as an output of type ``X | None`` is: its ``json_schema`` takes ``null``,
-        and it is ``"required": false`` with the ``default`` ``null``. One that may be skipped is ``"required": false``
-        with no ``default``, also when it may be ``None`` too, since a skip wins.
+        One that may be ``None`` is described as an output of type ``X | None`` is: it is ``"required": false`` with the
+        ``default`` ``null``. One that may be skipped is ``"required": false`` with no ``default``, also when it may be
+        ``None`` too, since a skip wins. The ``json_schema`` of both takes ``null``, which is how a run writes either.
 
-        For a list, ``json_schema`` is about what is in it, and ``required`` and ``default`` about the whole. So it
-        takes ``null`` when an item may be ``None`` or skipped, and the list is ``"required": false`` only when there
-        may be no list.
+        ``required`` and ``default`` are about the whole value. Where only an item of a list may be ``None`` or skipped,
+        the list is required, and ``null`` is in the ``json_schema`` of its items.
 
         An output whose node is inside loops is described as a list (``is_series``), with one level per entry of
         ``loops``. If ``join`` were called once per document, ``result`` would have ``is_series`` true and the
-        ``loops`` ``["documents.result"]``, a ``str`` per document. An output that's a ``Series`` itself adds one
+        ``loops`` ``[{"node": "documents", "output": "result"}]``, a ``str`` per document. An output that's a ``Series`` itself adds one
         more, innermost level: the list it returns.
 
         A graph output whose node didn't compile isn't here. The graph's problems say why. Nor is one whose node is
@@ -272,33 +271,55 @@ class Graph(Generic[C]):
         The mapping is read-only, since every caller shares it, ``describe()`` and a subgraph node that uses this
         graph included: copy it with ``dict(graph.outputs)`` to change it.
         """
-        no_values = self._no_values(in_subgraph=False)
         described: dict[str, PortDescription] = {}
         for name, port in self._outputs.items():
             node, output = self._node_returning(name)
             edge = node.edge_reading(output)
-            loops = [place_text(*loop) for loop in edge.loops]
+            loops = [series_place(loop, self._nodes) for loop in edge.loops]
             if loops and port.is_series:
-                loops.append(place_text(edge.node, edge.output))
-            # what is shown is a list per loop, and innermost what the node returns
+                loops.append(series_place((edge.node, edge.output), self._nodes))
+            whole = self._why_no_value[name][0]
+            changed: dict[str, object] = {
+                "is_series": bool(loops) or port.is_series,
+                "loops": loops,
+                "json_schema": dict(self._output_types[name].json_schema("serialization")),
+                "required": not whole.skipped and not whole.none,
+                "default": None if whole.none and not whole.skipped else MISSING,
+            }
+            described[name] = port.description.model_copy(update=changed)
+        return MappingProxyType(described)
+
+    @functools.cached_property
+    def _why_no_value(self) -> dict[str, list[WhyNoValue]]:
+        """Why each graph output may have no value on a run, by name.
+
+        The first entry is about the whole value. When the node behind the output is inside loops, what is written is a
+        list per loop, and the next entries are about an item of each, outermost first. The last is what one call of the
+        node returns.
+        """
+        no_values = self._no_values(in_subgraph=False)
+        found: dict[str, list[WhyNoValue]] = {}
+        for name in self._outputs:
+            node, output = self._node_returning(name)
+            edge = node.edge_reading(output)
             whole, *inside = [
                 no_values.output(*place, depth)
                 for depth, place in enumerate((*edge.loops, (edge.node, edge.output)))
             ]
-            is_series = bool(loops) or port.is_series
             # a list is skipped as a whole when every item is, whichever item it is
             skipped = whole.skipped or no_values.output(edge.node, edge.output, 0).skipped
-            changed: dict[str, object] = {
-                "is_series": is_series,
-                "loops": loops,
-                "required": not skipped and not whole.none,
-                "default": None if whole.none and not skipped else MISSING,
-            }
-            takes_null = any(place.none or place.skipped for place in inside)
-            if takes_null or (whole.none and not is_series):
-                changed["json_schema"] = dict(port.type.or_none.json_schema)
-            described[name] = port.description.model_copy(update=changed)
-        return MappingProxyType(described)
+            found[name] = [whole._replace(skipped=skipped), *inside]
+        return found
+
+    @functools.cached_property
+    def _output_types(self) -> dict[str, Type]:
+        """The type of each graph output's whole value, as a complete run writes it, by name (``type_written``)."""
+        return {
+            name: type_written(
+                port, [bool(why.none or why.skipped) for why in self._why_no_value[name]]
+            )
+            for name, port in self._outputs.items()
+        }
 
     @property
     def schemas(self) -> GraphSchemas:
@@ -348,8 +369,8 @@ class Graph(Generic[C]):
 
         Every node of the record is in it, with its inputs and outputs, and whether it's called once or once per
         item. The nodes come in the order they run in, as in ``run.progress.nodes``: each after the nodes it reads
-        from, by id where that leaves a choice. Each node lists its own problems, and the description's ``problems``
-        lists all of them.
+        from, by id where that leaves a choice. The description's ``problems`` lists the graph's problems, and those of a
+        node have a ``loc`` that starts with ``("nodes", node_id)``.
 
         A node with a problem is still described with its inputs and outputs. An input that gets no value because
         of a problem has the source ``missing``.
@@ -365,14 +386,9 @@ class Graph(Generic[C]):
         the subgraph's own graph. The subgraph node has one ``subgraph_has_problems``, whose message has the line that
         lists them.
         """
-        # keyed by the first two steps of each problem's loc: ("nodes", node_id) for one of a node
-        problems_of: dict[Loc, list[Problem]] = {}
-        for graph_problem in self.problems:
-            problems_of.setdefault(graph_problem.loc[:2], []).append(graph_problem)
         nodes: dict[str, GraphNodeDescription] = {}
         for node_id, definition in self._definitions.items():
             node_record = self.record.nodes[node_id]
-            own = problems_of.get(("nodes", node_id), [])
             compiled_node = self._nodes.get(node_id)
             deprecated = None if definition is None else definition.deprecated
             if compiled_node is None:
@@ -381,7 +397,6 @@ class Graph(Generic[C]):
                     version=node_record.version,
                     deprecated=deprecated,
                     found=False,
-                    problems=own,
                 )
                 continue
             nodes[node_id] = GraphNodeDescription(
@@ -389,15 +404,14 @@ class Graph(Generic[C]):
                 version=node_record.version,
                 deprecated=deprecated,
                 found=True,
-                problems=own,
-                per_item_of=innermost_series(compiled_node.loops),
-                inputs=[
-                    NodeInputDescription(
+                per_item_of=innermost_series(compiled_node.loops, self._nodes),
+                inputs={
+                    name: NodeInputDescription(
                         port=node_input.port.description,
-                        source=input_source_of(compiled_node.loops, node_input),
+                        source=input_source_of(compiled_node.loops, node_input, self._nodes),
                     )
-                    for node_input in compiled_node.inputs.values()
-                ],
+                    for name, node_input in compiled_node.inputs.items()
+                },
                 outputs=compiled_node.described_outputs(),
             )
         return GraphDescription(

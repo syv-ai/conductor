@@ -68,7 +68,7 @@ def _compiled(source: tuple[str, str], target: str, names: list[str], **constant
 
 
 def _output_types(graph) -> dict[str, str | None]:
-    return {output.name: output.type for output in graph.describe().nodes["p"].outputs}
+    return {output.name: output.type for output in graph.describe().nodes["p"].outputs.values()}
 
 
 def test_added_receives_the_type_arriving_on_each_added_input_and_any_where_nothing_is_wired():

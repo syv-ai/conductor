@@ -137,7 +137,7 @@ def _faults(graph: Graph) -> list[tuple[str, tuple[str | int, ...]]]:
 
 
 def _port(graph: Graph, node_id: str, name: str) -> Any:
-    return next(one.port for one in graph.describe().nodes[node_id].inputs if one.port.name == name)
+    return graph.describe().nodes[node_id].inputs[name].port
 
 
 def test_a_constant_is_one_of_the_arriving_tables_columns() -> None:
@@ -164,7 +164,7 @@ def test_the_columns_of_a_bare_table_are_not_known_so_a_wrong_name_fails_in_the_
 def test_a_compiled_input_is_described_as_a_literal_of_the_columns() -> None:
     """In the node's own description, where no table has arrived, it is text that follows ``R``."""
     graph = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amount"}}})
-    compiled, declared = _port(graph, "sort", "by"), sort.describe().inputs[1]
+    compiled, declared = _port(graph, "sort", "by"), sort.describe().inputs["by"]
 
     assert (compiled.type, compiled.widget) == ("str", None)
     assert [choice.id for choice in compiled.choices] == ["region", "amount"]
@@ -320,7 +320,7 @@ def test_an_edge_still_binds_a_variable_that_stands_beside_a_column() -> None:
     )
 
     assert graph.problems == [] and graph.run_sync().status == "complete"
-    assert graph.describe().nodes["rename"].outputs[0].type == "int"
+    assert graph.describe().nodes["rename"].outputs["result"].type == "int"
 
 
 @dataclass(frozen=True)
@@ -546,7 +546,7 @@ def test_a_bare_column_is_text() -> None:
 
     described = named.describe()
 
-    assert [port.type for port in (*described.inputs, *described.outputs)] == [
+    assert [port.type for port in (*described.inputs.values(), *described.outputs.values())] == [
         "str",
         "list[str]",
         "str",
@@ -597,13 +597,13 @@ def test_a_column_is_declared_with_no_table_beside_it() -> None:
         return by
 
     names = {"enum": ["region", "amount"], "type": "string"}
-    assert [port.json_schema for port in known.describe().inputs] == [
+    assert [port.json_schema for port in known.describe().inputs.values()] == [
         names,
         {"items": names, "type": "array"},
         {"type": "string"},
         {"items": {"type": "string"}, "type": "array"},
     ]
-    assert [port.json_schema for port in as_text.describe().inputs] == [
+    assert [port.json_schema for port in as_text.describe().inputs.values()] == [
         names,
         {"items": names, "type": "array"},
     ]

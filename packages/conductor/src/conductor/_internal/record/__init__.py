@@ -39,7 +39,7 @@ from .graph import (
     graph_inputs_taken,
     sources_read,
 )
-from .node import ConstantEntry, GraphInputEntry, InputEntry, NodeRecord, SourcesEntry
+from .node import ConstantEntry, InputEntry, NodeRecord, SourcesEntry
 from .validator import (
     GivenRecord,
     RecordValidator,
@@ -53,7 +53,6 @@ __all__ = [
     "ColumnRecord",
     "ConstantEntry",
     "GivenRecord",
-    "GraphInputEntry",
     "GraphInputRecord",
     "GraphOutputRecord",
     "GraphRecord",

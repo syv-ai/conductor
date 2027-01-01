@@ -188,7 +188,7 @@ in_danish = conductor_nodes.registry.with_titles(
 plain = Graph.compile(
     {"nodes": {"if": {"node": "control-if", "inputs": {"value": {"constant": 1}, "then": {"constant": True}}}}}, in_danish
 )
-print([port.title for port in plain.describe().nodes["if"].outputs])  # ['Så', 'Ellers']
+print([port.title for port in plain.describe().nodes["if"].outputs.values()])  # ['Så', 'Ellers']
 ```
 
 `control-default` gives its `value`, or its `fallback` when the value is `None`.
@@ -295,7 +295,7 @@ graph = Graph.compile(
     ),
     conductor_nodes.registry,
 )
-print([field.type for field in graph.describe().nodes["control-if"].outputs])  # ['int', 'int']
+print([field.type for field in graph.describe().nodes["control-if"].outputs.values()])  # ['int', 'int']
 ```
 
 ## Good to know
