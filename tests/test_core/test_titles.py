@@ -29,7 +29,7 @@ DANISH = {
         "description": "Skifter mellem store og små bogstaver.",
         "inputs": {
             "text": {"title": "Tekst", "description": "Teksten, der skal skiftes."},
-            "mode": {"title": "Måde", "choices": {"upper": "Store"}},
+            "mode": {"title": "Måde", "choices": {"upper": {"title": "Store"}}},
         },
         "outputs": {"result": {"title": "Skiftet"}},
     },
@@ -138,11 +138,13 @@ def test_a_graph_input_shows_a_choice_title_only_where_every_port_behind_it_agre
     """A choice's title follows the rule a port's title does, whichever node comes first. A title is only what a
     person reads, so it never makes two inputs disagree on one graph input."""
     base = _left_and_right()
-    one = base.with_titles(nodes={"left": {"inputs": {"mode": {"choices": {"upper": "Store"}}}}})
+    one = base.with_titles(
+        nodes={"left": {"inputs": {"mode": {"choices": {"upper": {"title": "Store"}}}}}}
+    )
     both = base.with_titles(
         nodes={
-            "left": {"inputs": {"mode": {"choices": {"upper": "Store"}}}},
-            "right": {"inputs": {"mode": {"choices": {"upper": "Store"}}}},
+            "left": {"inputs": {"mode": {"choices": {"upper": {"title": "Store"}}}}},
+            "right": {"inputs": {"mode": {"choices": {"upper": {"title": "Store"}}}}},
         }
     )
 
@@ -241,7 +243,7 @@ def test_a_choice_whose_id_isnt_text_is_keyed_by_its_json_text():
         return value
 
     registry = registry.with_titles(
-        nodes={"level": {"inputs": {"value": {"choices": {"1": "Én"}}}}}
+        nodes={"level": {"inputs": {"value": {"choices": {"1": {"title": "Én"}}}}}}
     )
     assert [c.title for c in registry.describe().nodes["level"].inputs["value"].choices] == [
         "Én",
@@ -262,13 +264,21 @@ def test_a_choice_whose_id_isnt_text_is_keyed_by_its_json_text():
             ("not_in_registry", ["nodes", "case", "outputs", "text", "[key]"]),
         ),
         (
-            {"case": {"inputs": {"mode": {"choices": {"up": "x"}}}}},
+            {"case": {"inputs": {"mode": {"choices": {"up": {"title": "x"}}}}}},
             ("not_in_registry", ["nodes", "case", "inputs", "mode", "choices", "up", "[key]"]),
         ),
         ({"case": {"title": " "}}, ("blank_text", ["nodes", "case", "title"])),
         (
-            {"case": {"inputs": {"mode": {"choices": {"upper": ""}}}}},
-            ("blank_text", ["nodes", "case", "inputs", "mode", "choices", "upper"]),
+            {"case": {"inputs": {"mode": {"choices": {"upper": {"title": ""}}}}}},
+            ("blank_text", ["nodes", "case", "inputs", "mode", "choices", "upper", "title"]),
+        ),
+        (
+            {"case": {"inputs": {"mode": {"choices": {"upper": {"description": " "}}}}}},
+            ("blank_text", ["nodes", "case", "inputs", "mode", "choices", "upper", "description"]),
+        ),
+        (
+            {"case": {"inputs": {"mode": {"choices": {"upper": "Store"}}}}},
+            ("dict_type", ["nodes", "case", "inputs", "mode", "choices", "upper"]),
         ),
         ({"case": {"titel": "x"}}, ("extra_forbidden", ["nodes", "case", "titel"])),
     ],
@@ -279,6 +289,8 @@ def test_a_choice_whose_id_isnt_text_is_keyed_by_its_json_text():
         "no-such-choice",
         "a-blank-title",
         "a-blank-choice-title",
+        "a-blank-choice-description",
+        "a-choice-title-as-text",
         "a-misspelt-key",
     ],
 )
@@ -351,7 +363,12 @@ def test_a_waiting_question_shows_the_titles_and_the_saved_run_keeps_the_nodes_o
     titled = titled.with_titles(
         nodes={
             "pick": {
-                "outputs": {"result": {"title": "Svar", "choices": {"yes": "Ja", "no": "Nej"}}}
+                "outputs": {
+                    "result": {
+                        "title": "Svar",
+                        "choices": {"yes": {"title": "Ja"}, "no": {"title": "Nej"}},
+                    }
+                }
             }
         }
     )
@@ -374,12 +391,118 @@ def test_an_asks_own_choice_title_wins_over_the_registrys():
         raise Ask("Keep it?", choices=[Choice("yes", "Yes, keep it"), "no"])
 
     titled = registry.with_titles(
-        nodes={"pick": {"outputs": {"result": {"choices": {"yes": "Ja", "no": "Nej"}}}}}
+        nodes={
+            "pick": {
+                "outputs": {"result": {"choices": {"yes": {"title": "Ja"}, "no": {"title": "Nej"}}}}
+            }
+        }
     )
     run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run_sync()
 
     (question,) = run.waiting[0].questions
     assert [c.title for c in question.choices] == ["Yes, keep it", "Nej"]
+
+
+def _databases(*names: str) -> NodeRegistry[None]:
+    """A registry with one node per name, each with an input ``db`` of the same two choices, described in English."""
+    registry = NodeRegistry()
+    for name in names:
+
+        @registry.node(name, title=name, description="For a test.")
+        def open_it(
+            db: Annotated[
+                str,
+                Param(
+                    choices=[Choice("pg", "Postgres", "One server, SQL"), Choice("lite", "SQLite")]
+                ),
+            ],
+        ) -> str:
+            return db
+
+    return registry
+
+
+def _words(choices: tuple[Choice, ...] | None) -> list[tuple[str, str | None]]:
+    return [(choice.title, choice.description) for choice in choices or ()]
+
+
+def test_a_choices_title_and_description_are_each_a_registrys_own_or_else_the_nodes():
+    """A choice without a description gets one the same way, as a port does. Titles given again go on top, one text
+    at a time."""
+    danish = _databases("open").with_titles(
+        nodes={
+            "open": {
+                "inputs": {
+                    "db": {
+                        "choices": {
+                            "pg": {"description": "Én server, SQL"},
+                            "lite": {"title": "SQLite (fil)", "description": "En fil"},
+                        }
+                    }
+                }
+            }
+        }
+    )
+    assert _words(danish.describe().nodes["open"].inputs["db"].choices) == [
+        ("Postgres", "Én server, SQL"),
+        ("SQLite (fil)", "En fil"),
+    ]
+
+    again = danish.with_titles(
+        nodes={"open": {"inputs": {"db": {"choices": {"lite": {"title": "SQLite"}}}}}}
+    )
+    assert _words(again.describe().nodes["open"].inputs["db"].choices)[1] == ("SQLite", "En fil")
+
+
+def test_a_graph_input_shows_a_choices_description_only_where_every_port_behind_it_agrees():
+    def shown(*titled: str) -> list[tuple[str, str | None]]:
+        words = {"inputs": {"db": {"choices": {"pg": {"description": "Én server"}}}}}
+        registry = _databases("one", "two").with_titles(nodes=dict.fromkeys(titled, words))
+        record = make_graph(
+            registry["one"],
+            registry["two"],
+            edges=[],
+            inputs={"db": ["one.db", "two.db"]},
+            outputs={"one": "one.result", "two": "two.result"},
+        )
+        return _words(Graph.compile(record, registry).inputs["db"].choices)
+
+    assert shown("one", "two")[0] == ("Postgres", "Én server")
+    assert shown("one")[0] == ("Postgres", "One server, SQL")
+
+
+def test_a_choice_an_ask_gives_its_own_words_gets_none_from_the_registry():
+    """An ``Ask``'s choice is a whole: a title of its own never stands beside the registry's description."""
+    registry = NodeRegistry()
+    typed = [Choice("yes", "Yes", "Keep the text"), Choice("no", "No"), Choice("ask", "Ask")]
+
+    @registry.node("pick", title="Pick", description="For a test.", asks=True)
+    def pick(text: str) -> Annotated[str, Param(choices=typed)]:
+        raise Ask(
+            "Keep it?",
+            choices=[Choice("yes", "Yes", "Keep all 3 pages"), Choice("no", "Never"), "ask"],
+        )
+
+    words = {"title": "På dansk", "description": "Mere på dansk"}
+    danish = {"choices": {"yes": words, "no": words, "ask": words}}
+    titled = registry.with_titles(nodes={"pick": {"outputs": {"result": danish}}})
+    run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run_sync()
+
+    (question,) = run.waiting[0].questions
+    assert _words(question.choices) == [
+        ("Yes", "Keep all 3 pages"),
+        ("Never", None),
+        ("På dansk", "Mere på dansk"),
+    ]
+
+
+def test_the_message_of_a_wrong_title_names_the_place():
+    with pytest.raises(
+        NodeDeclarationError, match=r"nodes\.case\.inputs\.mode\.choices\.upper: Input should be"
+    ):
+        _registry().with_titles(
+            nodes={"case": {"inputs": {"mode": {"choices": {"upper": "Store"}}}}}  # type: ignore[dict-item]
+        )
 
 
 def _categorized() -> NodeRegistry[None]:
@@ -641,7 +764,7 @@ def _hooked() -> NodeRegistry[None]:
 #: Titles for the input and the output that the hooks of ``form`` give for the name ``a``.
 FORM = {
     "form": {
-        "inputs": {"a": {"title": "Bogstav", "choices": {"upper": "Store"}}},
+        "inputs": {"a": {"title": "Bogstav", "choices": {"upper": {"title": "Store"}}}},
         "outputs": {"a": {"title": "Svar", "description": "Det valgte."}},
     }
 }
@@ -714,7 +837,7 @@ def test_the_titles_of_a_hooks_ports_go_with_the_node(pass_on):
 def test_titles_given_again_for_a_hooks_port_go_on_top_of_the_earlier_ones():
     again = {
         "form": {
-            "inputs": {"a": {"choices": {"lower": "Små"}}, "b": {"title": "Andet"}},
+            "inputs": {"a": {"choices": {"lower": {"title": "Små"}}}, "b": {"title": "Andet"}},
             "outputs": {"a": {"title": "Valg"}},
         }
     }
@@ -754,10 +877,15 @@ def test_a_name_nothing_declares_is_refused_only_where_no_hook_may_give_it():
         return dict.fromkeys(names, "upper")
 
     registry.with_titles(nodes={"pick": {"outputs": {"anything": {"title": "Hvad som helst"}}}})
-    _hooked().with_titles(nodes={"form": {"inputs": {"anything": {"choices": {"x": "X"}}}}})
+    _hooked().with_titles(
+        nodes={"form": {"inputs": {"anything": {"choices": {"x": {"title": "X"}}}}}}
+    )
     for titles, loc in [
         ({"inputs": {"mod": {"title": "Måde"}}}, ["inputs", "mod"]),
-        ({"inputs": {"mode": {"choices": {"on": "En"}}}}, ["inputs", "mode", "choices", "on"]),
+        (
+            {"inputs": {"mode": {"choices": {"on": {"title": "En"}}}}},
+            ["inputs", "mode", "choices", "on"],
+        ),
     ]:
         with pytest.raises(NodeDeclarationError) as refused:
             registry.with_titles(nodes={"pick": titles})
@@ -785,7 +913,9 @@ def test_a_choice_of_a_port_one_version_declares_is_checked_though_another_versi
     registry.add(form)
 
     with pytest.raises(NodeDeclarationError) as refused:
-        registry.with_titles(nodes={"form": {"inputs": {"mode": {"choices": {"on": "En"}}}}})
+        registry.with_titles(
+            nodes={"form": {"inputs": {"mode": {"choices": {"on": {"title": "En"}}}}}}
+        )
     assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
         ("not_in_registry", ["nodes", "form", "inputs", "mode", "choices", "on", "[key]"])
     ]

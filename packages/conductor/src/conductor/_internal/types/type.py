@@ -18,7 +18,7 @@ import dataclasses
 import functools
 import inspect
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import Enum
 from types import FunctionType, MethodType, UnionType
 from typing import (
@@ -86,6 +86,7 @@ from conductor._internal.base import (
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
+    Problem,
     conductor_error,
     declaration_problems,
     is_conductor_error,
@@ -117,6 +118,7 @@ from .param import (
     CHOICES,
     LIMITS,
     SIZED,
+    SUGGESTIONS,
     Param,
     as_written,
     model_only_arguments,
@@ -672,7 +674,7 @@ class Type:
                 option = Type(option).carried
             options.append(option)
         read: Any = union_of(options)
-        if metadata := (*others, *([param] if param.limits or param.choices is not None else [])):
+        if metadata := (*others, *([param] if _in_the_schema(param) else [])):
             read = annotated(read, *metadata)
         # Every type writes and reads by JSON_CONFIG: a float that isn't finite as text, and bytes as base64. Pydantic
         # refuses a config beside a class that declares its fields, so such a class is handed to it under a type alias.
@@ -1330,8 +1332,17 @@ def _check_built(schema: CoreSchema) -> None:
             return
         if kind == "definitions":
             definitions.update(under_definitions(part)[1])
-        if (choices := part.get("metadata", {}).get(CHOICES)) is not None:
+        metadata = part.get("metadata", {})
+        if (choices := metadata.get(CHOICES)) is not None:
             _check_choices(part, choices, definitions)
+        if (suggestions := metadata.get(SUGGESTIONS)) is not None:
+            _check_choices(
+                part,
+                suggestions,
+                definitions,
+                at_least=0,
+                refused=declaration_problems.suggestions_invalid,
+            )
         if kind == "union":
             _check_union(part, held, definitions)
         if kind in _DECLARES_FIELDS and isinstance(cls := part.get("cls"), type):
@@ -1748,19 +1759,24 @@ def _reads_as_another(named: _Member, other: _Member) -> bool:
 
 
 def _check_choices(
-    checked: CoreSchema, choices: tuple[Type, tuple[Choice, ...]], definitions: dict[str, Any]
+    checked: CoreSchema,
+    choices: tuple[Type, Any],
+    definitions: dict[str, Any],
+    *,
+    at_least: int = 1,
+    refused: Callable[..., Problem] = declaration_problems.choices_invalid,
 ) -> None:
-    """Refuses a ``Param``'s choices that the part of a schema it built refuses.
+    """Refuses a ``Param``'s choices, or its suggestions, that the part of a schema it built refuses.
 
     ``checked`` checks one value: the type under the ``Param``, with every other check on the same hint, and then
     whether the value is one of the choices. Conductor hands a ``Param`` to pydantic after the hint's other
     metadata, wherever it is written. Each choice is read by it with ``declared_choices``, the reader ``Param``
-    reads them with, so the fault is the same ``choices_invalid`` at any depth.
+    reads them with, so the fault is the same ``choices_invalid`` or ``suggestions_invalid`` at any depth.
 
     Args:
         checked: The schema ``Param`` built, with its choices in its metadata (``CHOICES``).
         choices: What the metadata keeps: the type the ``Param`` is on, with its limits, which the problem names,
-            and the choices as it read them.
+            and the choices as it read them, or the suggestions as given.
         definitions: The schemas pydantic declared beside the type, which ``checked`` may refer to.
     """
     # reading a value is built on Type, so the reader is imported here
@@ -1790,7 +1806,14 @@ def _check_choices(
         write,
         where=as_written(on.bare),
         changed=changed,
+        at_least=at_least,
+        refused=refused,
     )
+
+
+def _in_the_schema(param: Param) -> bool:
+    """Whether ``param`` says something the schema of its type has: a limit, choices or suggestions."""
+    return bool(param.limits) or param.choices is not None or param.suggestions is not None
 
 
 def _in_field(owner: tuple[str, str] | None, name: str | None) -> tuple[str, str] | None:

@@ -381,8 +381,8 @@ class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
 
         Args:
             nodes: A ``NodeTitles`` for each node, by its id. Under it go the node's title and description, and its
-                ports by name under ``inputs`` and ``outputs``, each with a title, a description and its choices'
-                titles by choice id (``PortTitles``).
+                ports by name under ``inputs`` and ``outputs``, each with a title, a description and its choices by
+                id (``PortTitles``), each of those with a title and a description too (``ChoiceTitles``).
             types: A title for each type, by the type's id: conductor's own, such as ``"str"``, or one of a
                 host's class.
             categories: A title for each category, by the category's id.
