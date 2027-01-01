@@ -168,7 +168,7 @@ for problem in graph.problems:
 
 Compiling doesn't raise for a fault like this. It reports it in `graph.problems`, which is where every fault in a graph is found. `make_graph(repeat, constants={"repeat.times": 20})` gives the same problem.
 
-Pydantic's `Field` works here too: `Annotated[int, Field(title="Times", ge=1, le=10)]` is the same as the `Param` above. `Param` has what `Field` lacks: `widget`, `choices` and `constant_only`. Write either one in the hint, never as the default: `times: int = Field(ge=1)` is refused, since a call of your function without `times` would get the `Field`. An argument an input doesn't take, such as `alias` or `examples`, is refused too. Types that carry their own limits, such as `PositiveInt`, work as they are. `Param`s can be stacked, as when you wrap an alias again, and the later one wins. The details are in `python -m conductor.about the-node-contract` and `python -m conductor.about types`.
+Pydantic's `Field` works here too: `Annotated[int, Field(title="Times", ge=1, le=10)]` is the same as the `Param` above. `Param` has what `Field` lacks: `widget`, `choices`, `suggestions` and `constant_only`. Write either one in the hint, never as the default: `times: int = Field(ge=1)` is refused, since a call of your function without `times` would get the `Field`. An argument an input doesn't take, such as `alias` or `examples`, is refused too. Types that carry their own limits, such as `PositiveInt`, work as they are. `Param`s can be stacked, as when you wrap an alias again, and the later one wins. The details are in `python -m conductor.about the-node-contract` and `python -m conductor.about types`.
 
 ### Settings fixed when the graph is drawn
 

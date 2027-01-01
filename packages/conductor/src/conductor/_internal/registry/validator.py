@@ -200,9 +200,9 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
                         if len(choices) != 1:
                             refuse(
                                 ("nodes", node_id, side, name, "choices", key),
-                                "'{key}' isn't the id of a choice of '{port}' on the node '{node}'"
+                                "'{key}' isn't the id of a choice or a suggestion of '{port}' on the node '{node}'"
                                 if not choices
-                                else "'{key}' names more than one choice of '{port}' on the node '{node}'",
+                                else "'{key}' names more than one choice or suggestion of '{port}' on the node '{node}'",
                                 key=key,
                                 port=name,
                                 node=node_id,

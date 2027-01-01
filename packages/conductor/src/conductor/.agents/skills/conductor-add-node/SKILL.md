@@ -52,7 +52,7 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 - A default makes an input optional, and the palette shows it as `default` (`null` means the value `None`). An input without a default is `required` and has no `default` key.
 - `Param(constant_only=True)` makes an input a setting that's fixed when the graph is drawn. An edge never wires it, and a caller never gives it.
 - `Param(ge=0, max_length=31, ...)` sets pydantic's limits on a value. `@node` refuses a limit that can't apply to the type.
-- Pydantic's `Annotated[int, Field(title="Times", ge=0)]` is read as the same `Param`. `widget`, `choices` and `constant_only` are on `Param` alone. An argument an input doesn't take, such as `alias`, `default` or `examples`, is refused (`field_argument_not_supported`), and so is `n: int = Field(gt=0)` (`default_not_a_value`): write `n: Annotated[int, Field(gt=0)] = 3`.
+- Pydantic's `Annotated[int, Field(title="Times", ge=0)]` is read as the same `Param`. `widget`, `choices`, `suggestions` and `constant_only` are on `Param` alone. An argument an input doesn't take, such as `alias`, `default` or `examples`, is refused (`field_argument_not_supported`), and so is `n: int = Field(gt=0)` (`default_not_a_value`): write `n: Annotated[int, Field(gt=0)] = 3`.
 - `Any` means a value passed on without being read.
 
 **Outputs.**

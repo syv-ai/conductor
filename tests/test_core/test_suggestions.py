@@ -215,14 +215,14 @@ def test_a_suggestion_beside_choices_is_one_of_them():
     )
 
 
-def test_an_asks_choices_leave_only_the_types_suggestions_among_them():
+def test_an_ask_that_gives_choices_takes_its_types_suggestions_away():
+    """An ``Ask``'s list says all there is to pick from, so one value is never shown under two titles."""
     typed = Annotated[str, Param(suggestions=DATABASES)]
-    (among,) = _asking(typed, choices=["pg", "duck"]).waiting[0].questions
-    (none_left,) = _asking(typed, choices=["duck"]).waiting[0].questions
+    (question,) = _asking(typed, choices=["pg", "duck"]).waiting[0].questions
 
-    assert (_ids(among), _ids(none_left)) == (["pg"], None)
+    assert question.suggestions is None
     # a bare choice has the title the type gives the value
-    assert [choice.title for choice in among.choices or ()] == ["Postgres", "duck"]
+    assert [choice.title for choice in question.choices or ()] == ["Postgres", "duck"]
 
 
 def test_an_asks_suggestions_replace_its_types():
@@ -351,12 +351,18 @@ def test_suggestions_on_an_open_type_are_those_the_type_a_graph_gives_it_takes()
         return 1
 
     @registry.node("same", title="Same", description="For a test.")
-    def same[T](value: T, other: Annotated[T, Param(suggestions=["none", 0])]) -> str:
+    def same[T](
+        value: T,
+        other: Annotated[T, Param(suggestions=["none", 0])],
+        others: list[Annotated[T, Param(suggestions=["none", 0])]],
+    ) -> str:
         return repr(other)
 
     graph = Graph.compile(make_graph(count, same, edges=[("count.result", "same.value")]), registry)
     assert _ids(same.describe().inputs["other"]) == ["none", 0]
-    assert _ids(graph.describe().nodes["same"].inputs["other"].port) == [0]
+    bound = graph.describe().nodes["same"].inputs
+    assert _ids(bound["other"].port) == [0]
+    assert bound["others"].port.json_schema["items"] == {"type": "integer", "examples": [0]}
 
 
 def test_a_deploy_that_tightens_a_type_leaves_out_a_saved_suggestion_and_the_record_keeps_it():

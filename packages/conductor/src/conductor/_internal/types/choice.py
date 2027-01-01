@@ -12,8 +12,8 @@ Two steps use choices. First, the choices are checked against the type and conve
 which ``read_choices`` checks by). A list of choices offers at least one and none twice (``choice_list``), and a
 question a saved run keeps declares its choices as ``Choices``, held to that rule too.
 Later, each value is checked against the choices. That second step compares JSON texts: ``choice_texts`` gives
-the text of each choice, ``pick_texts`` the text of each value picked, and ``check_one_of`` refuses a pick that
-isn't one of the choices. A message names the choices with ``choices_in_message``.
+the text of each choice, ``pick_texts`` the text of each value picked, and the check
+``one_of`` gives refuses a pick that isn't one of the choices. A message names the choices with ``choices_in_message``.
 
 A registry may give choices titles and descriptions of its own (``registry.with_titles``), a ``ChoiceTitles`` for each,
 keyed by ``choice_key``. ``retitled_choices`` puts them on, for what a host is shown only: the type keeps the choices it
@@ -312,15 +312,8 @@ def declared_choices(
             ``ctx.errors``, or the fault of the whole list once every choice reads. When the first choice refused is
             one a check on the hint changes, it is ``choices_invalid_changed_by_a_check``.
     """
-
-    # Type is built on choices, so the reader is imported here
-    from .read import read_entering_value
-
-    def read(value: Any) -> Any:
-        return read_entering_value(reader, value, title="choice")
-
     try:
-        return read_choices(given, read, write, known, at_least=at_least)
+        return read_choices(given, _entering(reader), write, known, at_least=at_least)
     except ValidationError as error:
         # an error of one choice has its index first in its loc; one of the whole list has none
         errors = [
@@ -334,6 +327,43 @@ def declared_choices(
         else refused
     )
     raise NodeDeclarationError(kind(type=where, reason=errors[0]["msg"], errors=errors)) from None
+
+
+def fitting_suggestions(
+    given: Any,
+    reader: SchemaValidator,
+    write: Callable[[Any], JsonValue],
+    *,
+    known: Iterable[Choice] = (),
+) -> tuple[Choice, ...]:
+    """Reads a ``Param``'s suggestions, without those ``reader`` refuses, for what a person is shown.
+
+    ``declared_choices`` has checked them by the type as it was declared, where they all fit. A graph may have given a
+    type variable a type since, which refuses some, or reads two of them as one.
+
+    Args:
+        given: As ``declared_choices`` takes it.
+        reader: As ``declared_choices`` takes it.
+        write: As ``declared_choices`` takes it.
+        known: As ``choices_schema`` takes it.
+    """
+    known = tuple(known)
+    fitting: dict[str, Choice] = {}
+    for one in given:
+        try:
+            (read,) = read_choices([one], _entering(reader), write, known)
+        except ValidationError:
+            continue
+        fitting.setdefault(canonical_json(read.id), read)
+    return tuple(fitting.values())
+
+
+def _entering(reader: SchemaValidator) -> Callable[[Any], Any]:
+    """Returns how a choice is read by ``reader``: from its JSON form, as an answer is."""
+    # Type is built on choices, so the reader is imported here
+    from .read import read_entering_value
+
+    return lambda value: read_entering_value(reader, value, title="choice")
 
 
 def choice_texts(choices: Iterable[Choice]) -> frozenset[str]:
@@ -370,27 +400,20 @@ def titles_by_key(choices: Iterable[Choice]) -> dict[str, ChoiceTitles]:
 def retitled_choices(
     choices: Iterable[Choice], titles: Mapping[str, ChoiceTitles], own: Iterable[Choice]
 ) -> tuple[Choice, ...]:
-    """Returns ``choices``, each with the title and the description ``titles`` gives its key (``choice_key``).
+    """Returns ``choices``, each with the title and the description ``titles`` gives its key (``choice_key``), where
+    the choice has the words its type gives it.
 
-    ``own`` is the type's own choices. An ``Ask`` may give a choice other words than its type does, and keeps them,
-    since the ``Ask`` is the more specific of the two. So each text is replaced only where the choice has the one its
-    type gives it.
+    ``own`` is the type's own choices. A choice an ``Ask`` gives other words keeps them as they are, and gets none
+    from ``titles``, since the ``Ask`` is the more specific of the two.
     """
     own_titles = titles_by_key(own)
-
-    def retitled(choice: Choice) -> Choice:
-        key = choice_key(choice.id)
-        if key not in titles or key not in own_titles:
-            return choice
-        return choice.model_copy(
-            update={
-                name: text
-                for name, text in titles[key].items()
-                if getattr(choice, name) == own_titles[key].get(name)
-            }
-        )
-
-    return tuple(map(retitled, choices))
+    return tuple(
+        choice.model_copy(update=dict(titles[key]))
+        if (key := choice_key(choice.id)) in titles
+        and titles_by_key([choice])[key] == own_titles.get(key)
+        else choice
+        for choice in choices
+    )
 
 
 def pick_texts(written: Any, *, several: bool) -> list[str]:
@@ -408,22 +431,27 @@ def pick_texts(written: Any, *, several: bool) -> list[str]:
     ]
 
 
-def check_one_of(choices: Sequence[Choice], picks: list[str]) -> None:
-    """Checks that every pick is one of ``choices``.
+def one_of(choices: Sequence[Choice]) -> Callable[[list[str]], None]:
+    """Returns the check that every pick is one of ``choices``.
 
-    ``picks`` comes from ``pick_texts``. For example, an input ``Annotated[str | None, Param(choices=["a"])]`` takes
-    ``"a"``, and ``None`` too, since ``None`` is not a pick.
+    It is called with the picks ``pick_texts`` gives. For example, an input ``Annotated[str | None,
+    Param(choices=["a"])]`` takes ``"a"``, and ``None`` too, since ``None`` is not a pick.
 
-    Raises:
+    Raises (when called):
         PydanticCustomError: ``not_a_choice`` if a pick is not one of the choices. The message names the choices,
             as ``choices_in_message`` does, and quotes nothing of the value: ``the value is not "ida" or "bo"``.
     """
-    if not choice_texts(choices).issuperset(picks):
-        raise conductor_error(
-            "not_a_choice",
-            "the value is not {expected}",
-            {"expected": choices_in_message(choices)},
-        )
+    texts = choice_texts(choices)
+
+    def check(picks: list[str]) -> None:
+        if not texts.issuperset(picks):
+            raise conductor_error(
+                "not_a_choice",
+                "the value is not {expected}",
+                {"expected": choices_in_message(choices)},
+            )
+
+    return check
 
 
 def choices_in_message(choices: Sequence[Choice]) -> str:

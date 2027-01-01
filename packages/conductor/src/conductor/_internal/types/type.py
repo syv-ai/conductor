@@ -1760,7 +1760,7 @@ def _reads_as_another(named: _Member, other: _Member) -> bool:
 
 def _check_choices(
     checked: CoreSchema,
-    choices: tuple[Type, tuple[Choice, ...]],
+    choices: tuple[Type, Any],
     definitions: dict[str, Any],
     *,
     at_least: int = 1,
@@ -1776,7 +1776,7 @@ def _check_choices(
     Args:
         checked: The schema ``Param`` built, with its choices in its metadata (``CHOICES``).
         choices: What the metadata keeps: the type the ``Param`` is on, with its limits, which the problem names,
-            and the choices as it read them.
+            and the choices as it read them, or the suggestions as given.
         definitions: The schemas pydantic declared beside the type, which ``checked`` may refer to.
     """
     # reading a value is built on Type, so the reader is imported here

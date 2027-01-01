@@ -97,7 +97,7 @@ class PortDescription(ConductorModel):
             gave it, and the registry's own title and description for it, where ``registry.with_titles`` gives them.
         suggestions: Values to propose, from ``Param(suggestions=)`` or, on a question, from the ``Ask``, each a
             ``Choice`` as in ``choices``. They limit nothing: an editor shows them beside a box for any other value
-            the type takes. ``None`` when there are none.
+            the type takes. Where ``choices`` is set too, only a choice is taken, and the suggestions are some of them. ``None`` when there are none.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least

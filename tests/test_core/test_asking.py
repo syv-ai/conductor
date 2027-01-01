@@ -594,7 +594,7 @@ def test_no_choices_or_one_twice_are_refused_by_param_when_declared_and_by_ask_w
         + (
             "List should have at least 1 item after validation, not 0"
             if not choices
-            else "a choice is given twice"
+            else "a value is given twice"
         )
         + ")",
     )
@@ -650,7 +650,7 @@ def test_two_dict_choices_with_their_keys_in_another_order_are_one_choice_given_
     cause = _once(pick)[1].cause
     assert (cause.type, cause.ctx["reason"]) == (
         "invalid_ask",
-        "the choices for 'result' are wrong (a choice is given twice)",
+        "the choices for 'result' are wrong (a value is given twice)",
     )
 
 
