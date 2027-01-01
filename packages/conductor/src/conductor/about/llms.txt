@@ -1503,16 +1503,17 @@ A palette is the nodes an editor offers: `registry.describe()`, a `RegistryDescr
 **What has an id or a name is found by it.** In every description, nodes and types are a mapping by id, and inputs and outputs one by name: `registry.describe().nodes["loud"].inputs["text"]`, and `graph.describe().nodes["shout"].inputs["mark"].port`. In JSON each is an object. An entry has its `id` or `name` in it too.
 
 - The order of the keys means something: nodes come in the order they were added, or in a graph the order they run in, and a node's inputs and outputs as it declares them. JSON text keeps it, and a store may not: a Postgres `jsonb` column sorts the keys of an object. So a description isn't to be stored. Make it again from the registry or the graph's record.
+- JavaScript puts the keys of an object that are whole numbers first, in the order of the numbers: `JSON.parse` of `{"b": 1, "10": 2, "2": 3}` gives `2`, `10`, `b`. So an editor in JavaScript loses the order of nodes or ports with such names. Start each name with a letter where the order is to show.
 - `questions` of a waiting call is a list, since a host stores those. A list keeps its order anywhere.
 
-- Its fields are `id`, `version`, `versions`, `title`, `description`, `category`, `tags`, `extra`, `docs`, `deprecated`, `inputs`, `outputs`, `asks` (whether a call may wait for a person), `takes_added_inputs` and `computes_outputs`.
-- A function node's `describe()` is one.
+- A `NodeDescription` has the fields `id`, `version`, `versions`, `title`, `description`, `category`, `tags`, `extra`, `docs`, `deprecated`, `inputs`, `outputs`, `asks` (whether a call may wait for a person), `takes_added_inputs` and `computes_outputs`.
+- A function node's `describe()` gives one.
 - A subgraph's `takes_added_inputs` and `computes_outputs` are false. Its `asks` is true when a node inside it asks, inside a subgraph of it too.
 - A node's `Policy` is not in it. A subgraph is never called, and a host that wants a function's policy reads it from the definition.
 
 **`PortDescription`.** Each port of a node is a `PortDescription`, one flat model: `name`, `title`, `description`, `is_series`, `loops`, `type`, `type_variables`, `json_schema`, `required`, `default`, `choices`, `widget`, `constant_only` and `takes_any`.
 
-- `json_schema` is the schema of the port's whole value, so a `default` passes it. A port that `is_series` is an array of what one value is, with one level more for each further entry of an output's `loops`. `type`, `choices` and `widget` are about one value, so an editor draws the control of one item from them, and reads that item's schema under `items`, where it may be a `$ref` to the schema's `$defs`.
+- `json_schema` is the schema of the port's whole value, so a `default` passes it, unless a serializer of the host's own, such as a `pydantic.PlainSerializer`, writes the value as another type than the input takes. A port that `is_series` is an array of what one value is, with one level more for each further entry of an output's `loops`. `type`, `choices` and `widget` are about one value, so an editor draws the control of one item from them, and reads that item's schema under `items`, where it may be a `$ref` to the schema's `$defs`.
 - `type` and `json_schema` are always set. A table's columns are in both: as `Table[name: str]`, and in the schema.
 - An input's schema says what may be given, and so does a question's, since a person gives the answer. An output's says what conductor writes. They are pydantic's two modes of one schema, `validation` and `serialization`. They differ for a type that may be given in more forms than the one it is written in: a decimal is given as a number or a text, and written as a text.
 - So a table that is given has a schema with an `anyOf` of two forms, wherever in a type the table is: a list of rows, each an object with a key per column, and then the form conductor writes. A table that is written has the second alone.

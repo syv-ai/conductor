@@ -78,8 +78,8 @@ class PortDescription(ConductorModel):
             columns.
         type_variables: The names of the type variables the hint leaves open, for a graph to fill in. Two ports
             that share a name have the same type once it is filled in.
-        json_schema: The JSON schema of the port's whole value, so the port's ``default`` passes it. A list's is an
-            array, with the schema of one value under ``items``, and an output with ``loops`` has one array inside
+        json_schema: The JSON schema of the port's whole value, so the port's ``default`` passes it, unless a
+            serializer of a host's own writes it as another type than the port takes. A list's is an array, with the schema of one value under ``items``, and an output with ``loops`` has one array inside
             another for each of them. A table's says what each of its columns holds. A port with ``choices`` has their
             ids as an ``enum``. A limit JSON Schema has no keyword for, such as the first date allowed, is in
             ``x-limits``.
