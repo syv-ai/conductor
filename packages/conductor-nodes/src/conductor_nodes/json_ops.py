@@ -81,7 +81,14 @@ def number_unwritable() -> str:
     policy=Policy(costs_nothing=True),
 )
 def parse(
-    text: Annotated[str, Param(title="JSON text", widget=Textarea())],
+    text: Annotated[
+        str,
+        Param(
+            title="JSON text",
+            widget=Textarea(),
+            description='The JSON to read, such as {"name": "Ida"}.',
+        ),
+    ],
 ) -> Annotated[JsonValue, Param(title="Parsed")]:
     """Turns JSON text into a value.
 
@@ -140,7 +147,21 @@ def _whole(number: str) -> int:
     policy=Policy(costs_nothing=True),
 )
 def stringify(
-    value: JsonValue, indent: Annotated[int, Param(ge=0, le=8)] = 0, sort_keys: bool = False
+    value: JsonValue,
+    indent: Annotated[
+        int,
+        Param(
+            ge=0,
+            le=8,
+            description="How many spaces to indent each level by, from 0 to 8. 0 writes everything on one line.",
+        ),
+    ] = 0,
+    sort_keys: Annotated[
+        bool,
+        Param(
+            description="Whether to sort the names in each object. Otherwise they keep their order."
+        ),
+    ] = False,
 ) -> Annotated[str, Param(title="JSON")]:
     """Writes a value out as JSON text, all on one line unless ``indent`` is set.
 
@@ -168,7 +189,20 @@ def stringify(
     description="Picks one value out of JSON by its path, such as user.name. It gives null when nothing is there.",
     policy=Policy(costs_nothing=True),
 )
-def get_path(value: JsonValue, path: str) -> Annotated[JsonValue, Param(title="Extracted")]:
+def get_path(
+    value: Annotated[
+        JsonValue,
+        Param(
+            description="The JSON to look in, as a value. Read JSON text into one with 'Read JSON' first."
+        ),
+    ],
+    path: Annotated[
+        str,
+        Param(
+            description="The names that lead to the value, with a dot between them, such as user.name. A number picks an item of a list: 0 is the first and -1 the last. Left blank, it gives the whole value."
+        ),
+    ],
+) -> Annotated[JsonValue, Param(title="Extracted")]:
     """Picks one value out of a JSON value by a dotted path, such as ``user.name`` or ``items.0.id``.
 
     A number picks an item from a list, and ``-1`` is the last one. An empty path gives the whole value. If
