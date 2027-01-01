@@ -1577,12 +1577,12 @@ class Scheduler:
             try:
                 # a person is shown the call's arguments with the question (run.waiting)
                 jsonable(attempt.arguments, outcome_loc(node, item_indexes))
-                choices, defaults = node.compiled_node.ask_validator(error)
+                said = node.compiled_node.ask_validator(error)
             # an Ask the validator refused, or arguments with no JSON form
             except (InvalidCallError, RunError) as refused:
                 (problem,) = refused.problems
                 return self._failure(node, item_indexes, problem)
-            return Unanswered(error.prompt, choices, defaults, fingerprint=attempt.fingerprint)
+            return Unanswered(error.prompt, *said, fingerprint=attempt.fingerprint)
         return self._failure(node, item_indexes, error)
 
     def _failure(
