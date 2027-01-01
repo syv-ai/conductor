@@ -55,11 +55,15 @@ def asked_of(outcomes: RunOutcomes, last_resume: LastResume, codec: RunCodec) ->
         outcomes: The run's outcomes.
         last_resume: How the run's last ``resume()`` left it, which holds the call a decline said no to.
         codec: The graph's codec, which an answer's outputs are written by.
+
+    Raises:
+        RunError: ``question_unwritable`` or ``run_unwritable`` at the call, if a node put a value JSON can't write into
+            what the person was shown or answered.
     """
     records = [
         Asked(
             question=question_of(node, item_indexes, outcome.asked, outcomes, record=True),
-            answer=answer_to_json(codec, node, outcome),
+            answer=answer_to_json(codec, node, item_indexes, outcome),
             reason=None,
         )
         for node, item_indexes, outcome in outcomes.calls(Done)

@@ -16,9 +16,15 @@ from typing import Any
 
 from pydantic_core import PydanticSerializationError
 
-from conductor._internal.base import place_text, plain_json
+from conductor._internal.base import Loc, place_text, plain_json
 from conductor._internal.node import context_parameter
-from conductor._internal.problem import InvalidCallError, Problem, author_code_problem, run_problems
+from conductor._internal.problem import (
+    InvalidCallError,
+    Problem,
+    RunError,
+    author_code_problem,
+    run_problems,
+)
 from conductor._internal.table import json_fallback
 
 from .blueprint import BlueprintFunctionNode
@@ -106,14 +112,18 @@ def call(
         )
 
 
-def jsonable(arguments: dict[str, Any]) -> dict[str, object]:
+def jsonable(arguments: dict[str, Any], loc: Loc) -> dict[str, object]:
     """Returns a call's arguments as JSON values, to show the person a node asks.
 
-    For example, ``jsonable({"line": "b", "mark": "!"})`` returns the same dict. ``inf`` and ``nan`` become the
+    For example, ``jsonable({"line": "b", "mark": "!"}, ("approve", 1))`` returns the same dict. ``inf`` and ``nan`` become the
     strings ``"Infinity"`` and ``"NaN"``.
 
+    Args:
+        arguments: The call's arguments, by input name.
+        loc: Which call it is, for the problem.
+
     Raises:
-        InvalidCallError: ``question_unwritable`` if an argument can't be turned into JSON. The problem names the
+        RunError: ``question_unwritable`` if an argument can't be turned into JSON. The problem names the
             first input that can't, and the exception's class. Its text goes to the ``conductor`` logger.
     """
     written: dict[str, object] = {}
@@ -126,7 +136,7 @@ def jsonable(arguments: dict[str, Any]) -> dict[str, object]:
                 unwritable,
                 "the input %r of a call that asks can't be written as JSON",
                 name,
-                raised=functools.partial(run_problems.question_unwritable, input=name),
+                raised=functools.partial(run_problems.question_unwritable, *loc, input=name),
             )
-            raise InvalidCallError([problem]) from None
+            raise RunError(problem) from None
     return written

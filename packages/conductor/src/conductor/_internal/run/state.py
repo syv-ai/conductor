@@ -20,14 +20,16 @@ resume, so once a call is answered, the status comes from the outcomes again.
 
 from __future__ import annotations
 
+import sys
 import time
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event as ThreadEvent
+from traceback import TracebackException
 from typing import ClassVar, Literal, Self, get_args
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, PrivateAttr, model_validator
 
 from conductor._internal.base import ConductorModel, ItemIndexes, NodePath
 from conductor._internal.problem import Problem, run_problems, saved_lists_disagree
@@ -129,6 +131,27 @@ class EndedEarly(ConductorModel):
     status: Literal[_EndedEarly, "cancelled", "declined"]
     cause: Problem | None = None
     declined: Declined | None = None
+    # The traceback of what the failed call raised, as text, for whoever reads the run's outputs in this process. It may
+    # quote any value, so it is in no JSON, repr or problem, and a run read back has none.
+    _traceback: str | None = PrivateAttr(default=None)
+
+    @classmethod
+    def by_failure(cls, cause: Problem, raised: BaseException | None) -> Self:
+        """Returns the early end of a run one of whose calls failed.
+
+        Args:
+            cause: The problem the call failed with.
+            raised: What the node's function raised. Only its traceback is kept, as text. ``None`` when it raised
+                nothing, as when what it returned was refused or it ran past its ``attempt_timeout``.
+        """
+        ended = cls(status="failed", cause=cause)
+        ended._traceback = None if raised is None else _traceback_text(raised)
+        return ended
+
+    @property
+    def traceback(self) -> str | None:
+        """The traceback of what the node's function raised, for a run that failed in this process. Else ``None``."""
+        return self._traceback
 
     @property
     def for_good(self) -> bool:
@@ -156,6 +179,40 @@ class EndedEarly(ConductorModel):
         else:
             return self
         raise saved_lists_disagree(wrong)
+
+
+def _traceback_text(raised: BaseException) -> str:
+    """Returns the traceback of ``raised`` as Python prints it, with those of the exceptions it was raised from.
+
+    An exception the host is handling as the run goes on is left out. Python makes it the ``__context__`` of whatever a
+    node raises meanwhile. It is often the ``RunError`` of the try before, which shows that try's text, so each text would
+    hold every one before it.
+
+    Printing a traceback runs code of the host's, such as a ``__getattr__`` Python asks for the name a ``NameError`` may
+    have meant. A fault there mustn't end the run, so the text then says that alone.
+    """
+    handled = sys.exception()
+    try:
+        shown = TracebackException.from_exception(raised)
+        left = [(raised, shown)]
+        while left:
+            error, its = left.pop()
+            if error.__cause__ is handled:
+                its.__cause__ = None
+            if error.__context__ is handled:
+                its.__context__ = None
+            linked = [(error.__cause__, its.__cause__), (error.__context__, its.__context__)]
+            if isinstance(error, BaseExceptionGroup):
+                linked += zip(error.exceptions, its.exceptions or [], strict=False)
+            # an exception reached twice is shown once, so the second time it isn't there
+            left += [
+                (below, its_own)
+                for below, its_own in linked
+                if below is not None and its_own is not None
+            ]
+        return "".join(shown.format())
+    except Exception as error:  # noqa: BLE001  the run ends with its node's failure, not with this one
+        return f"{type(raised).__name__}, whose traceback can't be shown: that raised {type(error).__name__}\n"
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a

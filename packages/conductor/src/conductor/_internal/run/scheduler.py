@@ -167,6 +167,7 @@ from conductor._internal.problem import (
     InvalidCallError,
     NodeError,
     Problem,
+    RunError,
     author_code_problem,
     run_problems,
     seconds_to_wait,
@@ -667,7 +668,12 @@ class Scheduler:
             self._make_attempt(_Attempt(node, item_indexes, arguments, fingerprint, 0))
 
     def _write_outcome(
-        self, node: BlueprintFunctionNode, item_indexes: ItemIndexes, outcome: Outcome | Problem
+        self,
+        node: BlueprintFunctionNode,
+        item_indexes: ItemIndexes,
+        outcome: Outcome | Problem,
+        *,
+        raised: BaseException | None = None,
     ) -> None:
         """One call is over. Writes its outcome into the run, and does what follows from it.
 
@@ -687,11 +693,12 @@ class Scheduler:
             node: The node of the call.
             item_indexes: Which call of the node.
             outcome: The call's outcome, or the problem it failed with.
+            raised: What the node's function raised, if it did. A run that fails with it keeps its traceback, as text.
         """
         # Only for speed: isinstance on a pydantic model costs four times as much, and no class derives from Problem.
         if type(outcome) is Problem:
             if node.policy.on_failure == "fail" or not self.going or self._host_asked():
-                self._fail(node, outcome)
+                self._fail(node, outcome, raised)
                 return
             self.failed_calls[node] += 1
             cause = outcome.model_copy(update={"loc": ()})
@@ -708,7 +715,9 @@ class Scheduler:
         if self.going and outcome.has_outputs:  # a call that reads a waiting outcome isn't ready
             self._make_downstream_ready(node, item_indexes)
 
-    def _fail(self, node: BlueprintFunctionNode, cause: Problem) -> None:
+    def _fail(
+        self, node: BlueprintFunctionNode, cause: Problem, raised: BaseException | None
+    ) -> None:
         """A call of ``node`` failed, by raising or by running past its ``attempt_timeout``, and gets no outcome.
 
         The first failure ends the run as ``failed``, unless the host asked it to stop by then (``_end_early``). How a
@@ -720,9 +729,10 @@ class Scheduler:
         Args:
             node: The node whose call failed.
             cause: The problem it failed with.
+            raised: What its function raised, if it did.
         """
         if self.going:
-            self._end_early(EndedEarly(status="failed", cause=cause))
+            self._end_early(EndedEarly.by_failure(cause, raised))
         elif self.stopped != "running":
             return
         if self.node_events is not None:
@@ -934,7 +944,7 @@ class Scheduler:
         for node, waiting in self.waiting_to_start.items():
             waits_until = self._waits_until(node, now)
             if waits_until <= now:
-                self._fail(node, self._timeout(waiting[0]))
+                self._fail(node, self._timeout(waiting[0]), None)
                 return
             self.wait_ends_at = min(self.wait_ends_at, waits_until)
 
@@ -1061,7 +1071,10 @@ class Scheduler:
             self._checkpoint_if_due()
         else:
             del self.running[(node, item_indexes)]
-            self._write_outcome(node, item_indexes, self._outcome(attempt, outputs, error))
+            raised = None if isinstance(error, Problem) else error
+            self._write_outcome(
+                node, item_indexes, self._outcome(attempt, outputs, error), raised=raised
+            )
 
     def _make_call(self, attempt: _Attempt) -> tuple[_Attempt, Any, BaseException | Problem | None]:
         """Calls the node for ``attempt``, counts the call out, and returns the attempt with what ``call`` returned.
@@ -1411,9 +1424,10 @@ class Scheduler:
         if isinstance(error, Ask):
             try:
                 # a person is shown the call's arguments with the question (run.waiting)
-                jsonable(attempt.arguments)
+                jsonable(attempt.arguments, outcome_loc(node, item_indexes))
                 choices, defaults = node.compiled_node.ask_validator(error)
-            except InvalidCallError as refused:  # arguments with no JSON form, or the Ask validator
+            # an Ask the validator refused, or arguments with no JSON form
+            except (InvalidCallError, RunError) as refused:
                 (problem,) = refused.problems
                 return self._failure(node, item_indexes, problem)
             return Unanswered(error.prompt, choices, defaults, fingerprint=attempt.fingerprint)
