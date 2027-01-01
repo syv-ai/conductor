@@ -91,7 +91,7 @@ from conductor._internal.run import (
 )
 from conductor._internal.series import Series
 from conductor._internal.table import Table
-from conductor._internal.types import Choice, Column, Param, host_type, type_fields
+from conductor._internal.types import Choice, ChoiceTitles, Column, Param, host_type, type_fields
 
 # The reference (``python -m conductor.about``) lists the names in this order, so they are grouped by subject.
 __all__ = [
@@ -121,6 +121,7 @@ __all__ = [
     "NodeRegistry",
     "NodeTitles",
     "PortTitles",
+    "ChoiceTitles",
     # A graph
     "GraphRecord",
     "GraphInputRecord",
