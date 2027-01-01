@@ -7,6 +7,7 @@ does, by a JSON Schema validator, and held against what ``Run`` takes and ``run.
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from enum import Enum
 from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
@@ -417,3 +418,48 @@ def test_a_choices_words_are_beside_its_enum_at_any_depth_and_once_for_a_class()
     assert json.dumps(schema["$defs"]).count(_WORDS) == 2
     assert _WORDS in json.dumps(graph.schemas.outputs_schema())
     assert _WORDS not in json.dumps([port.json_schema for port in graph.inputs.values()])
+
+
+type _AliasedKind = _Kind
+
+
+class _Colour(Enum):
+    RED = "red"
+
+
+def test_a_choices_words_are_there_behind_a_type_alias() -> None:
+    class Saved(BaseModel):
+        kind: _AliasedKind
+
+    def save(own: _AliasedKind, saved: Saved) -> str:
+        return ""
+
+    schema = _graph_of(save).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == _WORDS
+    assert schema["$defs"]["_AliasedKind"]["description"] == _WORDS
+
+
+def test_an_own_choices_words_are_the_registrys_whatever_its_type() -> None:
+    registry = NodeRegistry()
+
+    @registry.node("save")
+    def save(colour: _Colour, kind: _AliasedKind, kinds: Series[_AliasedKind]) -> _Colour:
+        return colour
+
+    def words(choice: str) -> dict[str, Any]:
+        return {"choices": {choice: {"title": "Ny"}}}
+
+    reworded = registry.reword(
+        nodes={
+            "save": {
+                "inputs": {"colour": words("red"), "kind": words("pg"), "kinds": words("pg")},
+                "outputs": {"result": words("red")},
+            }
+        }
+    )
+    schemas = Graph.compile(make_graph(save), reworded).schemas
+    given = schemas.inputs_schema()["properties"]
+    assert given["colour"]["description"] == "red: Ny"
+    assert given["kind"]["description"] == "pg: Ny - One server, SQL"
+    assert given["kinds"]["items"]["description"] == "pg: Ny - One server, SQL"
+    assert schemas.outputs_schema()["properties"]["result"]["description"] == "red: Ny"

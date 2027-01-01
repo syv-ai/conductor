@@ -160,13 +160,17 @@ class DescribedJsonSchema(JsonSchemaOfParts):
         there.
         """
         written = super().generate_inner(without_guessed_key(schema))
-        limits = _limits(schema, self.mode)
         if "ref" not in schema:
-            return _with_limits(written, limits)
-        if limits:
-            name = self.json_to_defs_refs[JsonRef(written["$ref"])]
-            self.definitions[name] = _with_limits(self.definitions[name], limits)
+            return self.with_what_is_left_out(written, schema)
+        name = self.json_to_defs_refs[JsonRef(written["$ref"])]
+        self.definitions[name] = self.with_what_is_left_out(self.definitions[name], schema)
         return written
+
+    def with_what_is_left_out(
+        self, written: JsonSchemaValue, schema: Mapping[str, Any]
+    ) -> JsonSchemaValue:
+        """Returns ``written``, pydantic's JSON schema of the part ``schema``, with what pydantic left out of it."""
+        return _with_limits(written, _limits(schema, self.mode))
 
     def bytes_schema(self, schema: BytesSchema) -> JsonSchemaValue:
         # conductor writes bytes as base64 text wherever they are (JSON_CONFIG)
@@ -201,20 +205,23 @@ class DescribedJsonSchema(JsonSchemaOfParts):
 class WordedJsonSchema(DescribedJsonSchema):
     """The JSON schema generator of a whole graph's inputs or outputs, which also says what each choice means.
 
-    JSON Schema's ``enum`` has the ids alone. A model or a person who reads the schema and no editor is told the rest
-    in the ``description`` of the part with the choices, a line for each (``words_of_choices``). A class is one
-    definition, so its fields' choices are written once, however many places it is used in.
+    JSON Schema's ``enum`` has the ids alone. An editor reads the rest in the ``choices`` of a ``PortDescription``, of a
+    port and of each field. A model is given the JSON schema and nothing else, so here the ``description`` of the part
+    with the choices has a line for each (``words_of_choices``). A class is one definition, so its fields' choices are
+    written once, however many places it is used in.
     """
 
-    def generate_inner(self, schema: Any) -> JsonSchemaValue:
-        """Returns the schema of one part of a type, with the words of its choices.
+    def with_what_is_left_out(
+        self, written: JsonSchemaValue, schema: Mapping[str, Any]
+    ) -> JsonSchemaValue:
+        """Returns what ``DescribedJsonSchema`` does, with the words of the part's choices.
 
-        They are put there again on a field around that part, whose own ``description`` replaces the part's.
+        A field's own ``description`` replaces that of the part it wraps, so the words are put there again.
         """
-        written = super().generate_inner(schema)
+        written = super().with_what_is_left_out(written, schema)
         words = words_of_choices(_choices(schema, self.mode))
-        said = written.get("description")
-        if not words or "$ref" in written or (said or "").endswith(words):
+        said = written.get("description", "")
+        if said.endswith(words):  # also when there are none
             return written
         return with_keys(written, {"description": f"{said}\n{words}" if said else words})
 

@@ -31,10 +31,10 @@ class GraphSchemas:
     """One JSON schema of a graph's inputs, and one of its outputs (``graph.schemas``).
 
     Each is the schema of a JSON object with a property per port of ``graph.inputs`` or ``graph.outputs``, in the
-    same order. A property says what the port's ``json_schema`` says. Its ``title``, ``description`` and ``default`` are the port's, where it has them.
-    A ``description`` also says what each choice means that has a title or a description, at any depth:
-    ``pg: Postgres - One server, SQL``. The
-    ``$defs`` are at the root, and a class that several ports use is one definition.
+    same order. A property says what the port's ``json_schema`` says. Its ``title``, ``description`` and
+    ``default`` are the port's, where it has them. A ``description`` also says what each choice means that has a title
+    or a description, at any depth: ``pg: Postgres - One server, SQL``. The ``$defs`` are at the root, and a class that
+    several ports use is one definition.
 
     Each call returns a new ``dict``, which the caller may change. No node is called, and the graph may have problems:
     the schema is then that of the ports it has.
@@ -87,8 +87,10 @@ def _object_schema(
     together = Type(with_arguments(tuple, hints)).worded_json_schema(mode)
     properties = {}
     for (name, port), written in zip(ports.items(), together.get("prefixItems", []), strict=True):
-        written = _in_the_ports_words(written, port)
-        words = written.get("description") if "enum" in written else None
+        # the port's own choices are in its words, which a registry may give (registry.reword)
+        words = words_of_choices(port.choices or ())
+        if words and port.is_series:
+            written, words = _with_words_of_items(written, words), ""
         said = "\n".join(text for text in (port.description, words) if text)
         texts = {"title": port.title, "description": said or None}
         beside: dict[str, Any] = {key: text for key, text in texts.items() if text is not None}
@@ -105,17 +107,12 @@ def _object_schema(
     return deepcopy(schema)
 
 
-def _in_the_ports_words(written: dict[str, Any], port: PortDescription) -> dict[str, Any]:
-    """Returns ``written`` with what the port's own choices mean as the port says it, which a registry may translate.
-
-    The choices of a ``Series`` are those of its items.
-    """
-    words = words_of_choices(port.choices or ())
-    if words and "enum" in written:
-        return {**written, "description": words}
-    if words and isinstance(items := written.get("items"), dict):
-        return {**written, "items": _in_the_ports_words(items, port)}
-    return written
+def _with_words_of_items(written: dict[str, Any], words: str) -> dict[str, Any]:
+    """Returns ``written``, the JSON schema of a list, with what the choices of its innermost items mean."""
+    items = written.get("items")
+    if isinstance(items, dict) and "enum" not in written:
+        return {**written, "items": _with_words_of_items(items, words)}
+    return {**written, "description": words}
 
 
 def type_written(port: Port, may_be_none: Sequence[bool]) -> Type:
