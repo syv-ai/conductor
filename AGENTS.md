@@ -14,7 +14,7 @@ uv run mypy packages         # type-check, as CI does
 uv run --group docs mkdocs build --strict  # the docs, as CI builds them
 ```
 
-CI runs ruff, mypy, pytest and the docs build on every PR. A test whose point is a wall-clock bound is marked `slow`, and CI deselects it.
+CI runs ruff, mypy, pytest and the docs build on every PR, and pytest on Python 3.12 and 3.14. A test whose point is a wall-clock bound is marked `slow`, and CI deselects it.
 
 ## Every change
 
