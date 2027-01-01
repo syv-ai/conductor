@@ -1610,7 +1610,7 @@ def test_a_table_graph_input_given_one_record_or_a_wrong_key_inside_is_refused_a
         (
             "invalid_input",
             ("inputs", "names"),
-            "a table must be a frame, or a list with one object per row",
+            'a table must be a list with one object per row, or an object with its columns, as {"columns": [{"name", "type", "values"}]}; in Python it may be a polars.DataFrame too',
         )
     ]
     assert [problem[:2] for problem in refused({"columns": [], "rows": 1})] == [

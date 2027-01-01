@@ -26,6 +26,7 @@ from typing import (
     Any,
     ClassVar,
     Literal,
+    NamedTuple,
     NotRequired,
     TypeAliasType,
     TypedDict,
@@ -68,6 +69,7 @@ from conductor._internal.base import (
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
     JsonSchemaOfParts,
+    Loc,
     annotated,
     checks_named_by,
     checks_only_a_limit,
@@ -227,6 +229,22 @@ class TypeRefusal(TypedDict):
     reason: str
     errors: list[dict[str, Any]]
     column: NotRequired[str]
+
+
+class Walked(NamedTuple):
+    """Where the first steps of a pydantic error's ``loc`` lead inside a type (``Type._walked``).
+
+    Attributes:
+        type: The type they lead to.
+        places: The steps a host is shown for them. A step that only names a form pydantic read a value in gives none.
+        column: The table column they lead to, if they name one.
+        left: The steps that are left.
+    """
+
+    type: Type
+    places: Loc
+    column: str | None
+    left: Loc
 
 
 class Type:
@@ -1028,16 +1046,12 @@ class Type:
             at, kept, column, owner = self, list[int | str](), None, self
             in_cell: tuple[int | str, ...] = ()
             steps = raw["loc"][start:]
-            for number, step in enumerate(steps):
-                walked = at._walked(step)
-                if walked is None:
-                    break
-                inside, is_a_place, part = walked
+            while steps and (walked := at._walked(steps)) is not None:
+                inside, places, part, steps = walked
                 if part is not None:
-                    column, owner, in_cell = part, at, tuple(steps[number + 1 :])
+                    column, owner, in_cell = part, at, steps
                 at = inside
-                if is_a_place:
-                    kept.append(step)
+                kept += places
             value_free_error["loc"] = kept
             if column is not None:
                 columns.append(column)
@@ -1051,7 +1065,9 @@ class Type:
                 and (whole := value_free_error.get("ctx", {}).get("column")) is not None
             ):
                 columns.append(whole)
-                value_free_error["loc"] = [whole]
+                # the place of a table's JSON says where the column is, and a frame's column is known by its name
+                if at.row is not None:
+                    kept.append(whole)
         refusal = TypeRefusal(
             reason=self._own_class_refused(pairs[0][1], value_free[0]["msg"], start)
             or value_free[0]["msg"],
@@ -1087,16 +1103,18 @@ class Type:
             return None
         return f"the type's own check refuses a {refused.__name__}, a value of its own class ({message})"
 
-    def _walked(self, step: int | str) -> tuple[Type, bool, str | None] | None:
-        """Follows one step of a pydantic error's ``loc``, a list index or a field name, and returns where it leads.
+    def _walked(self, steps: Loc) -> Walked | None:
+        """Follows the first step of what is left of a pydantic error's ``loc``, a list index or a field name.
 
-        For ``Type(list[Money])`` and the step ``0``, it leads to ``Type(Money)``.
+        For ``Type(list[Money])`` and the steps ``(0, "amount")``, it leads to ``Type(Money)``, with ``("amount",)`` left.
+
+        Args:
+            steps: The steps that are left, at least one.
 
         Returns:
-            Three things: the type the step leads to, whether the step is kept in the ``loc`` a host is shown, and
-            a column name if the step names a table's column. ``None`` if the step isn't an index or a field of
-            this type, such as a dict's key.
+            Where the step leads, or ``None`` if it isn't an index or a field of this type, such as a dict's key.
         """
+        step, *left = steps
         origin = (
             (get_origin(self.options[0]) or self.options[0]) if len(self.options) == 1 else None
         )
@@ -1106,9 +1124,11 @@ class Type:
             and (issubclass(origin, (list, tuple, set, frozenset)) or origin in _KINDS)
         ):
             args = [arg for arg in get_args(self.options[0]) if arg is not Ellipsis]
-            return Type(args[min(step, len(args) - 1)] if args else Any), True, None
+            return Walked(
+                Type(args[min(step, len(args) - 1)] if args else Any), (step,), None, tuple(left)
+            )
         if isinstance(step, str) and step in self.fields:
-            return Type(self.fields[step]), True, None
+            return Walked(Type(self.fields[step]), (step,), None, tuple(left))
         return None
 
     def _fault_in(

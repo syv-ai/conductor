@@ -646,6 +646,40 @@ def _read(
         raise ValidationError.from_exception_data(error.title, faults) from None
 
 
+def _at_its_column(
+    table: Mapping[str, list[dict[str, Any]]],
+    read: Callable[[], tuple[pl.DataFrame, dict[str, list[Any]]]],
+) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+    """Reads a table's JSON by calling ``read``, each fault at its path in the JSON (``TableType._walked``).
+
+    ``read`` checks a frame, so it knows a column by its name. In the JSON a column has a place in the list.
+
+    Args:
+        table: The table's JSON.
+        read: Makes the frame of it, and returns what the row type read from it.
+
+    Raises:
+        ValidationError: What ``read`` refused: a cell at ``("cells", index, name, row)``, and a whole column at
+            ``("columns", index)``, or at ``("columns",)`` when the JSON lacks it.
+    """
+    index_of = {column["name"]: index for index, column in enumerate(table["columns"])}
+    try:
+        return read()
+    except ValidationError as error:
+        title = error.title
+        faults = [
+            raised_again(fault, ("cells", index_of[str(name)], name, *in_column))
+            for fault in error.errors()
+            for name, *in_column in [fault["loc"]]
+        ]
+    except PydanticCustomError as error:
+        if (named := (error.context or {}).get("column")) is None:
+            raise
+        place = ("columns", index_of[named]) if named in index_of else ("columns",)
+        title, faults = "Table", [{"type": error, "loc": place, "input": table}]
+    raise ValidationError.from_exception_data(title, faults)
+
+
 def _by_row(error: ValidationError, columns: list[str]) -> ValidationError:
     """Returns ``error``, raised for a table read column by column, with each fault at its row and then its column, in
     the order of the rows, as rows read one by one are refused."""
@@ -988,6 +1022,16 @@ def _table_schemas(
         frame = frame if frame.columns == list(columns) else frame.select(list(columns))
         return of_declared_types(frame), cells
 
+    def from_written(
+        table: Mapping[str, list[dict[str, Any]]], *, from_text: bool
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        return _at_its_column(
+            table,
+            lambda: from_frame(
+                _frame_written(table, declared=declared, from_text=from_text), given=False
+            ),
+        )
+
     def from_frame_form(value: Any) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         frames = FRAMES_INSIDE.get()
         if isinstance(value, pl.DataFrame) or frames is None:
@@ -1047,15 +1091,12 @@ def _table_schemas(
     no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
-        written = core_schema.no_info_after_validator_function(
-            functools.partial(_frame_written, declared=declared, from_text=from_text), WRITTEN_TABLE
-        )
         any_form = core_schema.tagged_union_schema(
             {
                 "frame": core_schema.no_info_plain_validator_function(from_frame_form),
                 "rows": rows_form,
                 "written": core_schema.no_info_after_validator_function(
-                    functools.partial(from_frame, given=False), written
+                    functools.partial(from_written, from_text=from_text), WRITTEN_TABLE
                 ),
             },
             discriminator=_table_form,

@@ -1306,7 +1306,7 @@ def test_an_empty_list_answers_a_table_with_no_rows_and_a_wrong_record_is_refuse
     )
     assert (
         _refused(lambda: run.with_answers("q", "B,2"))[0].msg
-        == "That isn't a valid answer: a table must be a frame, or a list with one object per row."
+        == 'That isn\'t a valid answer: a table must be a list with one object per row, or an object with its columns, as {"columns": [{"name", "type", "values"}]}; in Python it may be a polars.DataFrame too.'
     )
 
 
@@ -1647,7 +1647,7 @@ def test_a_node_per_item_of_a_list_answered_empty_shows_an_empty_list_before_and
         (
             Table[Line],
             lambda: Ask("?", choices=[1]),
-            "the choices for 'result' are wrong (a table must be a frame, or a list with one object per row)",
+            'the choices for \'result\' are wrong (a table must be a list with one object per row, or an object with its columns, as {"columns": [{"name", "type", "values"}]}; in Python it may be a polars.DataFrame too)',
         ),
         (
             int,
