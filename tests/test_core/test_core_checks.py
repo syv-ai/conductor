@@ -306,10 +306,10 @@ def test_nested_loops_are_collected_one_level_at_a_time():
     graph = Graph.compile(record, registry)
     assert {k: v.per_item_of for k, v in graph.describe().nodes.items()} == {
         "docs": None,
-        "lines": "docs.result",
-        "up": "lines.result",
-        "per_doc": "docs.result",
-        "all": "docs.result",
+        "lines": Source("docs", "result"),
+        "up": Source("lines", "result"),
+        "per_doc": Source("docs", "result"),
+        "all": Source("docs", "result"),
     }
     run = graph.run_sync({"text": "a,b;c;"})
     assert run.results["per_doc"]["result"] == ["A+B", "C", ""], run.results["per_doc"]
@@ -543,7 +543,7 @@ def test_ask_forms_and_several():
     )
     run = graph.run_sync({"text": "Ida,Bo"})
     by = {place(w): w for w in run.waiting}
-    approved, note = by["r@0"].questions.values()
+    approved, note = by["r@0"].questions
     assert (approved.name, approved.json_schema, approved.default, note.default) == (
         "approved",
         {"type": "boolean"},
@@ -551,8 +551,8 @@ def test_ask_forms_and_several():
         "",
     )
     assert (
-        by["p@1"].questions["result"].json_schema == {"type": "boolean"}
-        and by["t@0"].questions["result"].is_series
+        by["p@1"].questions[0].json_schema == {"type": "boolean"}
+        and by["t@0"].questions[0].is_series
     )
     run = Run.from_json(run.to_json(), graph)
     run = run.with_answers("r@0", {"approved": False, "note": "late"}).with_answers(

@@ -64,17 +64,17 @@ def test_the_palette_shows_a_registrys_own_titles_and_keeps_the_nodes_words_else
     registry = _registry()
     registry = registry.with_titles(nodes=DANISH)
 
-    case, strip = registry.describe().nodes
+    case, strip = registry.describe().nodes.values()
     assert (case.title, case.description) == (
         "Store og små",
         "Skifter mellem store og små bogstaver.",
     )
-    assert _ports(case.inputs) == [
+    assert _ports(case.inputs.values()) == [
         ("text", "Tekst", "Teksten, der skal skiftes.", None),
         ("mode", "Måde", None, ["Store", "lower"]),
     ]
-    assert _ports(case.outputs) == [("result", "Skiftet", None, None)]
-    assert (strip.title, _ports(strip.inputs)) == ("Strip", [("text", "Text", None, None)])
+    assert _ports(case.outputs.values()) == [("result", "Skiftet", None, None)]
+    assert (strip.title, _ports(strip.inputs.values())) == ("Strip", [("text", "Text", None, None)])
 
 
 def test_a_compiled_graph_shows_the_titles_in_its_description_inputs_and_outputs():
@@ -86,10 +86,10 @@ def test_a_compiled_graph_shows_the_titles_in_its_description_inputs_and_outputs
     graph = Graph.compile(record, registry)
 
     described = graph.describe().nodes["case"]
-    assert _ports(input.port for input in described.inputs) == _ports(
-        registry.describe().nodes[0].inputs
+    assert _ports(input.port for input in described.inputs.values()) == _ports(
+        registry.describe().nodes["case"].inputs.values()
     )
-    assert _ports(described.outputs) == [("result", "Skiftet", None, None)]
+    assert _ports(described.outputs.values()) == [("result", "Skiftet", None, None)]
     assert _ports(graph.inputs.values()) == [
         ("text", "Tekst", "Teksten, der skal skiftes.", None),
         ("mode", "Måde", None, ["Store", "lower"]),
@@ -166,7 +166,7 @@ def test_titles_go_on_a_new_registry_and_leave_the_one_they_came_from_as_it_was(
         "Store og små",
         "Groß und klein",
     ]
-    assert base.describe().nodes[0].inputs[0].title == "Text"
+    assert base.describe().nodes["case"].inputs["text"].title == "Text"
 
 
 def test_a_subgraph_node_shows_the_titles_of_the_nodes_inside_and_its_own():
@@ -175,13 +175,15 @@ def test_a_subgraph_node_shows_the_titles_of_the_nodes_inside_and_its_own():
     registry.add(subgraph("shout", inner, title="Shout", description="For a test."))
     registry = registry.with_titles(nodes={**DANISH, "shout": {"title": "Råb"}})
 
-    shout = next(n for n in registry.describe().nodes if n.id == "shout")
+    shout = registry.describe().nodes["shout"]
     assert shout.title == "Råb"
-    assert _ports(shout.inputs) == [("text", "Tekst", "Teksten, der skal skiftes.", None)]
-    assert _ports(shout.outputs) == [("result", "Skiftet", None, None)]
+    assert _ports(shout.inputs.values()) == [("text", "Tekst", "Teksten, der skal skiftes.", None)]
+    assert _ports(shout.outputs.values()) == [("result", "Skiftet", None, None)]
 
     outer = Graph.compile(make_graph(registry["shout"], defaults={"shout.text": "a"}), registry)
-    assert _ports(outer.describe().nodes["shout"].outputs) == _ports(shout.outputs)
+    assert _ports(outer.describe().nodes["shout"].outputs.values()) == _ports(
+        shout.outputs.values()
+    )
 
 
 def test_a_subregistrys_titles_come_along_and_the_registrys_own_go_on_top():
@@ -193,14 +195,18 @@ def test_a_subregistrys_titles_come_along_and_the_registrys_own_go_on_top():
     registry.add_subregistry(sub)
     registry = registry.with_titles(nodes={"case": {"title": "Store og små"}})
 
-    case = registry.describe().nodes[0]
-    assert (case.title, case.inputs[0].title) == ("Store og små", "Streng")
+    case = registry.describe().nodes["case"]
+    assert (case.title, case.inputs["text"].title) == ("Store og små", "Streng")
     assert (
-        registry.with_titles(nodes={"case": {"title": "Igen"}}).describe().nodes[0].inputs[0].title
+        registry.with_titles(nodes={"case": {"title": "Igen"}})
+        .describe()
+        .nodes["case"]
+        .inputs["text"]
+        .title
         == "Streng"
     )
-    assert registry.filter(lambda _: True).describe().nodes[0].title == "Store og små"
-    assert sub.describe().nodes[0].title == "Versaler"
+    assert registry.filter(lambda _: True).describe().nodes["case"].title == "Store og små"
+    assert sub.describe().nodes["case"].title == "Versaler"
 
 
 def test_every_version_of_a_node_is_retitled_each_port_where_it_declares_it():
@@ -237,7 +243,10 @@ def test_a_choice_whose_id_isnt_text_is_keyed_by_its_json_text():
     registry = registry.with_titles(
         nodes={"level": {"inputs": {"value": {"choices": {"1": "Én"}}}}}
     )
-    assert [c.title for c in registry.describe().nodes[0].inputs[0].choices] == ["Én", "2"]
+    assert [c.title for c in registry.describe().nodes["level"].inputs["value"].choices] == [
+        "Én",
+        "2",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -281,7 +290,7 @@ def test_a_title_for_nothing_in_the_registry_or_a_blank_one_is_refused(titles, f
     (problem,) = refused.value.problems
     assert problem.type == "invalid_declaration_argument"
     assert [(error["type"], error["loc"]) for error in problem.ctx["errors"]] == [fault]
-    assert registry.describe().nodes[0].title == "Case"
+    assert registry.describe().nodes["case"].title == "Case"
 
 
 def test_a_subgraphs_ports_are_titled_in_its_record_so_a_title_for_one_is_refused():
@@ -350,7 +359,7 @@ def test_a_waiting_question_shows_the_titles_and_the_saved_run_keeps_the_nodes_o
     run_plain = Graph.compile(record, plain).run_sync({"text": "a"})
     run_titled = Graph.compile(record, titled).run_sync({"text": "a"})
 
-    (question,) = run_titled.waiting[0].questions.values()
+    (question,) = run_titled.waiting[0].questions
     assert (question.title, [c.title for c in question.choices]) == ("Svar", ["Ja", "Nej"])
     assert run_titled.to_json() == run_plain.to_json()
 
@@ -369,7 +378,7 @@ def test_an_asks_own_choice_title_wins_over_the_registrys():
     )
     run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run_sync()
 
-    (question,) = run.waiting[0].questions.values()
+    (question,) = run.waiting[0].questions
     assert [c.title for c in question.choices] == ["Yes, keep it", "Nej"]
 
 
@@ -398,7 +407,7 @@ def test_a_category_shows_the_title_with_titles_gives_it_and_else_its_id():
     danish = registry.with_titles(categories={"logic": "Logik"})
     assert danish.describe().categories == {"logic": "Logik", "control": "control"}
     assert registry.describe().categories["logic"] == "logic"
-    assert [n.category for n in danish.describe().nodes] == ["", "", "logic", "control"]
+    assert [n.category for n in danish.describe().nodes.values()] == ["", "", "logic", "control"]
 
 
 def test_a_categorys_title_comes_with_a_subregistry_and_given_again_goes_on_top():
@@ -479,7 +488,7 @@ def test_a_subgraph_the_palette_leaves_out_adds_no_category():
         )
     )
     described = registry.describe()
-    assert "broken" not in [n.id for n in described.nodes]
+    assert "broken" not in list(described.nodes)
     assert described.categories == {"logic": "logic", "control": "control"}
 
 
@@ -535,7 +544,7 @@ def _weighing(*types: type) -> NodeRegistry[None]:
 
 
 def _type_titles(registry: NodeRegistry[None]) -> dict[str, str]:
-    return {t.id: t.title for t in registry.describe().types}
+    return {t.id: t.title for t in registry.describe().types.values()}
 
 
 def test_a_type_shows_the_title_with_titles_gives_it_and_else_its_own():
@@ -660,14 +669,17 @@ def test_a_port_a_hook_gives_shows_its_title_wherever_a_host_reads_a_compiled_gr
 
     assert graph.problems == []
     node = graph.describe().nodes["form"]
-    assert _ports(each.port for each in node.inputs)[-2:] == FORM_INPUTS
-    assert _ports(node.outputs) == FORM_OUTPUTS
+    assert _ports(each.port for each in node.inputs.values())[-2:] == FORM_INPUTS
+    assert _ports(node.outputs.values()) == FORM_OUTPUTS
     assert _ports(graph.inputs.values()) == FORM_INPUTS
     assert _ports(graph.outputs.values()) == FORM_OUTPUTS
 
     registry.add(subgraph("filled", graph.record, title="Filled", description="For a test."))
-    filled = next(n for n in registry.describe().nodes if n.id == "filled")
-    assert (_ports(filled.inputs), _ports(filled.outputs)) == (FORM_INPUTS, FORM_OUTPUTS)
+    filled = registry.describe().nodes["filled"]
+    assert (_ports(filled.inputs.values()), _ports(filled.outputs.values())) == (
+        FORM_INPUTS,
+        FORM_OUTPUTS,
+    )
 
 
 def _in_a_subregistry(titled: NodeRegistry[None]) -> NodeRegistry[None]:

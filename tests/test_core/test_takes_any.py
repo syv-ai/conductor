@@ -156,7 +156,7 @@ def give() -> Document:
 
 
 def _takes_any(definition: Any) -> dict[str, bool]:
-    return {port.name: port.takes_any for port in definition.describe().inputs}
+    return {port.name: port.takes_any for port in definition.describe().inputs.values()}
 
 
 def test_any_object_json_value_an_unbound_type_variable_and_an_untyped_container_take_any_value():
@@ -195,7 +195,9 @@ def test_a_compiled_type_variable_an_edge_binds_takes_no_value_beside_one_nothin
     }
     graph = Graph.compile(record, registry_of(give, pair))
 
-    inputs = {one.port.name: one.port.takes_any for one in graph.describe().nodes["p"].inputs}
+    inputs = {
+        one.port.name: one.port.takes_any for one in graph.describe().nodes["p"].inputs.values()
+    }
 
     assert not graph.problems
     assert inputs == {"one": False, "other": True}
@@ -205,7 +207,7 @@ def test_a_compiled_type_variable_an_edge_binds_takes_no_value_beside_one_nothin
 
 @pytest.mark.parametrize("definition", [any_kinds, typed_kinds])
 def test_takes_any_is_written_in_the_json_and_reads_back(definition: Any):
-    for port in definition.describe().inputs:
+    for port in definition.describe().inputs.values():
         written = port.model_dump(mode="json")
 
         assert written["takes_any"] is port.takes_any
@@ -213,7 +215,7 @@ def test_takes_any_is_written_in_the_json_and_reads_back(definition: Any):
 
 
 def test_a_description_written_before_takes_any_reads_as_taking_none():
-    written = typed_kinds.describe().inputs[0].model_dump(mode="json")
+    written = typed_kinds.describe().inputs["number"].model_dump(mode="json")
     del written["takes_any"]
 
     assert PortDescription.model_validate(written).takes_any is False
@@ -236,5 +238,5 @@ def test_an_extra_fields_value_stays_json_where_takes_any_is_true():
     }
     graph = Graph.compile(record, registry_of(read_loose))
 
-    assert graph.describe().nodes["r"].inputs[0].port.takes_any is True
+    assert graph.describe().nodes["r"].inputs["value"].port.takes_any is True
     assert list(graph.values_of(dict)) == [(("nodes", "r", "inputs", "value"), {"id": "a"})]

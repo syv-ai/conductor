@@ -23,6 +23,7 @@ from conductor._internal.base import (  # noqa: TID251, PLC2701
     limit_pydantic_compares,
     pydantic_error_keys,
     refused_by_pydantic,
+    schema_as_read,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
@@ -33,6 +34,7 @@ from pydantic import (
     BaseModel,
     FailFast,
     Field,
+    PlainSerializer,
     Strict,
     StringConstraints,
     TypeAdapter,
@@ -40,6 +42,7 @@ from pydantic import (
 )
 from pydantic.json_schema import GenerateJsonSchema
 from pydantic_core import core_schema
+from pydantic_core.core_schema import TupleSchema
 
 
 def test_a_model_whose_init_is_validated_field_by_field_is_checked_from_data_without_it() -> None:
@@ -142,6 +145,18 @@ def test_the_schema_a_class_writes_of_itself_can_be_changed_before_pydantic_read
     )
 
     assert GenerateJsonSchema().generate(changed) == {"type": "object", "title": "Drawn"}
+
+
+def test_one_part_of_a_written_type_can_be_described_as_it_is_read() -> None:
+    """``schema_as_read`` leaves the generator in its own mode, so what comes after is described as it is written."""
+    as_text = TypeAdapter(Annotated[int, PlainSerializer(str, return_type=str)]).core_schema
+
+    class Described(GenerateJsonSchema):
+        def tuple_schema(self, schema: TupleSchema) -> dict[str, Any]:
+            return {"read": schema_as_read(self, as_text), "written": self.generate_inner(as_text)}
+
+    written = Described().generate(core_schema.tuple_schema([]), mode="serialization")
+    assert written == {"read": {"type": "integer"}, "written": {"type": "string"}}
 
 
 def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:

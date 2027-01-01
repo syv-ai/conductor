@@ -20,6 +20,7 @@ from annotated_types import Ge
 from conductor import (
     Choice,
     Graph,
+    GraphInputEntry,
     GraphRecord,
     InvalidCallError,
     NodeError,
@@ -29,6 +30,8 @@ from conductor import (
     Problem,
     Run,
     Series,
+    Source,
+    SubgraphSource,
     Table,
     host_type,
     make_graph,
@@ -627,11 +630,11 @@ def test_a_subgraph_nodes_outputs_come_in_the_order_of_its_graphs_outputs():
     registry.add_subregistry(REGISTRY)
     registry.add(inner)
     graph = Graph.compile(make_graph(inner), registry)
-    (listed,) = (each for each in registry.describe().nodes if each.id == "box")
+    listed = registry.describe().nodes["box"]
 
     order = ["vat", "again", "net", "after"]
-    assert [output.name for output in graph.describe().nodes["box"].outputs] == order
-    assert [output.name for output in listed.outputs] == order
+    assert list(graph.describe().nodes["box"].outputs) == order
+    assert list(listed.outputs) == order
     assert list(graph.outputs) == order
 
 
@@ -676,7 +679,7 @@ def test_an_output_a_hook_computed_is_a_graph_output_with_its_title():
         REGISTRY,
     )
     assert graph.problems == [] and list(graph.outputs) == ["net", "vat"]
-    assert [o.title for o in graph.describe().nodes["c"].outputs] == ["Net", "Vat"]
+    assert [o.title for o in graph.describe().nodes["c"].outputs.values()] == ["Net", "Vat"]
     assert graph.run_sync({"text": "9"}).outputs == {"net": "9", "vat": "9"}
 
 
@@ -1395,7 +1398,7 @@ def test_two_inputs_of_one_graph_input_that_each_refuse_values_of_the_other_are_
         ("nodes", "b", "inputs", "n"),
         "x",
     )
-    sources = {name: node.inputs[0].source.mode for name, node in graph.describe().nodes.items()}
+    sources = {name: node.inputs["n"].source.mode for name, node in graph.describe().nodes.items()}
     assert sources == {"a": "graph_input", "b": "missing"}
 
 
@@ -1797,7 +1800,7 @@ def test_a_subgraph_offers_its_inner_inputs_and_the_registry_shows_it_is_depreca
     assert list(graph.inputs) == ["text"] and graph.run_sync({"text": "a"}).outputs == {
         "result": "A"
     }
-    assert REGISTRY.describe().nodes[list(REGISTRY).index("wrapped")].deprecated == "Gone"
+    assert REGISTRY.describe().nodes["wrapped"].deprecated == "Gone"
 
 
 @node("pair", title="Pair", description="For a test.")
@@ -2160,7 +2163,9 @@ def test_a_deprecated_node_inside_a_subgraph_shows_when_the_subgraphs_own_record
 
 def _described(
     graph: Any, node_id: str
-) -> tuple[bool, str | None, dict[str, str], list[str], list[str]]:
+) -> tuple[
+    bool, Source | GraphInputEntry | SubgraphSource | None, dict[str, str], list[str], list[str]
+]:
     """Returns what ``describe()`` tells an editor about one node.
 
     That is five things: whether its definition was found, which loop it is in, where each input gets its value,
@@ -2170,9 +2175,9 @@ def _described(
     return (
         described.found,
         described.per_item_of,
-        {i.port.name: i.source.mode for i in described.inputs},
-        [o.name for o in described.outputs],
-        [p.type for p in described.problems],
+        {i.port.name: i.source.mode for i in described.inputs.values()},
+        list(described.outputs),
+        [p.type for p in graph.problems if node_id in p.loc],
     )
 
 
@@ -2293,12 +2298,12 @@ def test_an_input_looping_over_a_series_not_nested_with_the_others_is_marked_mis
     assert [(p.type, p.loc) for p in graph.problems] == [("series_not_nested", ("nodes", "b"))]
     assert _described(graph, "b") == (
         True,
-        "x.result",
+        Source("x", "result"),
         {"a": "item", "b": "missing"},
         ["result"],
         ["series_not_nested"],
     )
-    assert _described(graph, "t") == (True, "x.result", {"text": "item"}, ["result"], [])
+    assert _described(graph, "t") == (True, Source("x", "result"), {"text": "item"}, ["result"], [])
 
 
 def test_a_node_not_found_or_whose_hook_failed_has_no_inputs_or_outputs_and_the_nodes_downstream_keep_theirs():
@@ -2494,9 +2499,10 @@ def test_a_subgraph_nodes_inputs_are_given_by_the_graph_inputs_the_outer_record_
 
 
 def test_a_subgraphs_inputs_are_the_graph_inputs_its_record_names():
-    assert [
-        f.name for f in next(n for n in OUTSIDE.describe().nodes if n.id == "halves").inputs
-    ] == ["x_text", "y_text"]
+    assert [f.name for f in OUTSIDE.describe().nodes["halves"].inputs.values()] == [
+        "x_text",
+        "y_text",
+    ]
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -2545,9 +2551,7 @@ def test_a_subgraph_whose_two_inner_inputs_name_one_graph_input_takes_one_value_
         description="For a test.",
     )
     registry = registry_of(upper, tail, both_halves, both)
-    assert [
-        f.name for f in next(n for n in registry.describe().nodes if n.id == "both").inputs
-    ] == ["text"]
+    assert [f.name for f in registry.describe().nodes["both"].inputs.values()] == ["text"]
     graph = Graph.compile(
         make_graph(
             upper, both, edges=[("upper.result", "both.text")], outputs={"result": "both.result"}
@@ -2621,8 +2625,8 @@ def test_subgraphs_nested_forty_deep_run_as_the_one_function_node_inside_them():
     assert Graph.compile(record, registry).run_sync({"text": "z"}).outputs == {"result": "Z"}
 
 
-def test_describe_lists_each_nodes_problems_on_it():
-    described = Graph.compile(
+def test_describe_lists_the_graphs_problems_once_and_says_which_node_did_not_compile():
+    graph = Graph.compile(
         {
             "inputs": {"text": {}},
             "nodes": {
@@ -2632,11 +2636,15 @@ def test_describe_lists_each_nodes_problems_on_it():
             "outputs": {"result": {"node": "u", "output": "result"}},
         },
         REGISTRY,
-    ).describe()
-    assert [p.type for p in described.nodes["x"].problems] == ["unknown_node"] and described.nodes[
-        "u"
-    ].problems == []
-    assert described.problems == described.nodes["x"].problems
+    )
+    described = graph.describe()
+    assert [problem.type for problem in described.problems] == ["unknown_node"]
+    assert described.problems == graph.problems and "x" in graph.problems[0].loc
+    assert {node_id: node.found for node_id, node in described.nodes.items()} == {
+        "u": True,
+        "x": False,
+    }
+    assert "problems" not in described.model_dump(mode="json")["nodes"]["x"]
 
 
 def test_a_type_mismatch_into_a_series_says_the_series_it_reads():
@@ -2900,7 +2908,7 @@ def test_a_bool_is_refused_for_a_hosts_number_type_that_accepts_int():
     def ask_number() -> Number:
         raise Ask("How many?")
 
-    accepted_as = {t.id: t.accepted_as for t in registry.describe().types}
+    accepted_as = {t.id: t.accepted_as for t in registry.describe().types.values()}
     assert "number" not in accepted_as["bool"] and "number" in accepted_as["number"]
     mistyped = {
         "inputs": {"value": {}},
@@ -3035,7 +3043,7 @@ def test_a_typed_dict_output_is_a_record_and_an_edge_may_name_one_of_its_fields(
     def contact() -> Contact:
         return {"name": "Bo"}
 
-    described = contact.describe().outputs[0]
+    described = contact.describe().outputs["result"]
     assert (described.type, list(described.json_schema["properties"])) == ("{name: str}", ["name"])
     graph = Graph.compile(
         make_graph(contact, upper, edges=[("contact.result.name", "upper.text")]),

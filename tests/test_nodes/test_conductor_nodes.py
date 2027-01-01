@@ -17,6 +17,7 @@ from conductor import (
     NodeRegistry,
     PortDescription,
     Run,
+    Source,
     Table,
     make_graph,
     subgraph,
@@ -95,8 +96,8 @@ def test_a_series_returned_inside_a_loop_starts_a_nested_loop_and_a_series_input
         conductor_nodes.registry,
     )
 
-    assert graph.describe().nodes["regex-extract"].per_item_of == "text-split.result"
-    assert graph.describe().nodes["text-join"].per_item_of == "text-split.result"
+    assert graph.describe().nodes["regex-extract"].per_item_of == Source("text-split", "result")
+    assert graph.describe().nodes["text-join"].per_item_of == Source("text-split", "result")
     assert graph.run_sync({"text": "a1,b2 3,c"}).outputs == {"result": ["1", "2, 3", ""]}
 
 
@@ -115,7 +116,7 @@ def test_the_separator_of_join_is_picked_from_a_list_a_host_can_title() -> None:
 
     def separator(registry: NodeRegistry[None]) -> PortDescription:
         described = registry["text-join"].describe().model_dump_json()
-        return NodeDescription.model_validate_json(described).inputs[1]
+        return NodeDescription.model_validate_json(described).inputs["separator"]
 
     declared = separator(conductor_nodes.registry)
     assert {choice.title: choice.id for choice in declared.choices or ()} == SEPARATORS
@@ -182,7 +183,8 @@ def test_an_if_sends_its_value_down_then_or_else_and_the_other_way_is_skipped() 
     )
 
     assert {
-        output.name: output.required for output in graph.describe().nodes["control-if"].outputs
+        output.name: output.required
+        for output in graph.describe().nodes["control-if"].outputs.values()
     } == {"then": False, "else": False}
     taken = graph.run_sync({"value": "hi", "then": True})
     assert taken.outputs == {"result": "HI"} and taken.results["control-if"] == {
@@ -559,11 +561,11 @@ def test_a_cases_title_is_on_its_ports_and_rewording_it_breaks_no_edge() -> None
 
     before, after = titled("More than 1.5 million"), titled("A lot")
     node = before.describe().nodes["control-if"]
-    assert [(each.port.name, each.port.title) for each in node.inputs][-1] == (
+    assert [(each.port.name, each.port.title) for each in node.inputs.values()][-1] == (
         "large",
         "More than 1.5 million",
     )
-    assert [(port.name, port.title) for port in node.outputs] == [
+    assert [(port.name, port.title) for port in node.outputs.values()] == [
         ("large", "More than 1.5 million"),
         ("else", None),
     ]
@@ -585,7 +587,8 @@ def test_compare_reads_the_other_value_by_the_type_wired_to_its_value() -> None:
     )
 
     assert [
-        (each.port.name, each.port.type) for each in graph.describe().nodes["logic-compare"].inputs
+        (each.port.name, each.port.type)
+        for each in graph.describe().nodes["logic-compare"].inputs.values()
     ] == [
         ("value", "int"),
         ("relation", "str"),
@@ -655,7 +658,9 @@ def test_a_switch_sends_each_item_down_its_cases_branch_and_the_node_after_them_
 
     run = graph.run_sync({"value": documents})
 
-    assert [output.name for output in graph.describe().nodes["control-switch"].outputs] == [
+    assert [
+        output.name for output in graph.describe().nodes["control-switch"].outputs.values()
+    ] == [
         "invoice",
         "receipt",
         "else",
@@ -700,7 +705,7 @@ def test_the_ways_of_an_if_take_the_type_that_arrives_on_its_value() -> None:
     )
 
     outputs = graph.describe().nodes["control-if"].outputs
-    assert [(port.name, port.type) for port in outputs] == [
+    assert [(port.name, port.type) for port in outputs.values()] == [
         ("then", "int"),
         ("else", "int"),
     ]
