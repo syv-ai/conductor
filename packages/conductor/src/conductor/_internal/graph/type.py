@@ -434,7 +434,7 @@ class Graph(Generic[C]):
         Values are found as compiling typed them, and compiling doesn't guess a type. So a constant given to an
         input whose compiled type takes any value stays, at least in part, the JSON the record holds: a ``dict``,
         not the model a later node reads it as. That is an input of ``Any`` or ``dict[str, Any]``, a model that
-        allows extra fields, or ``value: T`` where no edge into the node binds ``T``. Such an input's port in
+        allows extra fields, or ``value: T`` where nothing binds ``T``. Such an input's port in
         ``graph.describe()`` has ``takes_any`` true, but a node inside a subgraph isn't in that description.
         ``values_of(object)`` yields those plain values too, and a host may try to read each as its class. A default
         the node's function declares is the node's, not the graph's, so it isn't yielded. Nor is a value inside a

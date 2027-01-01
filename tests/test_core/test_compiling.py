@@ -1349,26 +1349,132 @@ def test_the_record_default_on_one_of_two_inputs_written_differently_is_the_grap
     ("a_hint", "b_hint"),
     [
         (int, str),
-        (int, Annotated[int, Param(ge=0)]),
-        (int, Annotated[int, Param(choices=[1, 2])]),
-        (int, Annotated[int, Param(widget=Textarea())]),
+        (int, float),
+        (Annotated[int, Param(ge=0)], Annotated[int, Param(le=9)]),
+        (Literal["a", "b"], Literal["b", "c"]),
+        (Annotated[int, Param(choices=[1])], Annotated[int, Param(choices=[1, 2])]),
         # Both lambdas have one qualified name, so a description writes them alike. Only the type tells them apart.
         (
             Annotated[int, AfterValidator(lambda v: v)],
             Annotated[int, AfterValidator(lambda v: -v)],
         ),
     ],
-    ids=["type", "limit", "choices", "widget", "validator"],
+    ids=["type", "converted", "limits", "literals", "choices", "validator"],
 )
-def test_two_inputs_of_one_graph_input_that_take_other_values_or_are_edited_otherwise_are_used_two_ways(
-    a_hint, b_hint
+@pytest.mark.parametrize("turned", [False, True])
+def test_two_inputs_of_one_graph_input_that_each_refuse_values_of_the_other_are_used_two_ways(
+    a_hint, b_hint, turned
 ):
-    [problem] = _one_graph_input_feeding(a_hint, b_hint).problems
+    hints = (b_hint, a_hint) if turned else (a_hint, b_hint)
+    graph = _one_graph_input_feeding(*hints)
+    [problem] = graph.problems
     assert (problem.type, problem.loc, problem.ctx["graph_input"]) == (
         "graph_input_used_two_ways",
         ("b", "n"),
         "x",
     )
+    sources = {name: node.inputs[0].source.mode for name, node in graph.describe().nodes.items()}
+    assert sources == {"a": "graph_input", "b": "missing"}
+
+
+@pytest.mark.parametrize(
+    ("narrower", "wider"),
+    [
+        (int, Any),
+        (int, int | None),
+        (int, int | str),
+        (Annotated[int, Param(ge=0)], int),
+        (Annotated[int, Param(choices=[1, 2])], int),
+        (Literal["a"], Literal["a", "b"]),
+        (Literal["a", "b"], str),
+        (Series[int], Any),
+    ],
+    ids=["any", "none", "union", "limit", "choices", "fewer", "literal", "series"],
+)
+def test_a_graph_input_has_the_narrowest_type_of_the_inputs_it_feeds_whichever_comes_first(
+    narrower, wider
+):
+    alone = _one_graph_input_feeding(narrower, narrower).inputs
+    for hints in ((narrower, wider), (wider, narrower)):
+        graph = _one_graph_input_feeding(*hints)
+        assert graph.problems == []
+        assert graph.inputs == alone
+
+
+def test_a_default_of_a_graph_input_is_read_by_the_narrowest_type_at_the_input_that_has_it():
+    limited = Annotated[int, Param(ge=0)]
+    graph = _one_graph_input_feeding(int, limited, defaults={"a.n": -1})
+    assert [(p.type, p.loc) for p in graph.problems] == [("invalid_value", ("b", "n"))]
+
+
+def test_a_type_that_comes_last_can_be_the_one_that_two_others_agree_on():
+    """``ge=0`` and ``le=9`` don't agree, but both take a 3."""
+    nodes = [
+        _taking("a", Annotated[int, Param(ge=0)]),
+        _taking("b", Annotated[int, Param(le=9)]),
+        _taking("c", Literal[3]),
+    ]
+    names = ["a", "b", "c"]
+    record = make_graph(
+        *nodes,
+        edges=[],
+        inputs={"x": [f"{name}.n" for name in names]},
+        outputs={name: f"{name}.result" for name in names},
+    )
+    graph = Graph.compile(record, registry_of(*nodes))
+    assert graph.problems == []
+    assert graph.run({"x": 3}).outputs == {"a": 3, "b": 3, "c": 3}
+
+
+def test_each_input_that_does_not_fit_is_told_in_its_place_among_the_problems_of_its_node():
+    @node("two", title="Two", description="For a test.")
+    def two(first: int, x: str, y: str, last: int) -> int:
+        return 1
+
+    whole = _taking("whole", int)
+    given = {"graph_input": "n"}
+    inputs = {"first": {"constant": "no"}, "x": given, "y": given, "last": {"constant": "no"}}
+    graph = Graph.compile(
+        {
+            "inputs": {"n": {}},
+            "nodes": {
+                "a": {"node": "whole", "inputs": {"n": given}},
+                "b": {"node": "two", "inputs": {**inputs, "gone": {"constant": 1}}},
+                "c": {"node": "whole"},
+            },
+        },
+        registry_of(whole, two),
+    )
+    assert [(p.type, p.loc) for p in graph.problems] == [
+        ("invalid_value", ("b", "first")),
+        ("invalid_value", ("b", "last")),
+        ("unknown_input", ("b", "gone")),
+        ("graph_input_used_two_ways", ("b", "x")),
+        ("graph_input_used_two_ways", ("b", "y")),
+        ("input_has_no_value", ("c", "n")),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("a_hint", "b_hint", "shown"),
+    [
+        (int, Annotated[int, Param(widget=Textarea())], None),
+        (
+            Annotated[int, Param(widget=Textarea())],
+            Annotated[int, Param(widget=Textarea())],
+            "textarea",
+        ),
+        (Annotated[int, Param(widget=Textarea())], Annotated[int, Param(ge=0)], None),
+        (int, Annotated[int, Param(ge=0, widget=Textarea())], "textarea"),
+    ],
+    ids=["one", "both", "of the wider", "of the narrower"],
+)
+def test_a_graph_input_shows_the_widget_that_the_inputs_of_its_type_agree_on(a_hint, b_hint, shown):
+    """A widget never stops a graph from compiling."""
+    graph = _one_graph_input_feeding(a_hint, b_hint)
+    assert graph.problems == []
+    widget = graph.inputs["x"].widget
+    assert (widget and widget["type"]) == shown
 
 
 @pytest.mark.parametrize(
