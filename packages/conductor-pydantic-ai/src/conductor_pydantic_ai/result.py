@@ -22,13 +22,21 @@ def tool_result(run: Run) -> JsonValue | ToolFailed:
     - A complete run gives its outputs by name, as JSON: ``{"result": "ab"}``.
     - Where a call failed and the node's ``Policy(on_failure="skip")`` went on without it, the outputs lack what that
       call would have given. So the model is told of both: ``{"outputs": {"result": None}, "failed_calls": ["..."]}``.
-    - A run that failed, was declined or ended early in another way gives a ``ToolFailed`` with the message of its
+    - A declined run gives a ``ToolFailed`` that says a person was asked and said no, with their reason if they gave one.
+    - A run that failed or ended early in another way gives a ``ToolFailed`` with the message of its
       cause. Nothing else of the cause is in it, since its ``ctx`` may hold values the model wasn't given.
 
     Raises:
         RunError: The run still waits or has calls left to make, so there is nothing to tell yet
             (``run_not_complete``). Or an output has no JSON form (``run_unwritable``).
     """
+    if run.status == "declined":
+        reason = run.asked[-1].reason
+        return ToolFailed(
+            "A person was asked and said no."
+            if reason is None
+            else f"A person was asked and said no: {reason}"
+        )
     if run.cause is not None:
         return ToolFailed(run.cause.msg)
     outputs = json.loads(run.outputs_to_json())

@@ -88,7 +88,7 @@ print(tool.parameters_json_schema["properties"])  # {'full_name': {'type': 'stri
 print(tool.metadata and tool.metadata["id"])  # greet:v2
 ```
 
-The name is made from the id alone, so a saved conversation finds its tool again in any process. Two of the nodes you name, or two inputs of one, that would have one name are refused where the toolset is made. The names inside a value, such as a table's columns, are sent as they are.
+The name is made from the id alone, so a saved conversation finds its tool again in any process. Two of the nodes you name, or two inputs of one, that would have one name are refused where the toolset is made. The names inside a value, such as a table's columns, are sent as they are. Pydantic AI's `prefixed` makes a name longer and doesn't cut it, so keep prefix and name within 64. And an agent with a typed output has a tool of its own, `final_result`, so a node can't go by that name there.
 
 **A node that can't be a tool** is refused where the toolset is made. An input that is `constant_only` is never offered to a model: whoever builds the graph sets it. So a node with such an input and no default can't run on what a model gives it. Set the input in a subgraph, and name the subgraph.
 
@@ -100,11 +100,13 @@ The name is made from the id alone, so a saved conversation finds its tool again
 | complete | the outputs by name: `{"result": 250}` |
 | complete, and a call failed under `Policy(on_failure="skip")` | the outputs, and the message of each failed call: `{"outputs": {"result": null}, "failed_calls": ["..."]}` |
 | waiting for a person | nothing yet: the agent stops ("A node that asks a person") |
-| failed, declined, or ended early in another way | that the call failed, with the message of `run.cause` |
+| declined | that the call failed, since a person was asked and said no, with the reason they gave |
+| failed, or ended early in another way | that the call failed, with the message of `run.cause` |
 
 - Conductor makes its own retries first, as the node's `Policy` says. A failure the model is told of is final, and isn't counted as one of its retries.
 - To give a node a time limit, use `Policy(attempt_timeout=)`. A `timeout` you set on the tool itself, as Pydantic AI lets you, tells the model to try again, while a `def` node runs on to its end on its thread. So a node that pays could pay twice.
 - A large table goes to the model whole. Return what it needs.
+- Arguments that are JSON but no object, such as `[1]` or `null`, end the agent's run with a `TypeError`. Pydantic AI hands a tool its arguments by name, and does so before the tool can refuse them.
 - An output with no JSON form, such as an open connection, ends the agent's run with a `RunError`. Keep such a node inside a subgraph.
 
 ## Which tools, and when
@@ -128,6 +130,24 @@ searched = toolset.defer_loading()  # hundreds of nodes: the model searches for 
 ```
 
 A wrong argument is refused before a person is asked to approve the call.
+
+**Nodes that differ from one run to the next,** such as those a user wrote, go in a function that makes the toolset. With `per_run_step=False` it is made once for a run, and not again for each request to the model:
+
+```python
+def nodes_of(user: str) -> NodeRegistry[Services]:
+    return registry  # yours: the nodes this user may use
+
+
+helper = Agent(model, deps_type=Services)
+
+
+@helper.toolset(per_run_step=False)
+def nodes_of_the_user(ctx: RunContext[Services]) -> NodeToolset[Services]:
+    return NodeToolset(nodes_of(ctx.deps.user), ["price"])
+
+
+print(helper.run_sync("What did A1 cost?", deps=Services("ida")).output)  # {"price":{"result":250}}
+```
 
 ## A node that asks a person
 
@@ -161,13 +181,13 @@ print(last.output)  # {"approve":{"result":true}}
 
 - The question is a `Waiting`, as in any run, so the form you draw for a graph's questions works here. [A chat over HTTP](#a-chat-over-http) has the whole of it.
 - After an answer, the run may ask again. Then `run.waiting` has the next question, and the agent goes on waiting.
-- `run.with_decline(...)` is a failed call to the model.
+- `run.with_decline(waiting, reason="Offer 100 instead")` is a failed call to the model. It is told that a person said no, and the reason.
 - Pydantic AI takes no new prompt while a call is open. If an answer may take days, hold the conversation until it comes, or answer the call yourself at once, with a text that says a person has it.
 - The stored graph names the version of the node that asked. So a question lives through a deploy where the new version says `replaces=` the old one, as any waiting run does.
 
 ## What a model and a client may see
 
-- **A node's error message goes to the model's provider.** That is the text of a `NodeError` or an `ExternalError`, as its author wrote it. Write nothing in it that may not leave your servers. The `ctx` of a `NodeError` isn't sent, and for any other exception conductor sends the class's name and not its text.
+- **A node's error message goes to the model's provider.** That is the text of a `NodeError` or an `ExternalError`, as its author wrote it. Write nothing in it that may not leave your servers. The `ctx` of a `NodeError` isn't sent, and for any other exception conductor sends the class's name and not its text. The reason a person gives for a decline is sent.
 - **A tool's description is read as your own words.** If your users write nodes, they write descriptions, and a description can tell the model what to do. Unless you say who wrote it, Pydantic AI gives it to the model as the application's own. Say so by lowering each tool's `description_authority`, which needs the toolset to have an `id`. The model then gets the tools as data, behind one tool that calls them:
 
 ```python
@@ -181,7 +201,8 @@ def written_by_a_user(ctx: RunContext[Services], tools: list[ToolDefinition]) ->
 theirs = NodeToolset(registry, ["price"], id="theirs").prepared(written_by_a_user)
 ```
 
-- **A waiting call's metadata has the whole saved run,** with every input and every result so far. Store the `DeferredToolRequests` on your side, and send a client `run.waiting` alone. Pydantic AI's adapters for a frontend may send a call's metadata on, so check what yours sends.
+- **A waiting call's metadata has the whole saved run,** with every input and every result so far. Store the `DeferredToolRequests` on your side, and send a client `run.waiting` alone. Pydantic AI's adapters for a frontend may send a call's metadata on, so check what yours sends. Pydantic AI's instrumentation writes the agent's output into your traces, and so the saved run too.
+- **`run.waiting` has the inputs of the node that asks.** In a subgraph they may come from another node, and the model never saw them. So give a node that asks only what the person may see.
 
 ## Progress from inside a node
 
@@ -227,22 +248,29 @@ Pydantic AI adds the tool's name and the call's id to the event. Its adapters fo
 
 ## A chat over HTTP
 
-This is a whole chat with two routes. One takes a prompt. The other takes a person's answers and approvals. Everything between two requests is JSON, so any process can take the next one. A scripted model stands in for a real one.
+This is a whole chat with two routes. One takes a prompt, and the other a person's answers. Everything between two requests is JSON, so any process can take the next one. A scripted model stands in for a real one.
+
+`refund` pays once a person has approved, so the host takes care that no answer pays twice:
+
+- A chat is taken before anything else is done with it, and refused while it is taken. So of two clicks, one pays.
+- Answers are refused unless they are to exactly the questions that are open. Nothing runs before that is known.
+- Each run that has gone on is saved before the agent is called. A call that is done waits there for one that asks again.
 
 <!-- the Python from here runs by itself -->
 
 ```python
-from collections.abc import Sequence
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from conductor import Ask, Context, Graph, NodeRegistry, Param, Run, Waiting
+from conductor import Ask, Context, Graph, InvalidCallError, NodeRegistry, Run, Waiting, make_graph
 from conductor_providers.fastapi import RefusalRoute
 from conductor_pydantic_ai import NodeToolset, tool_result
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, TypeAdapter
-from pydantic_ai import Agent, DeferredToolRequests, RunContext, ToolDefinition
+from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests
 from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
@@ -262,44 +290,47 @@ class Services:
 
 
 registry = NodeRegistry(context_type=Services)
+payments: list[str] = []  # yours: the bank
 
 
-@registry.node("refund", asks=True)
-def refund(ctx: Context[Services], order: str, amount: Annotated[int, Param(ge=1)]) -> bool:
-    """Has a person approve a refund."""
-    raise Ask(f"{ctx.user}: refund {amount} for {order}?")
+@registry.node("approve", asks=True)
+def approve(order: str, amount: int) -> bool:
+    """Has a person approve a payment."""
+    raise Ask(f"Pay {amount} back for {order}?")
 
 
-@registry.node("close", tags=["write"])
-def close(order: str) -> str:
-    """Closes an order."""
-    return f"closed {order}"
+@registry.node("pay")
+def pay(ctx: Context[Services], order: str, amount: int, ok: bool) -> str:
+    """Pays an amount back, if it is approved."""
+    if not ok:
+        return "not approved"
+    payments.append(f"{amount} for {order}, by {ctx.user}")
+    return f"paid {amount}"
 
 
-# The agent.
+refund = make_graph(
+    approve,
+    pay,
+    edges=[("approve.result", "pay.ok")],
+    inputs={"order": ["approve.order", "pay.order"], "amount": ["approve.amount", "pay.amount"]},
+)
+registry.subgraph("refund", refund, description="Pays an order back, once a person approves.")
+
+# The agent. It is offered the refund, and not the node that pays.
 
 
 def scripted(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """In place of a real model: calls both tools, and then says what came of them."""
-    returned = [p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
-    if returned:
-        return ModelResponse([TextPart(", ".join(f"{p.tool_name}: {p.content}" for p in returned))])
-    return ModelResponse(
-        [
-            ToolCallPart("refund", {"order": "A1", "amount": 50}, tool_call_id="call-1"),
-            ToolCallPart("close", {"order": "A1"}, tool_call_id="call-2"),
-        ]
-    )
-
-
-def writes(ctx: RunContext[Services], tool: ToolDefinition, arguments: dict[str, Any]) -> bool:
-    return "write" in (tool.metadata or {})["tags"]
+    """In place of a real model: asks for a refund, and then says what came of it."""
+    for part in messages[-1].parts:
+        if isinstance(part, ToolReturnPart):
+            return ModelResponse([TextPart(f"{part.content}")])
+    return ModelResponse([ToolCallPart("refund", {"order": "A1", "amount": 50}, "call-1")])
 
 
 agent = Agent(
     FunctionModel(scripted),  # yours: "anthropic:claude-sonnet-5-6"
     deps_type=Services,
-    toolsets=[NodeToolset(registry, ["refund", "close"]).approval_required(writes)],
+    toolsets=[NodeToolset(registry, ["refund"])],
     output_type=[str, DeferredToolRequests],
 )
 
@@ -310,49 +341,56 @@ REQUESTS = TypeAdapter(DeferredToolRequests)
 
 class Chat(BaseModel):
     messages: str = "[]"
-    requests: str | None = None
-
-
-chats: dict[str, str] = {}  # yours: a table in your database, with who may see each chat
-
-
-class Approval(BaseModel):
-    tool: str
-    arguments: dict[str, Any]
+    requests: str = "{}"  # the calls that wait, with their runs
+    taken: bool = False
 
 
 class Reply(BaseModel):
     text: str | None = None
     questions: dict[str, list[Waiting]] = {}  # by tool call; never the saved run
-    approvals: dict[str, Approval] = {}  # by tool call
 
 
-def waiting_run(requests: DeferredToolRequests, call_id: str) -> Run[Services]:
+chats: dict[str, str] = {}  # yours: a table in your database, with who may see each chat
+
+
+@contextmanager
+def taken(chat_id: str) -> Iterator[Chat]:
+    """Takes a chat, and gives it back if the request is refused. ``keep`` gives it back otherwise."""
+    # yours, in one statement: UPDATE chats SET taken = true WHERE id = ... AND NOT taken
+    chat = Chat.model_validate_json(chats.get(chat_id, "{}"))
+    if chat.taken:
+        raise HTTPException(409, "This chat is busy with another request.")
+    save(chat_id, chat, taken=True)
+    try:
+        yield chat
+    except (HTTPException, InvalidCallError):
+        save(chat_id, chat, taken=False)
+        raise
+
+
+def save(chat_id: str, chat: Chat, *, taken: bool) -> None:
+    chats[chat_id] = chat.model_copy(update={"taken": taken}).model_dump_json()
+
+
+def run_of(requests: DeferredToolRequests, call_id: str) -> Run[Services]:
     held = requests.metadata[call_id]
     return Run.from_json(held["run"], Graph.compile(held["graph"], registry))
 
 
-def keep(
-    chat_id: str, messages: Sequence[ModelMessage], output: str | DeferredToolRequests
-) -> Reply:
-    """Stores the chat, and returns what a client is sent of it."""
-    chat = Chat(messages=ModelMessagesTypeAdapter.dump_json(list(messages)).decode())
-    if isinstance(output, str):
-        reply = Reply(text=output)
-    else:
-        chat.requests = REQUESTS.dump_json(output).decode()
-        reply = Reply(
-            questions={
-                call.tool_call_id: waiting_run(output, call.tool_call_id).waiting
-                for call in output.calls
-            },
-            approvals={
-                call.tool_call_id: Approval(tool=call.tool_name, arguments=call.args_as_dict())
-                for call in output.approvals
-            },
-        )
-    chats[chat_id] = chat.model_dump_json()
-    return reply
+def open_questions(requests: DeferredToolRequests) -> dict[str, list[Waiting]]:
+    waiting = {c.tool_call_id: run_of(requests, c.tool_call_id).waiting for c in requests.calls}
+    return {call_id: questions for call_id, questions in waiting.items() if questions}
+
+
+def keep(chat_id: str, result: AgentRunResult[str | DeferredToolRequests]) -> Reply:
+    """Saves the chat as the agent left it, and says what a client is sent of it."""
+    chat = Chat(messages=result.all_messages_json().decode())
+    if isinstance(result.output, str):
+        save(chat_id, chat, taken=False)
+        return Reply(text=result.output)
+    chat.requests = REQUESTS.dump_json(result.output).decode()
+    save(chat_id, chat, taken=False)
+    return Reply(questions=open_questions(result.output))
 
 
 # The routes. RefusalRoute makes a wrong answer a 422 that says what is wrong.
@@ -369,43 +407,49 @@ class Prompt(BaseModel):
 
 
 class Answers(BaseModel):
-    answers: dict[str, dict[str, Any]] = {}  # by tool call, then by the question's waiting id
-    approvals: dict[str, bool] = {}  # by tool call
+    answers: dict[str, dict[str, Any]]  # by tool call, then by the question's waiting id
 
 
 @router.post("/chats/{chat_id}")
 async def say(
     chat_id: str, prompt: Prompt, deps: Annotated[Services, Depends(services)]
 ) -> Reply:
-    chat = Chat.model_validate_json(chats.get(chat_id, "{}"))
-    messages = ModelMessagesTypeAdapter.validate_json(chat.messages)
-    result = await agent.run(prompt.text, deps=deps, message_history=messages)
-    return keep(chat_id, result.all_messages(), result.output)
+    with taken(chat_id) as chat:
+        if REQUESTS.validate_json(chat.requests).calls:
+            raise HTTPException(409, "A question waits for an answer first.")
+        messages = ModelMessagesTypeAdapter.validate_json(chat.messages)
+        return keep(chat_id, await agent.run(prompt.text, deps=deps, message_history=messages))
 
 
 @router.post("/chats/{chat_id}/answers")
 async def answer(
     chat_id: str, body: Answers, deps: Annotated[Services, Depends(services)]
 ) -> Reply:
-    """Takes an answer or an approval for every call that waits, all at once."""
-    chat = Chat.model_validate_json(chats[chat_id])
-    messages = ModelMessagesTypeAdapter.validate_json(chat.messages)
-    requests = REQUESTS.validate_json(chat.requests or "{}")
-    answered = {  # every answer is checked before any run goes on
-        call_id: waiting_run(requests, call_id).with_answers(given)
-        for call_id, given in body.answers.items()
-    }
-    runs = {call_id: await run.resume(context=deps) for call_id, run in answered.items()}
-    if any(run.waiting for run in runs.values()):  # a run asks again, so the agent goes on waiting
-        for call_id, run in runs.items():
-            requests.metadata[call_id]["run"] = run.to_json()
-        return keep(chat_id, messages, requests)
-    results = requests.build_results(
-        calls={call_id: tool_result(run) for call_id, run in runs.items()},
-        approvals=body.approvals,
-    )
-    result = await agent.run(deps=deps, message_history=messages, deferred_tool_results=results)
-    return keep(chat_id, result.all_messages(), result.output)
+    with taken(chat_id) as chat:
+        requests = REQUESTS.validate_json(chat.requests)
+        asked = {
+            call_id: {waiting.id for waiting in questions}
+            for call_id, questions in open_questions(requests).items()
+        }
+        if not asked or asked != {call_id: set(given) for call_id, given in body.answers.items()}:
+            raise HTTPException(409, "Answer every open question, and no other.")
+        answered = {
+            call_id: run_of(requests, call_id).with_answers(given)
+            for call_id, given in body.answers.items()
+        }
+        for call_id, run in answered.items():
+            requests.metadata[call_id]["run"] = (await run.resume(context=deps)).to_json()
+            chat.requests = REQUESTS.dump_json(requests).decode()
+            save(chat_id, chat, taken=True)
+        if questions := open_questions(requests):
+            save(chat_id, chat, taken=False)
+            return Reply(questions=questions)
+        results = requests.build_results(
+            calls={c.tool_call_id: tool_result(run_of(requests, c.tool_call_id)) for c in requests.calls}
+        )
+        messages = ModelMessagesTypeAdapter.validate_json(chat.messages)
+        result = await agent.run(deps=deps, message_history=messages, deferred_tool_results=results)
+        return keep(chat_id, result)
 
 
 app = FastAPI()
@@ -414,15 +458,17 @@ app.include_router(router)
 # A person's side of it.
 
 client = TestClient(app)
-first = client.post("/chats/c1", json={"text": "Refund A1, and close it."}).json()
+first = client.post("/chats/c1", json={"text": "Refund A1."}).json()
 [question] = first["questions"]["call-1"]
-print(question["prompt"])  # ida: refund 50 for A1?
-print(first["approvals"])  # {'call-2': {'tool': 'close', 'arguments': {'order': 'A1'}}}
+print(question["prompt"])  # Pay 50 back for A1?
 
 wrong = client.post("/chats/c1/answers", json={"answers": {"call-1": {question["id"]: "yes"}}})
 print(wrong.status_code)  # 422
 
-body = {"answers": {"call-1": {question["id"]: True}}, "approvals": {"call-2": True}}
-last = client.post("/chats/c1/answers", json=body).json()
-print(last["text"])  # refund: {'result': True}, close: {'result': 'closed A1'}
+right = {"answers": {"call-1": {question["id"]: True}}}
+print(client.post("/chats/c1/answers", json=right).json()["text"])  # {'result': 'paid 50'}
+print(client.post("/chats/c1/answers", json=right).status_code)  # 409
+print(payments)  # ['50 for A1, by ida']
 ```
+
+If the process dies or the model can't be reached, the chat stays taken, with each run that went on saved in it. What the agent's other tools did since isn't saved, so whether the chat may go on is yours to decide.

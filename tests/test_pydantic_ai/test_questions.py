@@ -21,7 +21,7 @@ from conductor import (
 )
 from conductor_pydantic_ai import NodeToolset, tool_result
 from pydantic import TypeAdapter
-from pydantic_ai import AgentRunResult, DeferredToolRequests, ToolFailed
+from pydantic_ai import AgentRunResult, DeferredToolRequests
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
 from tests.test_pydantic_ai.scripted import Call, agent_of, told
@@ -148,15 +148,20 @@ def test_a_subgraph_asks_twice_before_the_agent_goes_on() -> None:
     assert gone_on(result, requests, c0=tool_result(run)) == [("success", {"result": "thanks"})]
 
 
-def test_a_decline_is_a_failure_the_model_is_told_of() -> None:
+@pytest.mark.parametrize(
+    ("reason", "message"),
+    [
+        ("Offer 100 instead.", "A person was asked and said no: Offer 100 instead."),
+        (None, "A person was asked and said no."),
+    ],
+)
+def test_a_decline_is_a_failure_that_tells_the_model_what_the_person_said(
+    reason: str | None, message: str
+) -> None:
     result, requests = asked(("approve", {"amount": 500}))
     run = waiting_run(requests)
-    declined = tool_result(run.with_decline(run.waiting[0], reason="S3CRET"))
-
-    assert isinstance(declined, ToolFailed)
-    [(outcome, content)] = gone_on(result, requests, c0=declined)
-    assert outcome == "failed"
-    assert "S3CRET" not in content
+    declined = tool_result(run.with_decline(run.waiting[0], reason=reason))
+    assert gone_on(result, requests, c0=declined) == [("failed", message)]
 
 
 def test_a_wrong_answer_is_refused_before_the_run_goes_on() -> None:
