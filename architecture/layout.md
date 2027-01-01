@@ -5,13 +5,14 @@
 - `packages/conductor/` (`syv-conductor`, import `conductor`): the engine.
 - `packages/conductor-nodes/` (`syv-conductor-nodes`, import `conductor_nodes`): nodes that only compute, with a registry per module.
 - `packages/conductor-providers/` (`syv-conductor-providers`, import `conductor_providers`): a `Worker`, which keeps runs in a `RunStore`, `SqliteRunStore` or one a host writes, and resumes them, with no web framework; `conductor_providers.fastapi`, the routes over a worker, which alone needs FastAPI (the extra `fastapi`); and `conductor_providers.testing`, the checks for a host's own store. Each public name is in the `__all__` of one of the three.
-- `tests/`: `test_core` for the engine, `test_nodes` for the nodes, `test_providers` for the providers.
+- `packages/conductor-ai/` (`syv-conductor-ai`, import `conductor_ai`): `NodeToolset`, a registry's nodes as the tools of a Pydantic AI agent, and `tool_result`, what a model is told of a run. It brings `pydantic-ai-slim`, so nothing in it goes into the engine, which knows nothing of agents.
+- `tests/`: `test_core` for the engine, `test_nodes` for the nodes, `test_providers` for the providers, `test_ai` for the agent's tools, with a scripted model.
 - `docs/`: the user docs (`architecture/docs.md` says what is where).
 - `conventions/`: how the code is written.
 - `scripts/setup.sh`: sets a checkout up. It checks uv, the environment, the commit hooks and rulecast, and installs what is missing; `--check` only reports.
 - `scripts/format_markdown.py`: the Markdown fixer a commit hook runs. It writes each paragraph and list item on one line and never changes a word.
 
-Pushing a `v*` tag publishes the three packages to PyPI, at one version. The two companions import only conductor's public modules (an import-linter contract in `pyproject.toml`), and no core test imports a companion (`tests/test_core/test_no_companion_imports.py`).
+Pushing a `v*` tag publishes the four packages to PyPI, at one version. The companions import only conductor's public modules (an import-linter contract in `pyproject.toml`), and no core test imports a companion (`tests/test_core/test_no_companion_imports.py`).
 
 ## The engine
 

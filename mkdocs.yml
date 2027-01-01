@@ -8,6 +8,8 @@ nav:
   - Serving runs over HTTP: serving-runs.md
   - Many workers: many-workers.md
   - Runs in your own database: runs-in-your-database.md
+  - Nodes as an agent's tools: agents.md
+  - A chat with an agent over HTTP: agent-chat.md
   - Illustrated pages: explainers.md
   - Problems: problems.md
   - Upgrading to 5.0: upgrading-to-5.0.md
