@@ -46,7 +46,7 @@ def answer_given_twice(*loc: str | int, waiting_id: str) -> str:
         waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         refused(lambda: waiting.with_answers({waiting.waiting[0].id: True, "approve": False}))
     """
-    return f"The call '{waiting_id}' names is answered twice in one run.with_answers. Give it one answer."
+    return f"The call '{waiting_id}' names is answered twice. Give it one answer."
 
 
 @CALL_PROBLEMS.problem
@@ -635,7 +635,7 @@ def node_not_in_graph(*loc: str | int, node_id: str) -> str:
         done = Graph.compile(make_graph(upper), registry).run_sync({"text": "a"})
         refused(lambda: done.with_inputs(forget=["lower"]))
     """
-    return f"'{node_id}' isn't a node of this graph. Use the id of a node in the graph's record, or of one given to make_graph. Only forget= takes a path, such as 'loud/shout', for a node inside a subgraph."
+    return f"'{node_id}' isn't a node of this graph. Use the id of one of its nodes. Only a node to forget may be inside a subgraph, named by a path such as 'loud/shout'."
 
 
 @CALL_PROBLEMS.problem
@@ -933,8 +933,8 @@ def unknown_question(*loc: str | int, waiting_id: str, question: str) -> str:
         refused(lambda: booking.with_answers("book", {"room": "A", "seats": 4, "colour": "red"}))
     """
     return (
-        f"The call asks no question '{question}'. Use the name of a question it asks, as run.waiting lists them, or "
-        f"remove '{question}' from the answer."
+        f"The call asks no question '{question}'. Use the name of a question it asks, or remove '{question}' from "
+        "the answer."
     )
 
 

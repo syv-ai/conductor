@@ -33,7 +33,7 @@ from conductor import (  # noqa: E402
     make_graph,
     subgraph,
 )
-from conductor_providers import RunView, StoredRun, Worker  # noqa: E402
+from conductor_providers import RunView, SqliteRunStore, StoredRun, Worker  # noqa: E402
 from conductor_providers.fastapi import RefusalRoute, run_router  # noqa: E402
 from fastapi import APIRouter, Depends, FastAPI, Header, Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
@@ -527,7 +527,7 @@ async def test_a_cancel_reads_its_body_as_strictly_as_a_resume_and_takes_none_at
         ({"json": ["x"]}, "model_attributes_type", ["body"]),
         ({"json": "stop"}, "model_attributes_type", ["body"]),
         ({"json": {"other": 1}}, "extra_forbidden", ["body", "other"]),
-        ({"content": b"{not json", "headers": as_json}, "json_invalid", ["body", 1]),
+        ({"content": b"{not json", "headers": as_json}, "json_invalid", ["body"]),
         (
             {"content": b"stop", "headers": {"content-type": "text/plain"}},
             "model_attributes_type",
@@ -924,9 +924,9 @@ async def test_a_run_that_failed_is_read_with_its_cause_and_nothing_of_the_nodes
 def test_each_route_declares_the_refusals_it_can_answer_with_in_one_shape(
     dependencies: str,
 ) -> None:
-    """Every 404, 409 and 422 has FastAPI's 422 body and FastAPI's words for it, whether or not the host's
-    dependencies read a parameter, since FastAPI declares a 422 itself only for a parameter it reads."""
-    content = {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+    """Every 404, 409 and 422 is JSON with a list of ``Problem``, also on the route that streams, and whether or not
+    the host's dependencies read a parameter."""
+    content = {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
     no_run, limit_not_taken, refused = (
         {"description": description, "content": content}
         for description in ("Not Found", "Conflict", "Validation Error")
@@ -950,8 +950,7 @@ def test_each_route_declares_the_refusals_it_can_answer_with_in_one_shape(
 
     on_a_run = {"404": no_run, "422": refused}
     assert declared == {
-        # FastAPI's own, for the header the metadata reads
-        ("get", "/nodes"): {"422": refused} if reads_a_header else {},
+        ("get", "/nodes"): {"422": refused},
         ("post", "/compile"): {"422": refused},
         ("post", "/runs"): on_a_run,
         ("post", "/estimate"): on_a_run,
@@ -963,7 +962,14 @@ def test_each_route_declares_the_refusals_it_can_answer_with_in_one_shape(
         ("post", "/runs/{run_id}/again"): on_a_run,
         ("post", "/runs/{run_id}/cancel"): on_a_run,
     }
-    assert "HTTPValidationError" in schema["components"]["schemas"]
+    components = schema["components"]["schemas"]
+    assert components["Refusal"]["properties"]["detail"]["items"] == {
+        "$ref": "#/components/schemas/Problem"
+    }
+    assert components["Problem"]["properties"]["ctx"]["additionalProperties"] == {
+        "$ref": "#/components/schemas/JsonValue"
+    }
+    assert "HTTPValidationError" not in components
 
 
 # -- a follower -----------------------------------------------------------------------------------
@@ -996,14 +1002,91 @@ async def test_a_follower_gets_each_event_as_a_frame_with_its_number_and_last_ev
             f"/runs/{run_id}/events", headers={"Last-Event-ID": str(len(frames) - 3)}
         )
         assert _frames(rest) == frames[-2:]
-        assert (
-            "data: "
-            not in (
-                await client.get(
-                    f"/runs/{run_id}/events", headers={"Last-Event-ID": str(len(frames) - 1)}
-                )
-            ).text
-        )
+
+
+async def test_a_follower_is_told_not_to_come_back_once_the_run_ended_for_good() -> None:
+    """A browser opens a stream that ended again every few seconds, until it is a 204.
+
+    A run that waits or ended early may go on, so whoever follows it keeps coming back and gets what comes then, also
+    when someone else answered. One that is complete, cancelled or declined never goes on.
+    """
+    registry, graph, gate, inputs, waiting_id = asking()
+    gate.set()
+    failing = {"broken": True}
+
+    @registry.node("mend", title="Mend", description="For a test.")
+    def mend() -> str:
+        if failing["broken"]:
+            raise ValueError("private")
+        return "mended"
+
+    store = MemoryStore()
+    asks = {"graph": graph.model_dump(mode="json"), "inputs": inputs}
+    fails = {"graph": {"nodes": {"m": {"node": "mend"}}}}
+
+    async with _serving(_app(store=store, registry=lambda _: registry, poll=0.01)) as client:
+
+        async def started(body: dict[str, Any]) -> str:
+            run_id: str = (await client.post("/runs", json=body)).json()["id"]
+            await store.ended(run_id)
+            return run_id
+
+        async def after_the_last(run_id: str) -> Any:
+            last = len(await store.stored_events(run_id)) - 1
+            return await client.get(f"/runs/{run_id}/events", headers={"Last-Event-ID": str(last)})
+
+        async def goes_on(run_id: str, route: str, body: dict[str, Any], ends: str) -> None:
+            """Checks that a follower with every event is kept, and gets what comes once the run goes on."""
+            seen = len(await store.stored_events(run_id))
+            kept = await after_the_last(run_id)
+            assert (kept.status_code, _frames(kept)) == (200, [])
+            assert (await client.post(f"/runs/{run_id}/{route}", json=body)).status_code == 202
+            assert (await store.ended(run_id)).status == ends
+            rest = await client.get(
+                f"/runs/{run_id}/events", headers={"Last-Event-ID": str(seen - 1)}
+            )
+            assert (rest.status_code, _frames(rest)[-1]["type"]) == (200, "run_end")
+
+        answered, declined, cancelled = [await started(asks) for _ in range(3)]
+        failed = await started(fails)
+        failing["broken"] = False
+        await goes_on(answered, "answers", {"answers": {waiting_id: True}}, "complete")
+        await goes_on(declined, "declines", {"waiting_id": waiting_id}, "declined")
+        await goes_on(cancelled, "cancel", {}, "cancelled")
+        await goes_on(failed, "resume", {}, "complete")
+
+        for run_id in (answered, declined, cancelled, failed):
+            over = await after_the_last(run_id)
+            assert (over.status_code, over.content) == (204, b"")
+            # a page opened now still gets the whole run
+            whole = await client.get(f"/runs/{run_id}/events")
+            assert _frames(whole) == await store.stored_events(run_id)
+
+
+def test_the_page_lists_each_event_by_its_name_told_apart_by_its_type() -> None:
+    schema = _app(store=MemoryStore(), registry=lambda _: NodeRegistry()).openapi()
+    followed = schema["paths"]["/runs/{run_id}/events"]["get"]["responses"]
+    data = followed["200"]["content"]["text/event-stream"]["itemSchema"]["properties"]["data"]
+    event = schema["components"]["schemas"]["Event"]
+
+    assert data["contentSchema"] == {"$ref": "#/components/schemas/Event"}
+    assert event["discriminator"]["propertyName"] == "type"
+    assert {
+        type_: ref.removeprefix("#/components/schemas/")
+        for type_, ref in event["discriminator"]["mapping"].items()
+    } == {
+        "run_start": "RunStart",
+        "node_start": "NodeStart",
+        "node_emitted": "NodeEmitted",
+        "node_progress": "NodeProgress",
+        "node_complete": "NodeComplete",
+        "node_failed": "NodeFailed",
+        "node_retry": "NodeRetry",
+        "node_waiting": "NodeWaiting",
+        "run_checkpoint": "RunCheckpoint",
+        "run_end": "RunEnd",
+    }
+    assert "content" not in followed["204"]
 
 
 # -- progress -------------------------------------------------------------------------------------
@@ -1118,7 +1201,7 @@ async def test_a_run_body_that_writes_graph_twice_is_refused_and_nothing_is_stor
     ],
     ids=["a_node_with_no_node"],
 )
-async def test_a_run_of_a_graph_record_of_the_wrong_shape_is_refused_with_conductors_problems_never_fastapis(
+async def test_a_run_of_a_graph_record_of_the_wrong_shape_is_refused_at_the_place_in_the_graph(
     graph: str, error: str
 ) -> None:
     registry, _, _ = _uploads()
@@ -1219,9 +1302,7 @@ def _refs(value: Any) -> list[str]:
     return []
 
 
-def test_every_ref_in_the_schema_resolves_and_the_start_body_declares_a_graph_records_shape() -> (
-    None
-):
+def test_every_ref_in_the_schema_resolves_and_a_graph_record_is_one_named_model() -> None:
     schema = _app(store=MemoryStore(), registry=lambda _: NodeRegistry()).openapi()
 
     def resolves(ref: str) -> bool:
@@ -1233,12 +1314,22 @@ def test_every_ref_in_the_schema_resolves_and_the_start_body_declares_a_graph_re
         return True
 
     assert [ref for ref in _refs(schema) if not resolves(ref)] == []
-    for path in ("/runs", "/estimate"):
-        body = schema["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
-        node = body["properties"]["graph"]["properties"]["nodes"]["additionalProperties"]
-        assert set(node["properties"]) == {"node", "version", "inputs", "off", "display"}, path
-    compiled = schema["paths"]["/compile"]["post"]["requestBody"]["content"]["application/json"]
-    assert "nodes" in compiled["schema"]["properties"]
+    for path, model in (
+        ("/runs", "StartRun"),
+        ("/estimate", "StartRun"),
+        ("/compile", "GraphRecord"),
+    ):
+        body = schema["paths"][path]["post"]["requestBody"]
+        assert body["required"] and body["content"]["application/json"]["schema"] == {
+            "$ref": f"#/components/schemas/{model}"
+        }, path
+    components = schema["components"]["schemas"]
+    assert (
+        components["StartRun"]["properties"]["graph"]["$ref"] == "#/components/schemas/GraphRecord"
+    )
+    assert components["GraphRecord"]["properties"]["nodes"]["additionalProperties"] == {
+        "$ref": "#/components/schemas/NodeRecord"
+    }
 
 
 async def test_a_body_whose_inputs_are_not_an_object_is_refused_as_fastapi_refuses_a_body() -> None:
@@ -1279,21 +1370,163 @@ async def test_a_request_fastapi_refuses_is_answered_without_quoting_what_it_sen
             assert all("input" not in error for error in refused.json()["detail"]), path
 
 
-async def test_text_that_isnt_json_is_refused_as_conductor_refuses_a_record() -> None:
-    """Conductor's refusal is also pydantic's ``ValidationError``, so a body's reader that turns pydantic's errors
-    into FastAPI's would answer it with each message in its ``ctx``. It is answered as conductor's problem instead."""
-    registry, _, _ = _uploads()
-    as_json = {"content-type": "application/json"}
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (b'{"graph": ', "json_invalid"),
+        (b'{"graph": "\xff"}', "json_invalid"),
+        (b'{"reason": "a", "reason": "b"}', "repeated_key"),
+        (b'{"reason": ' + b"[" * 200_000 + b"]" * 200_000 + b"}", "json_invalid"),
+    ],
+    ids=["half", "not-utf-8", "a-key-twice", "nested-too-deep"],
+)
+async def test_every_route_reads_its_body_with_conductors_reader(body: bytes, code: str) -> None:
+    """Text that isn't JSON, or that writes a key twice, is one problem at the body, on a host's own route too."""
+    own = APIRouter(route_class=RefusalRoute)
 
-    async with _serving(_app(store=MemoryStore(), registry=lambda _: registry)) as client:
-        for path in ("/compile", "/runs", "/estimate"):
-            refused = await client.post(path, content='{"graph": ', headers=as_json)
+    @own.post("/own")
+    def own_route(body: dict[str, Any]) -> None:
+        raise NotImplementedError
+
+    app = _app(store=MemoryStore(), registry=lambda _: NodeRegistry())
+    app.include_router(own)
+    routes = [
+        path.replace("{run_id}", "r")
+        for path, verbs in app.openapi()["paths"].items()
+        if "post" in verbs
+    ]
+    assert len(routes) == 9
+
+    async with _serving(app) as client:
+        for path in routes:
+            refused = await client.post(
+                path, content=body, headers={"content-type": "application/json"}
+            )
 
             assert refused.status_code == 422, path
-            assert [
-                (problem["type"], problem["loc"], "msg" in problem["ctx"])
-                for problem in refused.json()["detail"]
-            ] == [("json_invalid", ["body"], False)], path
+            (problem,) = refused.json()["detail"]
+            assert (problem["type"], problem["loc"]) == (code, ["body"]), path
+
+
+@dataclasses.dataclass
+class Booking:
+    """An answer of two questions."""
+
+    room: str
+    seats: int
+
+
+async def test_a_host_route_that_reads_the_json_itself_reads_it_once_and_refuses_as_the_others() -> (
+    None
+):
+    """``request.json()`` gives the one value each time, as on any FastAPI route, and a body it can't read is the
+    422 of every route, not an error for the route to catch."""
+    own = APIRouter(route_class=RefusalRoute)
+
+    @own.post("/own")
+    async def own_route(request: Request) -> bool:
+        try:
+            return await request.json() is await request.json()
+        except ValueError:
+            return False
+
+    app = FastAPI()
+    app.include_router(own)
+    async with _serving(app) as client:
+        read = await client.post("/own", json={"a": 1})
+        refused = await client.post("/own", content=b"{nope")
+
+    assert (read.status_code, read.json()) == (200, True)
+    assert refused.status_code == 422
+    assert [(problem["type"], problem["loc"]) for problem in refused.json()["detail"]] == [
+        ("json_invalid", ["body"])
+    ]
+
+
+async def test_a_yes_or_no_for_a_nodes_version_has_the_type_it_has_in_python() -> None:
+    own = APIRouter(route_class=RefusalRoute)
+
+    @own.post("/own")
+    def own_route(record: GraphRecord) -> None:
+        raise NotImplementedError
+
+    app = _app(store=MemoryStore(), registry=lambda _: NodeRegistry())
+    app.include_router(own)
+    graph = {"nodes": {"a": {"node": "x", "version": True}}}
+    place = ["nodes", "a", "version"]
+    async with _serving(app) as client:
+        for path, body, loc in (
+            ("/compile", graph, ["body", *place]),
+            ("/runs", {"graph": graph}, ["body", "graph", *place]),
+            ("/estimate", {"graph": graph}, ["body", "graph", *place]),
+            ("/own", graph, ["body", *place]),
+        ):
+            (problem,) = (await client.post(path, json=body)).json()["detail"]
+            assert (problem["type"], problem["loc"]) == ("bool_is_not_a_number", loc), path
+
+
+@pytest.mark.parametrize("number", [2**31, 2**63, -2, -(2**64)])
+async def test_a_last_event_id_no_event_can_have_is_refused_before_the_store_is_asked(
+    number: int, tmp_path: Any
+) -> None:
+    app = _app(store=SqliteRunStore(tmp_path / "runs.db"), registry=lambda _: NodeRegistry())
+    async with _serving(app) as client:
+        refused = await client.get("/runs/r/events", headers={"Last-Event-ID": str(number)})
+
+    assert refused.status_code == 422
+    assert [problem["loc"] for problem in refused.json()["detail"]] == [["header", "last-event-id"]]
+    assert str(number) not in refused.text
+
+
+async def test_a_refused_reply_or_a_refused_change_names_nothing_of_pythons() -> None:
+    """Who sends a reply or asks for a new run over HTTP has no ``run`` and calls no ``make_graph``."""
+
+    registry, store = NodeRegistry(), MemoryStore()
+
+    @registry.node("book", title="Book", description="For a test.", asks=True)
+    def book(meeting: str) -> Booking:
+        raise Ask(f"Which room for {meeting}?")
+
+    body = {"graph": make_graph(book).model_dump(mode="json"), "inputs": {"meeting": "a"}}
+    answer = {"room": "A", "seats": 4}
+    async with _serving(_app(store=store, registry=lambda _: registry)) as client:
+        run_id = (await client.post("/runs", json=body)).json()["id"]
+        await store.ended(run_id)
+        waiting_id = (await client.get(f"/runs/{run_id}")).json()["waiting"][0]["id"]
+        refused = {
+            route: (await client.post(f"/runs/{run_id}/{route.split()[0]}", json=sent)).json()
+            for route, sent in {
+                "answers of no question": {"answers": {waiting_id: {**answer, "colour": "red"}}},
+                "answers twice": {"answers": {waiting_id: answer, "book": answer}},
+                "again": {"forget": ["nope"]},
+            }.items()
+        }
+
+    assert {
+        route: [(problem["type"], problem["msg"]) for problem in answer["detail"]]
+        for route, answer in refused.items()
+    } == {
+        "answers of no question": [
+            (
+                "unknown_question",
+                "The call asks no question 'colour'. Use the name of a question it asks, or remove 'colour' from the "
+                "answer.",
+            )
+        ],
+        "answers twice": [
+            (
+                "answer_given_twice",
+                "The call 'book' names is answered twice. Give it one answer.",
+            )
+        ],
+        "again": [
+            (
+                "node_not_in_graph",
+                "'nope' isn't a node of this graph. Use the id of one of its nodes. Only a node to forget may be inside a "
+                "subgraph, named by a path such as 'loud/shout'.",
+            )
+        ],
+    }
 
 
 async def test_a_run_started_from_a_previous_one_reuses_its_work_and_one_the_filter_hides_is_a_404() -> (
@@ -1610,7 +1843,7 @@ async def test_a_graph_with_half_an_emoji_in_it_is_refused_where_it_is(
     app = _app(registry=lambda metadata: asking(), store=MemoryStore())
     body = record if path == "/compile" else f'{{"graph": {record}}}'
     async with _serving(app) as client:
-        answer = await client.post(path, content=body)
+        answer = await client.post(path, content=body, headers={"content-type": "application/json"})
 
     assert answer.status_code == 422, answer.text
     (problem,) = answer.json()["detail"]

@@ -216,14 +216,42 @@ Every route under `/runs` but the events route answers with the run as it is aft
 | `POST /runs` | Starts a run of `{"graph", "inputs"}`. With `"previous": run_id`, the run reuses that run's work. |
 | `POST /estimate` | Says how many calls that run would make, calling only the nodes that cost nothing. A call that reuses the work of a `previous` run is counted as `finished`, and its question still waiting as `waiting`. Nothing is stored. |
 | `GET /runs/{id}` | The run, as of when it last stopped, or as of its last checkpoint while it runs. Its outputs show once it is `complete`. |
-| `GET /runs/{id}/events` | The run's events, as server-sent events, from whichever worker runs it. |
+| `GET /runs/{id}/events` | The run's events, as server-sent events, from whichever worker runs it. See [Following a run](#following-a-run). |
 | `POST /runs/{id}/answers` | Answers what waits, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
 | `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer or decline is refused. |
 | `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](runs-in-your-database.md#starting-runs-when-you-choose). So is one that waits, or that is `complete`, `cancelled` or `declined`. `{"max_items": n}` gives a run that ended early a new item limit, and `{"max_items": null}` removes the limit; any other run refuses both. Left out, the run keeps the limit it has. |
 | `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names, one inside a subgraph as `"round/notes"`. |
 | `POST /runs/{id}/cancel` | Ends the run `cancelled`, for good. `{"reason": ...}` says why. See [Cancelling a run](#cancelling-a-run). |
 
-Each body with keys is read strictly: a key it doesn't have, or a value of another type, is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
+Each body is JSON, sent with `content-type: application/json`, and is read strictly: a key it doesn't have, a key written twice, or a value of another type is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
+
+Text that isn't JSON, or that writes a key twice, is refused before your own dependencies are called. So a caller who isn't logged in gets the 422 for such a body, and your 401 for any other.
+
+The app's OpenAPI page names every body and answer. A client you generate from it has a type for the graph (`GraphRecord`), for a run (`RunView`), for what a refusal says (`Problem`), and for the events (`Event`, a union told apart by `type`).
+
+With `openapi-typescript`, pass `--default-non-nullable=false`. Without it, a graph you write must have every key with a default, such as a node's `version` and `off`. With it, the few keys of an answer that have a default, such as a problem's `loc`, are typed as optional too, though they are always sent.
+
+### Following a run
+
+In a browser, an `EventSource` follows a run. Each message is one event, and its `data` is the event's JSON:
+
+```js
+const source = new EventSource(`/runs/${id}/events`);
+source.onmessage = (message) => show(JSON.parse(message.data));  // yours: draw the event
+```
+
+The stream ends when the run stops running. The browser then opens it again by itself after a few seconds, and goes on after the last event it got. What it gets depends on the run:
+
+| The run is | The browser gets | And then |
+|---|---|---|
+| `running` | the events as they come | stays connected |
+| `waiting` | nothing new | asks again. Once someone has answered, it gets the events that follow |
+| `failed`, `stopped` or `timed_out` | nothing new | asks again, since a resume may go on with the run |
+| `complete`, `cancelled` or `declined` | a 204 | stops for good, since no more events will come |
+
+So a page that answers a question does nothing more: it keeps the `EventSource` it has, and the run's next events come within seconds. So they do on every other page that follows the run. To show them at once, or if you closed the stream at its `run_end`, open a new `EventSource`. It begins again at the run's first event, so clear what you drew.
+
+A client that reads the stream another way opens it again with the header `Last-Event-ID`, the `id` of the last event it got, and stops at a 204.
 
 The events route forwards each stored event's JSON as it is, the values your nodes `emit` included. Your nodes choose what they emit, so you own how large those values are and who may see them: if two readers of one run may see different things, follow `worker.events` in a [route of your own](#your-own-routes) and filter there.
 
@@ -242,7 +270,7 @@ A cancel asks a running run to stop before its next node call. The run ends `can
 
 ## When a call is refused
 
-Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", ...}, ...]}`. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with. A missing run, or one the filter hides, is a 404, `unknown_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["body", "previous"]`, and for the run of the route itself `["path", "run_id"]`. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, at `["body", "previous", ...]`, such as `saved_run_unreadable` for a saved run someone edited.
+Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", "ctx"}, ...]}`, where an error of FastAPI's with nothing in its `ctx` leaves it out. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with, as a list of `Problem`. A missing run, or one the filter hides, is a 404, `unknown_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["body", "previous"]`, and for the run of the route itself `["path", "run_id"]`. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). A body of the wrong shape is refused by FastAPI with pydantic's types, a graph record in it too, such as `extra_forbidden` at `["body", "graph", "nodes", "shout", "foo"]`. One that isn't JSON is `json_invalid`, and one that writes a key twice, such as two nodes with one id, is `repeated_key`, both at `["body"]`. So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, at `["body", "previous", ...]`, such as `saved_run_unreadable` for a saved run someone edited.
 
 A refusal's `loc` is the path in the JSON you sent, with `body` in front as FastAPI writes it: `["body", "graph", "nodes", "shout", "inputs", "mark"]`, `["body", "inputs", "text"]`, or `["body", "answers", "approve~cf7f06c9"]`. A run you name by its id may no longer load, such as after a deploy that took out a node its graph has. The place in that run then comes after the id: `["path", "run_id", "nodes", "shout"]`, or `["body", "previous", "nodes", "shout"]`. The problems `POST /compile` answers with are the graph's own, so their `loc` is the path in the record, with no `body`.
 
@@ -393,13 +421,16 @@ Every method that changes a run also goes on with it: `create` and `again` store
 
 To write a run in a database transaction of your own, use [`worker.writes`](runs-in-your-database.md#one-table-the-hosts-writes-in-its-own-transaction), which only works the write out: apply it, commit, and then go on with the run. A process that never serves, such as a script that only queues runs, stores them the same way: `await store.create(worker.writes.create(...))`. The next sweep of any serving worker starts a run stored so, within a third of the `lease` (10 seconds by default).
 
-The worker refuses a call with conductor's `InvalidCallError`. `RefusalRoute`, the route class of the router's own routes, answers it on your routes the same way, as [When a call is refused](#when-a-call-is-refused) says, so the route above has no `try`. An `HTTPException` of your own, such as the 404 for a name with no saved graph, passes through as you wrote it: its `detail` is your text, not a list of problems. An `InvalidCallError` is also pydantic's `ValidationError`, so a route that catches pydantic's errors itself catches `InvalidCallError` first. A route that runs a graph itself and reads `run.outputs` gets conductor's `RunError` when a node fails. That is no refusal, so it is a 500, and the client sees nothing of the node's exception. The run this route starts is read, answered and followed through the router's routes.
+The worker refuses a call with conductor's `InvalidCallError`. `RefusalRoute`, the route class of the router's own routes, answers it on your routes the same way, as [When a call is refused](#when-a-call-is-refused) says, so the route above has no `try`. It reads a JSON body as the router does too, and declares the 422 on your OpenAPI page. So a route of yours may take a graph as a parameter, `record: GraphRecord`, and a key written twice in it is refused. A route that calls `await request.json()` itself gets the same: a body it can't read is the 422, not an error to catch. An `HTTPException` of your own, such as the 404 for a name with no saved graph, passes through as you wrote it: its `detail` is your text, not a list of problems. An `InvalidCallError` is also pydantic's `ValidationError`, so a route that catches pydantic's errors itself catches `InvalidCallError` first. A route that runs a graph itself and reads `run.outputs` gets conductor's `RunError` when a node fails. That is no refusal, so it is a 500, and the client sees nothing of the node's exception. The run this route starts is read, answered and followed through the router's routes.
 
-Every worker method that acts on a run takes the run's id, and returns the run as it is after the call. Each of them takes your run filter as `allows=`, as the router passes it, and turns away a run the request may not see. So do `create` and `estimate`, which test it on a `previous` run, if you give one. With no logins, pass `allows=lambda metadata: True`. Following a run's events takes two steps: awaiting `worker.events(...)` checks the run, so a run that isn't there is refused before you start, and then you iterate what it gives:
+Every worker method that acts on a run takes the run's id, and returns the run as it is after the call. Each of them takes your run filter as `allows=`, as the router passes it, and turns away a run the request may not see. So do `create` and `estimate`, which test it on a `previous` run, if you give one. With no logins, pass `allows=lambda metadata: True`. Following a run's events takes two steps: awaiting `worker.events(...)` checks the run, so a run that isn't there is refused before you start, and then you iterate what it gives. It gives `None` when you have the last event of a run that ended for good, which the router answers with a 204:
 
 ```python
-async def print_events(run_id: str) -> None:
-    async for number, body in await worker.events(run_id, allows=lambda metadata: True):
+async def print_events(run_id: str, after: int = -1) -> None:
+    events = await worker.events(run_id, after, allows=lambda metadata: True)
+    if events is None:
+        return  # no more events will come
+    async for number, body in events:
         print(number, body)
 ```
 
