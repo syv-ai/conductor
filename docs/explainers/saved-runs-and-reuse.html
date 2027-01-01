@@ -697,7 +697,7 @@ try:
     Run.from_json(json.dumps(data), graph)
 except InvalidCallError as e:
     print(e.problems[0].type, e.problems[0].ctx)</pre>
-      <p class="out">saved_run_unreadable {'where': 'outcomes.shout', 'reason': 'its lists have 4 entries, but the saved series give the node 3 calls', 'errors': [{'type': 'saved_lists_disagree', 'loc': [], 'msg': 'its lists have 4 entries, but the saved series give the node 3 calls'}]}</p>
+      <p class="out">saved_run_unreadable {'where': 'outcomes.shout', 'reason': 'its lists have 4 entries, but the saved series give the node 3 calls', 'errors': [{'type': 'saved_lists_disagree', 'loc': [], 'msg': 'its lists have 4 entries, but the saved series give the node 3 calls', 'ctx': {'fault': 'its lists have 4 entries, but the saved series give the node 3 calls'}}]}</p>
     </div>
   </div>
 

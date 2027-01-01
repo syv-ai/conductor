@@ -563,7 +563,8 @@ def default_invalid(
     An editor shows the default, and a saved graph stores it, both as JSON. ``ctx.reason`` and ``ctx.errors`` say what
     the type refused, as they do for ``invalid_value``.
 
-    To fix it, give a default of the input's type that can be written as JSON.
+    To fix it, give a default of the input's type that can be written as JSON. A ``Param`` is no default: its limits and
+    its title go in the hint, as in ``n: Annotated[int, Param(ge=0)] = 1``.
 
     Args:
         default: The default, as Python writes it.
@@ -620,11 +621,11 @@ def default_skipped_on_input() -> str:
 def duplicate_node_id(*, id: str, first: str, second: str) -> str:
     """Two nodes added to one registry have the same id.
 
-    To fix it, give the new node an id of its own. Or, to swap a node the registry already has for another, use
-    ``registry.replace(newer)``.
+    To fix it, give the new node an id of its own. If it is a newer version of the other, write ``replaces=`` with the
+    older one on it, and add only the newer. The older versions are plain ``@node`` definitions that are never added:
+    the newest brings them along, so graphs saved with them still run.
 
-    For a node with several versions, only the newest is added to the registry, with ``replaces=``. The older versions
-    are plain ``@node`` definitions that are never added.
+    To swap a node the registry already has for another, use ``registry.replace(newer)``.
 
     Args:
         id: The id.
@@ -640,7 +641,7 @@ def duplicate_node_id(*, id: str, first: str, second: str) -> str:
         twice.add(upper)
         declaration_refused(lambda: twice.node("upper", title="Uppercase", description="Turns a text into capital letters.")(upper_again))
     """
-    return f"two nodes have the id '{id}': {first} and {second}. Give one of them another id, or swap the old one for the new one with registry.replace(...)."
+    return f"two nodes have the id '{id}': {first} and {second}. Add a newer version alone, with replaces= naming the older one. Swap one node for another with registry.replace(...). Give any other node an id of its own."
 
 
 @DECLARATION_PROBLEMS.problem
@@ -800,10 +801,12 @@ def input_without_type() -> str:
 def invalid_declaration_argument(
     *, declared_with: str, reason: str, errors: list[dict[str, Any]]
 ) -> str:
-    """``@node``, ``subgraph``, ``NodeRegistry``, ``registry.with_titles``, ``@host_type`` or ``Param`` is given an argument
-    it can't take, such as ``tags="text"``, ``version=True``, an id with a ``.``, a blank title or a dataclass that
+    """``@node``, ``subgraph``, ``NodeRegistry`` or a method of it, ``@host_type`` or ``Param`` is given an argument it
+    can't take, such as ``tags="text"``, ``version=True``, an id with a ``.``, a blank title or a dataclass that
     isn't frozen.
 
+    ``registry.add`` and ``registry.replace`` take nodes, and ``registry.add_subregistry`` a ``NodeRegistry``.
+    ``@node(...)`` goes above a function or a method, never above a node that is made already.
 
     Each argument is held to its annotation, strictly: text is a ``str``, ``version`` a whole number of 1 or more and
     never ``True``, ``tags`` a list or tuple of text and never one text, ``asks`` a ``bool``, and ``policy``,
@@ -828,7 +831,7 @@ def invalid_declaration_argument(
 
     ``ctx.errors`` has every fault of the arguments, and ``ctx.reason``, which the message quotes, names each after
     its argument, so one run finds them all. Each fault has pydantic's code, one of the codes above, or ``not_a_node``
-    for a ``replaces=`` that isn't a node definition, and its ``loc``: the argument, then where in it, such as
+    for a node that isn't one, such as a function with no ``@node`` above it, and its ``loc``: the argument, then where in it, such as
     ``["tags", 1]``. A key of ``extra`` that isn't text is not quoted, at any depth: the ``loc`` stops at
     ``"[key]"``, and a fault in the value under it is left out. ``JsonValue``'s own labels, ``dict`` and ``list``, are
     left out of a ``loc``, so it names only keys and indexes. The problem's own ``loc`` is the node's id, and ``()``
@@ -838,7 +841,7 @@ def invalid_declaration_argument(
     To fix it, give each argument the type the signature says, or as its fault says.
 
     Args:
-        declared_with: ``@node``, ``subgraph``, ``NodeRegistry``, ``registry.with_titles``, ``@host_type`` or ``Param``.
+        declared_with: What was given the argument, such as ``@node``, ``registry.add`` or ``Param``.
         reason: Every fault, each after the argument it is in, with ``; `` between them.
         errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
 

@@ -197,6 +197,13 @@ class Param:
         if isinstance(self.choices, list):
             object.__setattr__(self, "choices", tuple(self.choices))
 
+    def __repr__(self) -> str:
+        """Shows the ``Param`` as it is written, with only the fields it sets, like ``Param(ge=0)``."""
+        given = ((field.name, getattr(self, field.name)) for field in dataclasses.fields(self))
+        return (
+            f"Param({', '.join(f'{name}={value!r}' for name, value in given if value is not None)})"
+        )
+
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Param) and self._compared == other._compared
 
