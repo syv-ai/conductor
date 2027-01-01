@@ -7,7 +7,7 @@ description: Writes a conductor graph record (GraphRecord, make_graph), compiles
 
 A graph is data, a `GraphRecord`. It lists the graph's nodes by id. Each node names the node definition it uses, and says what each of its inputs gets. The record also names the graph's outputs.
 
-`Graph.compile` checks a record against a registry and gives you a `Graph`, which says what is wrong with it. `graph.run` runs it.
+`Graph.compile` checks a record against a registry and gives you a `Graph`, which says what is wrong with it. `graph.run_sync` runs it, and `await graph.run` on an event loop. `run.resume` and `run.again` are awaited too, each with a `_sync` twin for plain code.
 
 To declare a node, use the **conductor-add-node** skill. The installed library is the authority on every rule: `python -m conductor.about record` (or `compiling`, `one-or-many`, `running`, `events`, `errors`).
 
@@ -53,7 +53,7 @@ if not graph.is_runnable:
     raise ValueError([(p.type, p.loc, p.msg) for p in graph.problems])
 assert list(graph.inputs) == ["text"]                  # the graph inputs the record declares
 
-run = graph.run({"text": "red,green"})
+run = graph.run_sync({"text": "red,green"})
 assert run.outputs == {"result": "RED + GREEN"}       # the graph outputs, by name
 results = run.results                                  # {node_id: {output: value}}; a node run per item gives a list, and one inside a subgraph is "round/notes"
 assert results["loud"]["result"] == ["RED", "GREEN"]   # ran once per word
@@ -138,15 +138,15 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 |---|---|
 | One value for two inputs | name one graph input on both, `{"graph_input": "text"}`. In `make_graph`, `inputs={"text": ["a.text", "b.text"]}`. It has the type of the one that takes the least, and each reads the value by its own type: `int` beside `float` or `T` is an `int`, while `int` and `str` are `graph_input_used_two_ways`. A `Series[str]` beside a `str` is the `Series`, and the node with the `str` runs once per item |
 | Events as they happen | `async for event in graph.stream(inputs): ...`, or `run.stream()` for a run you have |
-| To answer a node that asked | `run = run.with_answers(run.waiting[0], answer)`, or `run.with_answers({waiting.id: answer, ...})` for several, then `run.resume()` |
-| To refuse to answer it | `run = run.with_decline(run.waiting[0], reason="...")`: the run is `declined` with `answer_declined`, and has ended for good; `run.again()` starts a new run that asks again |
-| A service or the caller inside a node | `graph.run(context=HostContext(caller=caller))`, with the class named on the registry: `NodeRegistry(context_type=HostContext)` |
-| One node run, as in an editor | `run = run.again(changed, up_to=["answer"])`: calls `answer` and the nodes it needs, never another; `run.resume()` calls the rest. `forget=["answer"]` calls it again though nothing changed, and `forget=["round/notes"]` one node inside a subgraph. Also on `graph.run`, and `up_to=` on `run.resume` and `run.stream`. The rest of the graph may have problems or an input missing. `graph.inputs_up_to(["answer"])` is the part of `graph.inputs` such a run takes: the fields to show first. To stream it: `graph.stream(inputs, up_to=["answer"])` |
-| A limit on a run | `run.resume(timeout=60)`; `run.resume(cancel=threading.Event())`, or the same on `graph.run` and `run.stream`, which ends the run for good, as `run.with_cancel(reason=None)` ends a waiting one; `run.stream(hand_back=threading.Event())` to stop and go on later, here or in another process; `graph.run(max_items=1000)`, and `run.with_max_items(n)` to change it; `check_limits(timeout=..., checkpoint_every=...)` checks limits from settings at startup |
+| To answer a node that asked | `run = run.with_answers(run.waiting[0], answer)`, or `run.with_answers({waiting.id: answer, ...})` for several, then `run.resume_sync()` |
+| To refuse to answer it | `run = run.with_decline(run.waiting[0], reason="...")`: the run is `declined` with `answer_declined`, and has ended for good; `run.again_sync()` starts a new run that asks again |
+| A service or the caller inside a node | `graph.run_sync(context=HostContext(caller=caller))`, with the class named on the registry: `NodeRegistry(context_type=HostContext)` |
+| One node run, as in an editor | `run = run.again_sync(changed, up_to=["answer"])`: calls `answer` and the nodes it needs, never another; `run.resume_sync()` calls the rest. `forget=["answer"]` calls it again though nothing changed, and `forget=["round/notes"]` one node inside a subgraph. Also on `graph.run`, and `up_to=` on `run.resume` and `run.stream`. The rest of the graph may have problems or an input missing. `graph.inputs_up_to(["answer"])` is the part of `graph.inputs` such a run takes: the fields to show first. To stream it: `graph.stream(inputs, up_to=["answer"])` |
+| A limit on a run | `run.resume_sync(timeout=60)`; `run.resume_sync(cancel=threading.Event())`, or the same on `graph.run` and `run.stream`, which ends the run for good, as `run.with_cancel(reason=None)` ends a waiting one; `run.stream(hand_back=threading.Event())` to stop and go on later, here or in another process; `graph.run_sync(max_items=1000)`, and `run.with_max_items(n)` to change it; `check_limits(timeout=..., checkpoint_every=...)` checks limits from settings at startup |
 | To save | `graph.record.model_dump_json()`, the record as a `GraphRecord`. A run: `run.to_json()`, and `Run.from_json(saved, graph)` to read it back. `graph.fingerprint` tells whether two records do the same, whatever their labels; it stays the same within a major version. Without a compiled graph, or for an approval, hash the JSON of `record.without_labels()` with sorted keys |
 | One JSON schema of a graph's inputs, as a model's tool or an HTTP body needs | `graph.schemas.inputs_schema()`, and `graph.schemas.outputs_schema()` for what `run.outputs_to_json()` writes. Don't put the `json_schema` of each input in one yourself: a `$ref` in it then leads nowhere |
 | How big a graph is, before it runs | `graph.node_count`: its function nodes, with those inside its subgraphs. A small record can come to a huge graph, and conductor sets no limit, so a host that takes graphs from people sets its own |
-| A node that runs another graph, as an agent runs its tools | compile the graph once, outside the node, and in its function `graph.run(inputs, context=ctx, cancel=ctx.cancel)`; offer only a graph whose `asks` is false. See "A node that runs graphs" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md) |
+| A node that runs another graph, as an agent runs its tools | compile the graph once, outside the node, and in its function `graph.run_sync(inputs, context=ctx, cancel=ctx.cancel)`, or `await graph.run(...)` in an `async def`; offer only a graph whose `asks` is false. See "A node that runs graphs" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md) |
 | What an editor draws from | `graph.describe()`, whose nodes carry the `deprecated` text of the version they name, and `registry.describe()` for the palette, with each category's title in `categories` |
 | Who may read a document, or another value of yours | the node that opens it checks, with the run's context saying who asks (`Context[...]`), and `Policy(reuse_when_inputs_match=False)`, since reuse doesn't look at the context. A node whose own function calls that node, or runs a graph with it, needs the same policy. A walk over the graph can't find every way a value reaches a node ([Who may read what](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md#who-may-read-what)) |
 | Your own values in a stored graph, to tell the person who edits early | `for loc, document in graph.values_of(Document): ...`: the values of the class the graph sets, in constants, inputs' defaults and subgraphs, each at its place (a constant's is the loc a problem with it names); `inputs=` adds a caller's. It misses a value kept as plain JSON on an input that takes any value, which `graph.values_of(object)` yields, one inside a table, one a node makes as it runs, and one on a node that didn't compile |
@@ -159,14 +159,15 @@ A list or a table is one value. So a list given as a graph input or a constant, 
 | Mistake | Fix |
 |---|---|
 | `try` around `Graph.compile` | it raises only for what isn't a graph record: text that isn't JSON, or a wrong shape (`InvalidCallError`, `invalid_record`). Catch that where the record comes from outside. Every other fault is in `problems`; read `is_runnable` |
-| Rebuilding the record to change a value per run | pass it with `graph.run(inputs)`, or use a graph input with a `default` the caller may change |
+| Rebuilding the record to change a value per run | pass it with `graph.run_sync(inputs)`, or use a graph input with a `default` the caller may change |
 | A loop node, or a `for` around `run` | wire a `Series` output to the node. The engine runs it once per item |
 | A table wired to an input of one value (`type_mismatch_whole_table_or_list`) | put a node between them that returns the table's rows as a `Series`, such as `series-split`, and wire its result or one field of it. To join two tables on a key, wire both whole into one node |
 | One value wired to a `Series` or `Table` input (`type_mismatch_series_given_one_value`) | if the node takes one value per call, declare the input as one `T`. If it should get every item of a loop, collect them first in a node outside the loop, such as `series-collect`, and wire its result in |
 | A `Series` wired to a `list[T]` input (`type_mismatch_series_into_list`) | declare the input `Series[T]`, which takes every item as one list |
 | Items of two Series at one node (`series_not_nested`) | put one inside the other: wire the first into the node that makes the second. Or give one of them whole to a `Series` input |
 | `except` around `run` for a pause, an error or a timeout | these are statuses. Read `run.status`, `run.cause` for why it ended early (reading `run.outputs` of a run that isn't complete raises `RunError`, from the node's traceback), and `run.failed_calls` for the calls a node's `Policy(on_failure="skip")` left out |
-| `graph.run` in a server's event loop | use `async for event in graph.stream(inputs)`. The nodes are called on threads of the stream's own |
+| `graph.run_sync` in a server's event loop | it holds up the loop. Write `await graph.run(...)`, or `async for event in graph.stream(inputs)` to follow it. `async def` nodes are called on that loop, and the others on threads |
+| `graph.run(inputs).outputs` (`AttributeError`) | `graph.run` is awaited: `(await graph.run(inputs)).outputs`, or `graph.run_sync(inputs).outputs` in plain code |
 
 ## Debugging
 

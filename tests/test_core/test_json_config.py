@@ -27,9 +27,9 @@ def test_a_host_model_built_from_json_config_is_taken_and_reads_bytes_as_base64(
 
     graph = Graph.compile(make_graph(attachment_size), registry_of(attachment_size))
     assert graph.problems == []
-    run = graph.run({"file": {"data": b"hello"}})
+    run = graph.run_sync({"file": {"data": b"hello"}})
     assert run.outputs["result"] == 5
-    assert graph.run({"file": {"data": "aGVsbG8="}}).outputs["result"] == 5
+    assert graph.run_sync({"file": {"data": "aGVsbG8="}}).outputs["result"] == 5
 
 
 def test_json_config_can_not_be_changed():
@@ -58,4 +58,4 @@ def test_a_typed_dict_built_with_json_config_is_taken_and_reads_bytes_as_base64(
 
     graph = Graph.compile(make_graph(attachment_size), registry_of(attachment_size))
     assert graph.problems == []
-    assert graph.run({"file": {"data": "__4="}}).outputs["result"] == 2
+    assert graph.run_sync({"file": {"data": "__4="}}).outputs["result"] == 2

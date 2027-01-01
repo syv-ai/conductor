@@ -10,6 +10,7 @@ and ``--warn-unused-ignores`` makes mypy fail.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from threading import Event
 
@@ -74,7 +75,7 @@ def with_a_typed_model(store: RunStore, registry: NodeRegistry[AppContext]) -> F
         store,
         metadata_type=Member,
         nodes_for=lambda member: registry,
-        context=lambda run_id, member, stop: AppContext(team=member.team, stop=stop),
+        context=lambda run_id, member, stop: nullcontext(AppContext(team=member.team, stop=stop)),
     )
     app = FastAPI()
     app.include_router(run_router(worker, metadata=run_metadata, run_filter=team_runs))
@@ -86,11 +87,11 @@ def mistakes(store: RunStore, registry: NodeRegistry[AppContext]) -> None:
         store,
         metadata_type=Member,
         nodes_for=lambda member: registry,
-        context=lambda run_id, member, stop: Other(),
+        context=lambda run_id, member, stop: nullcontext(Other()),
     )
     Worker(
         store,
         metadata_type=Member,
         nodes_for=lambda member: registry,
-        context=lambda run_id, member, stop: AppContext(team=member.tenant, stop=stop),  # type: ignore[attr-defined]
+        context=lambda run_id, member, stop: nullcontext(AppContext(team=member.tenant, stop=stop)),  # type: ignore[attr-defined]
     )

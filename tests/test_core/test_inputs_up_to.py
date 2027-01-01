@@ -119,7 +119,7 @@ def test_an_input_with_a_default_is_there_and_need_not_be_given() -> None:
 
     fields = graph.inputs_up_to(["a"])
     assert {name: port.required for name, port in fields.items()} == {"text": True, "mark": False}
-    assert graph.run({"text": "x"}, up_to=["a"]).results["a"] == {"result": "x!"}
+    assert graph.run_sync({"text": "x"}, up_to=["a"]).results["a"] == {"result": "x!"}
 
 
 def test_the_order_and_the_descriptions_are_those_of_inputs() -> None:
@@ -208,7 +208,7 @@ def test_a_problem_elsewhere_changes_nothing() -> None:
 
     assert not graph.is_runnable
     assert _names(graph, "a") == ["text"]
-    assert graph.run({"text": "x"}, up_to=["a"]).results["a"] == {"result": "x"}
+    assert graph.run_sync({"text": "x"}, up_to=["a"]).results["a"] == {"result": "x"}
 
 
 def test_a_node_that_cant_be_called_takes_what_its_record_names_and_those_it_reads_take() -> None:

@@ -226,7 +226,7 @@ def _graph_input(hint: Any, good: Any, bad: Any) -> list[Problem]:
     def take(x: hint) -> str:  # type: ignore[valid-type]
         return "ok"
 
-    return _refused(lambda: Graph.compile(make_graph(take), registry_of(take)).run({"x": bad}))
+    return _refused(lambda: Graph.compile(make_graph(take), registry_of(take)).run_sync({"x": bad}))
 
 
 def _constant(hint: Any, good: Any, bad: Any) -> list[Problem]:
@@ -256,7 +256,7 @@ def _edge(hint: Any, good: Any, bad: Any) -> list[Problem]:
         },
         "outputs": {"result": {"node": "b", "output": "result"}},
     }
-    return [Graph.compile(record, registry_of(give, take)).run().cause]
+    return [Graph.compile(record, registry_of(give, take)).run_sync().cause]
 
 
 def _giving(definition: Any) -> list[Problem]:
@@ -265,7 +265,7 @@ def _giving(definition: Any) -> list[Problem]:
             {"nodes": {"g": {"node": definition.id}}},
             registry_of(definition),
         )
-        .run()
+        .run_sync()
         .cause
     ]
 
@@ -298,7 +298,7 @@ def _answer(hint: Any, good: Any, bad: Any) -> list[Problem]:
             definition := node("ask", title="Ask", description="For a test.", asks=True)(ask)
         ),
         registry_of(definition),
-    ).run({"text": "a"})
+    ).run_sync({"text": "a"})
     return _refused(lambda: run.with_answers(run.waiting[0], bad))
 
 
@@ -314,7 +314,9 @@ def _saved_output(hint: Any, good: Any, bad: Any) -> list[Problem]:
         },
         registry_of(definition),
     )
-    saved = graph.run().to_json().replace(f'"result":[{_json(good)}]', f'"result":[{_json(bad)}]')
+    saved = (
+        graph.run_sync().to_json().replace(f'"result":[{_json(good)}]', f'"result":[{_json(bad)}]')
+    )
     assert _json(bad) in saved
     return _refused(lambda: Run.from_json(saved, graph))
 
@@ -325,7 +327,7 @@ def _saved_input(hint: Any, good: Any, bad: Any) -> list[Problem]:
         return "ok"
 
     graph = Graph.compile(make_graph(take), registry_of(take))
-    saved = graph.run({"x": good}).to_json().replace(f'"x":{_json(good)}', f'"x":{_json(bad)}')
+    saved = graph.run_sync({"x": good}).to_json().replace(f'"x":{_json(good)}', f'"x":{_json(bad)}')
     assert _json(bad) in saved
     return _refused(lambda: Run.from_json(saved, graph))
 
@@ -458,9 +460,9 @@ def test_an_error_of_conductors_keeps_its_words_and_its_problem_holds_plain_text
         return bad
 
     registry = registry_of(take, make, give)
-    returned = Graph.compile(make_graph(make), registry).run().cause
-    on_an_edge = Graph.compile(make_graph(give, take), registry).run().cause
-    given = _refused(lambda: Graph.compile(make_graph(take), registry).run({"x": bad}))
+    returned = Graph.compile(make_graph(make), registry).run_sync().cause
+    on_an_edge = Graph.compile(make_graph(give, take), registry).run_sync().cause
+    given = _refused(lambda: Graph.compile(make_graph(take), registry).run_sync({"x": bad}))
 
     assert code in [error["type"] for problem in given for error in problem.ctx["errors"]]
     # a node may return a number that isn't finite, or a set for Any, where a caller may not give one
@@ -475,7 +477,7 @@ def test_a_problem_that_names_two_branches_holds_plain_text():
     def route() -> _Ways:
         return _Ways(keep="a", drop="b")
 
-    cause = Graph.compile(make_graph(route), registry_of(route)).run().cause
+    cause = Graph.compile(make_graph(route), registry_of(route)).run_sync().cause
 
     assert cause is not None
     assert cause.ctx["output"] == "drop"
@@ -509,7 +511,7 @@ def test_a_check_of_a_frames_column_of_another_type_is_not_quoted():
         return "ok"
 
     graph = Graph.compile(make_graph(take), registry_of(take))
-    (problem,) = _refused(lambda: graph.run({"x": pl.DataFrame({"day": [SECRET]})}))
+    (problem,) = _refused(lambda: graph.run_sync({"x": pl.DataFrame({"day": [SECRET]})}))
 
     assert SECRET not in problem.model_dump_json()
     assert "the column is String" in problem.msg

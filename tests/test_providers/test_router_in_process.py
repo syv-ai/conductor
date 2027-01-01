@@ -11,7 +11,7 @@ import dataclasses
 import json
 import threading
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from typing import Annotated, Any
 
 import pytest
@@ -279,7 +279,7 @@ async def test_a_typed_metadata_model_is_what_nodes_for_and_context_get_on_every
         store,
         metadata_type=_Member,
         nodes_for=nodes_of,
-        context=lambda run_id, member, stop: member,
+        context=lambda run_id, member, stop: nullcontext(member),
     )
     async with worker.serving():  # takes over the run a dead worker left
         assert (await store.ended("left")).outputs == {"result": "bo"}
@@ -862,7 +862,7 @@ async def test_what_a_run_cant_give_in_a_hosts_own_route_is_a_500_and_a_wrong_in
 
     @routes.post("/double")
     async def run_double(inputs: dict[str, Any]) -> Any:
-        return json.loads(graph.run(inputs).outputs_to_json())
+        return json.loads(graph.run_sync(inputs).outputs_to_json())
 
     app = FastAPI()
     app.include_router(routes)

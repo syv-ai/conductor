@@ -139,7 +139,7 @@ class NodeEmitted[E](_NodeEvent):
 
     An emitted value counts only while its call is open, in a stream. So a call's events come after its node's
     ``NodeStart``, and before that call's ``NodeRetry``, ``NodeFailed``, ``NodeWaiting`` or ``NodeComplete``. Outside
-    a stream, as in ``run.resume()`` or a test that calls the node itself, ``emit`` drops the value. The rules are
+    a stream, as in ``run.resume_sync()`` or a test that calls the node itself, ``emit`` drops the value. The rules are
     in the reference: ``python -m conductor.about events``.
 
     In a stream, ``event`` is the value the node emitted. It is written as the registry's ``event_type`` says, with
@@ -368,7 +368,7 @@ class RunCheckpoint(_EventWithRun):
     is taken once the host asks for the event after it, so a host that saves it in its loop holds the next one back
     until the save is done. The seconds count from then, so a slow save gives fewer copies.
 
-    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on pool threads.
+    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running.
     Those are the calls of a node whose ``Policy`` sets a ``concurrency`` above 1 or an ``attempt_timeout``. The run
     may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes before
     those calls are back. If the process dies while it waits for them, the host has everything but them. During a call
@@ -376,7 +376,7 @@ class RunCheckpoint(_EventWithRun):
     Once the run has stopped, every copy is made, whether or not the last one was taken.
 
     The second case is ``stream(hand_back=event)``, once ``event`` is set. The stream makes no more calls, waits
-    for the calls on threads, and ends with a ``RunCheckpoint`` instead of ``RunEnd``. The run hasn't ended. Its
+    for the calls going on, and ends with a ``RunCheckpoint`` instead of ``RunEnd``. The run hasn't ended. Its
     copy has the outcomes of those calls, and another process can go on with it.
 
     Its JSON is just ``{"type": "run_checkpoint"}``. The copy is for the host, not for a web page.

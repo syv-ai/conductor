@@ -39,7 +39,7 @@ def run_not_complete(*loc: str | int, status: str) -> str:
         status: The run's status: ``ready``, ``waiting`` or ``running``.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
         unreadable(lambda: waiting.outputs)
     """
     return f"The run is {status}, so it has no outputs yet. run.results has the outputs so far."
@@ -77,7 +77,7 @@ def run_unwritable(*loc: str | int, where: str) -> str:
             return text + "\\ud83d"
 
 
-        unwritable = Graph.compile(make_graph(cut_emoji), registry).run({"text": "a"})
+        unwritable = Graph.compile(make_graph(cut_emoji), registry).run_sync({"text": "a"})
         unreadable(lambda: unwritable.to_json())
     """
     return (
@@ -105,7 +105,7 @@ def run_unwritable_message(*loc: str | int) -> str:
             raise Ask(f"Keep {text}\\ud83d?")
 
 
-        half = Graph.compile(make_graph(half_asked), registry).run({"text": "a"})
+        half = Graph.compile(make_graph(half_asked), registry).run_sync({"text": "a"})
         unreadable(lambda: half.to_json())
     """
     return (

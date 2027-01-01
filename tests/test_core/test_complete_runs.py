@@ -286,7 +286,7 @@ def _ran(
     registry = _registry(threaded)
     graph = Graph.compile(_record(nodes, edges, registry, inputs), registry)
     assert not graph.problems, graph.problems
-    return graph.run(dict.fromkeys(graph.inputs, text))
+    return graph.run_sync(dict.fromkeys(graph.inputs, text))
 
 
 CASES = [
@@ -311,7 +311,7 @@ def test_resuming_a_complete_run_calls_nothing_and_changes_nothing(
 ) -> None:
     run = _run(name, threaded)
     CALLS.clear()
-    further = run.resume()
+    further = run.resume_sync()
     assert CALLS == {} and further.status == "complete"
     assert (further.to_json(), further.results) == (run.to_json(), run.results)
 

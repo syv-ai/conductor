@@ -130,7 +130,7 @@ def ran(
     CALLS.clear()
     graph = Graph.compile(record, reg)
     assert graph.problems == [], graph.problems
-    return graph.run(inputs, max_items=max_items)
+    return graph.run_sync(inputs, max_items=max_items)
 
 
 FILES = [f"k{i}" for i in range(11)]
@@ -203,7 +203,7 @@ def test_a_compiled_graph_stays_the_same_graph_however_many_files_a_run_is_given
     graph = Graph.compile(PER, registry)
     fingerprint = graph.fingerprint
     for files in ([], ["a"], ["a", "b"]):
-        run = graph.run(json.loads(json.dumps({"files": files})))
+        run = graph.run_sync(json.loads(json.dumps({"files": files})))
         assert run.graph is graph and run.outputs == {
             "result": [f"rev({f.upper()})" for f in files]
         }
@@ -282,13 +282,13 @@ def test_a_list_given_or_set_as_a_constant_at_an_input_of_one_value_is_refused_a
         record_of(("r", "review"), inputs={"text": "r.text"}, outputs={"result": "r.result"}),
         registry,
     )
-    assert _refused(lambda: graph.run({"text": ["a", "b"]})) == [
+    assert _refused(lambda: graph.run_sync({"text": ["a", "b"]})) == [
         ("invalid_input_list_for_one_value", ("inputs", "text"))
     ]
-    assert _refused(lambda: graph.run({"text": ["a"]})) == [
+    assert _refused(lambda: graph.run_sync({"text": ["a"]})) == [
         ("invalid_input_list_for_one_value", ("inputs", "text"))
     ]
-    assert graph.run({"text": "a"}).outputs == {"result": "rev(a)"}
+    assert graph.run_sync({"text": "a"}).outputs == {"result": "rev(a)"}
 
     with_constant = Graph.compile(
         record_of(
@@ -315,8 +315,8 @@ def test_an_input_whose_type_takes_a_list_takes_it_as_one_value_and_a_series_inp
         record_of(("o", "overall"), inputs={"texts": "o.texts"}, outputs={"result": "o.result"}),
         registry,
     )
-    assert overall_alone.run({"texts": ["one"]}).outputs == {"result": "overall(1)"}
-    assert _refused(lambda: overall_alone.run({"texts": "one"})) == [
+    assert overall_alone.run_sync({"texts": ["one"]}).outputs == {"result": "overall(1)"}
+    assert _refused(lambda: overall_alone.run_sync({"texts": "one"})) == [
         ("invalid_input", ("inputs", "texts"))
     ]
 
@@ -332,11 +332,11 @@ def test_a_run_waiting_per_item_is_read_back_onto_the_same_items():
         ),
         registry,
     )
-    run = graph.run({"text": "a,b"})
+    run = graph.run_sync({"text": "a,b"})
     assert [w.loc[1:] for w in run.waiting] == [(0,), (1,)]
     saved = Run.from_json(run.to_json(), graph)
     assert saved.graph is graph and saved.graph.describe().nodes["q"].per_item_of == "s.result"
-    done = saved.with_answers({w.id: w.loc[1:] == (1,) for w in saved.waiting}).resume()
+    done = saved.with_answers({w.id: w.loc[1:] == (1,) for w in saved.waiting}).resume_sync()
     assert done.outputs == {"result": [False, True]}
 
 

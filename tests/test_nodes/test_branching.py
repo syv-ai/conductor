@@ -108,7 +108,7 @@ def _compare(value: Any, relation: str, other: Any = None, *, ignore_case: bool 
     }
     graph = Graph.compile(record, REGISTRY)
     assert graph.problems == []
-    return graph.run()
+    return graph.run_sync()
 
 
 def _holds(value: Any, relation: str, other: Any = None, *, ignore_case: bool = False) -> bool:
@@ -261,7 +261,7 @@ def test_is_empty_ignores_other_and_counts_a_table_with_no_rows_as_empty() -> No
         "outputs": {"result": {"node": "compare", "output": "result"}},
     }
 
-    assert Graph.compile(record, REGISTRY).run().outputs == {"result": True}
+    assert Graph.compile(record, REGISTRY).run_sync().outputs == {"result": True}
     assert _holds("x", "is_empty", "anything") is False
 
 
@@ -421,7 +421,7 @@ def test_other_takes_the_type_wired_to_value() -> None:
         "other": "int",
         "ignore_case": "bool",
     }
-    assert graph.run().outputs == {"result": True}
+    assert graph.run_sync().outputs == {"result": True}
 
 
 def _joined(node_id: str, values: list[bool]) -> bool:
@@ -435,7 +435,7 @@ def _joined(node_id: str, values: list[bool]) -> bool:
         },
         "outputs": {"result": {"node": "join", "output": "result"}},
     }
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
     answer = run.outputs.get("result")
     assert run.status == "complete" and isinstance(answer, bool), run.cause
     return answer
@@ -508,8 +508,8 @@ def test_choose_gives_the_first_value_when_the_switch_is_on_and_the_second_when_
     }
     graph = Graph.compile(record, REGISTRY)
 
-    assert graph.run({"when": True}).outputs == {"result": "High"}
-    assert graph.run({"when": False}).outputs == {"result": "Low"}
+    assert graph.run_sync({"when": True}).outputs == {"result": "High"}
+    assert graph.run_sync({"when": False}).outputs == {"result": "Low"}
 
 
 def test_a_none_is_no_yes_to_an_if_and_a_choose_wired_from_one_answer() -> None:
@@ -539,8 +539,8 @@ def test_a_none_is_no_yes_to_an_if_and_a_choose_wired_from_one_answer() -> None:
     graph = Graph.compile(record, REGISTRY)
 
     assert graph.problems == []
-    assert graph.run({"answer": True}).outputs == {"then": "x", "else": None, "label": "High"}
-    assert graph.run({"answer": None}).outputs == {"then": None, "else": "x", "label": "Low"}
+    assert graph.run_sync({"answer": True}).outputs == {"then": "x", "else": None, "label": "High"}
+    assert graph.run_sync({"answer": None}).outputs == {"then": None, "else": "x", "label": "Low"}
 
 
 def test_choose_is_skipped_when_its_yes_or_no_is_from_a_branch_not_taken() -> None:
@@ -562,7 +562,7 @@ def test_choose_is_skipped_when_its_yes_or_no_is_from_a_branch_not_taken() -> No
         "outputs": {"result": {"node": "choose", "output": "result"}},
     }
 
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
 
     assert run.status == "complete" and run.outputs == {"result": None}
 
@@ -586,7 +586,7 @@ def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
         "outputs": {"result": {"node": "choose", "output": "result"}},
     }
 
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
 
     assert run.status == "complete" and run.outputs == {"result": None}
 
@@ -609,7 +609,7 @@ def test_an_operand_from_a_branch_not_taken_skips_the_comparison() -> None:
         "outputs": {"result": {"node": "compare", "output": "result"}},
     }
 
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
 
     assert run.status == "complete" and run.outputs == {"result": None}
 
@@ -688,7 +688,9 @@ def test_a_comparison_into_a_decision_with_a_fixed_value_per_way_through_choose(
     graph = Graph.compile(IF_ELSE, REGISTRY)
 
     assert graph.problems == []
-    assert graph.run({"invoice": invoice, "title": "Invoice 7"}).outputs == {"result": expected}
+    assert graph.run_sync({"invoice": invoice, "title": "Invoice 7"}).outputs == {
+        "result": expected
+    }
 
 
 def test_two_comparisons_joined_by_all_decide_together() -> None:
@@ -731,8 +733,8 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
     }
     graph = Graph.compile(record, REGISTRY)
 
-    assert graph.run({"text": "inv-7"}).outputs == {"result": "inv-7"}
-    assert graph.run({"text": "rcpt-7"}).outputs == {"result": None}
+    assert graph.run_sync({"text": "inv-7"}).outputs == {"result": "inv-7"}
+    assert graph.run_sync({"text": "rcpt-7"}).outputs == {"result": None}
 
 
 @pytest.mark.parametrize(

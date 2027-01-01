@@ -522,7 +522,7 @@ body { margin: 0; }
   <p class="eyebrow">Conductor &middot; the core, <code>syv-conductor</code> &middot; page 2 of 11</p>
   <h1>A node and <em>its types</em></h1>
   <div class="prose">
-    <p class="lede">A node is a plain Python function under <code>@node</code>. Conductor reads the function's typed signature once, when the decorator runs, and turns its parameters into inputs and its return type into outputs.</p>
+    <p class="lede">A node is a Python function, a <code>def</code> or an <code>async def</code>, under <code>@node</code>. Conductor reads the function's typed signature once, when the decorator runs, and turns its parameters into inputs and its return type into outputs.</p>
   </div>
   <nav class="crumbs" aria-label="Related pages">
     <a href="overview.html">&larr; The overview</a>
@@ -985,7 +985,7 @@ print([(f.name, f.constant_only) for f in sum_of.describe().inputs])
 graph = Graph.compile(make_graph(sum_of, constants={"sum.count": 3},
     defaults={"sum.value_0": 0.0, "sum.value_1": 0.0, "sum.value_2": 0.0}), registry)
 print([i.port.name for i in graph.describe().nodes["sum"].inputs])
-print(graph.run({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
+print(graph.run_sync({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
     </div>
     <div>
       <p class="label">printed &middot; the <code class="int" title="Internal">value_inputs</code> lines, the inputs whose values each hook reads <span class="lvl int">Internal</span></p>
@@ -1076,7 +1076,7 @@ context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run'
       <p class="muted">What each field means is in the reference: <code>python -m conductor.about versions-and-policies</code>, with retries in <code>retries-and-timeouts</code>, reuse in <code>running-again</code> and <code>costs_nothing</code> in <code>running</code>. <a href="running-and-streaming.html#policy">Running and streaming</a> and <a href="saved-runs-and-reuse.html#policy">Saved runs and reuse</a> show them at work.</p>
     </div>
     <div>
-      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on a pool of threads. Any other is called one call at a time on a single thread, retries included: the caller's own in <code>resume()</code>, and a helper thread in <code>stream()</code>.</p>
+      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on a pool of threads. Any other is called one call at a time on a single thread, retries included: the caller's own in <code>resume_sync()</code>, and a helper thread in <code>resume()</code> and <code>stream()</code>. An <code>async def</code> node is called on an event loop, as many calls at a time as a <code>def</code> with the same policy.</p>
       <pre data-lang="py">p = Policy(concurrency=4, retries=2)
 print(p.concurrency, p.retries, p.attempt_timeout)
 for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2}):
@@ -1131,7 +1131,7 @@ def greet(first: str, last: str) -> str:
 print(list(greet.versions), greet.versions[1] is greet_v1, "greet" in registry, len(registry))
 saved = make_graph(greet_v1, constants={"greet.name": "Ida Berg"})
 graph = Graph.compile(saved, registry)
-print(graph.run().outputs)
+print(graph.run_sync().outputs)
 print(graph.describe().nodes["greet"].deprecated)</pre>
     </div>
     <div class="s3-out">
@@ -1171,7 +1171,7 @@ print(step.model_dump(mode="json")["nodes"]["greet"])</pre>
           <p class="muted">The rewrite gets the node's constants as one dict and returns them for the newer version. It pops person, since every key it returns is written.</p>
           <pre data-lang="py">moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])
-print(Graph.compile(moved, registry).run().outputs)</pre>
+print(Graph.compile(moved, registry).run_sync().outputs)</pre>
 <pre class="out">{'node': 'greet', 'version': 3, 'inputs': {'first': {'constant': 'Ida'}, 'last': {'constant': 'Berg'}}}
 {'result': 'Hello Ida Berg'}</pre>
         </div>
@@ -1216,16 +1216,18 @@ print(Graph.compile(moved, registry).run().outputs)</pre>
   <div class="gallery">
     <div class="faults" id="fault-list" role="group" aria-label="Faults"></div>
     <div class="fault-views">
-    <div class="fault-view" id="fault-view" aria-live="polite" data-label="an async def">
+    <div class="fault-view" id="fault-view" aria-live="polite" data-label="an async generator">
       <pre data-lang="py">try:
-    @node("fetch", title="Fetch", description="Fetches a page.")
-    async def fetch(url: str) -&gt; str: ...
+    @node("words", title="Words", description="Splits a text into its words.")
+    async def words(text: str) -&gt; Series[str]:
+        for word in text.split():
+            yield word
 except NodeDeclarationError as error:
     print(error.problems[0].type)
     print(error)</pre>
       <p class="label">raised at import</p>
-      <pre class="out">async_run
-fetch (version 1): a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads.</pre>
+      <pre class="out">async_generator
+words (version 1): a node returns its outputs, and an async generator yields them. Collect the items in a list and return it.</pre>
     </div>
     <div class="fault-view" id="fault-view-1" hidden data-label="an input with no hint">
       <pre data-lang="py">try:
