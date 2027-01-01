@@ -104,7 +104,7 @@ def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
         Its outcome, each output written by its type as the run writes it.
 
     Raises:
-        InvalidCallError: An output can't be written as JSON (``run_unwritable``).
+        RunError: An output can't be written as JSON (``run_unwritable``).
     """
     outputs = from_json(run.outputs_to_json()) if status == "complete" else None
     return RunOutcome(waiting=run.waiting, outputs=outputs, failed_calls=run.failed_calls)

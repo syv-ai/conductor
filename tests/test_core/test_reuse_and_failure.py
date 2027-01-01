@@ -143,8 +143,8 @@ def test_a_foreign_exception_runs_once_and_is_execution_failed_and_quotes_nothin
     (failed,) = [e for e in events if e.type == "node_failed"]
     assert (failed.cause.type, failed.cause.msg, failed.cause.loc, failed.cause.ctx) == (
         "execution_failed",
-        "The node raised KeyError, which isn't retried: only an ExternalError, or a class in"
-        " Policy(retry_on=), is. Its developer can find the details in the conductor log.",
+        "The node raised KeyError. Its developer can find the details in the conductor log. It isn't retried: only an"
+        " ExternalError, or a class in Policy(retry_on=), is.",
         ("n",),
         {"error": "KeyError"},
     )

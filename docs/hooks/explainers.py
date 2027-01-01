@@ -50,6 +50,7 @@ _SECTIONS = {
     "Compiling a graph": "compile",
     "Refused calls": "call",
     "Why a run stopped": "run",
+    "Reading a run": "read",
     "Declaring a node": "declare",
     "": "check",
 }

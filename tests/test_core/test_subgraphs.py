@@ -45,6 +45,7 @@ from conductor import (
     PortDescription,
     Problem,
     Run,
+    RunError,
     Series,
     SubgraphDefinition,
     Table,
@@ -1935,7 +1936,7 @@ def test_results_as_json_refuse_an_inner_value_with_no_json_form_at_its_path():
     run = Graph.compile(make_graph(inside), registry_of(opens, closes, inside)).run({"text": "a"})
 
     assert run.outputs_to_json() == '{"result":"closed"}'
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.results_to_json()
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
         (
