@@ -150,7 +150,8 @@ def test_an_output_of_a_node_switched_off_is_no_graph_output():
 def test_a_graph_output_downstream_of_a_node_switched_off_may_be_skipped():
     off, on = _chain(off=True).outputs["result"], _chain(off=False).outputs["result"]
     assert (on.required, off.required) == (True, False)
-    assert off == on.model_copy(update={"required": False})
+    or_null = {"anyOf": [on.json_schema, {"type": "null"}]}
+    assert off == on.model_copy(update={"required": False, "json_schema": or_null})
 
 
 def test_a_subgraph_output_downstream_of_a_node_switched_off_inside_may_be_skipped():

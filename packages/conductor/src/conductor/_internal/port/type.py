@@ -179,8 +179,8 @@ class Port:
         An input whose type takes ``None`` but has no default is still required. An edge or a constant gives it its
         value.
 
-        The JSON schema is that of the type, narrowed to ``asked`` (``Type.narrowed``) when it is given. So its
-        ``enum`` lists the same choices as ``choices``.
+        The JSON schema is that of the whole value, narrowed to ``asked`` (``Type.narrowed``) when it is given. So the
+        ``enum`` in it lists the same choices as ``choices``, which a ``Series`` has on its items.
 
         A question saved before a deploy keeps the choices it offered, and the port's type may refuse some of them
         now, as when ``-> str`` became ``-> Annotated[str, Param(max_length=3)]``. Only the choices the type takes
@@ -197,13 +197,14 @@ class Port:
             as_asked: Show ``asked`` as they are, though the type refuses some of them now.
         """
         taken = self.taken(asked)
-        value_type = self.type if taken is None else self.type.narrowed(taken)
+        value_type, whole = self.type, self.whole
+        if taken is not None:
+            value_type, whole = value_type.narrowed(taken), whole.narrowed(taken)
         choices = asked if as_asked and asked is not None else value_type.choices
         if choices is not None:
             choices = retitled_choices(
                 choices, self.titles.get("choices", {}), self.type.choices or ()
             )
-        json_schema = value_type.json_schema
         branch = self.is_branch
         default: JsonValue | MISSING
         if self.default is not REQUIRED:
@@ -226,7 +227,7 @@ class Port:
             is_series=self.is_series,
             type=self.type.id,
             type_variables=[variable.__name__ for variable in self.whole.variables],
-            json_schema=json_schema,
+            json_schema=whole.json_schema,
             required=default is MISSING and not branch,
             default=default,
             choices=choices,

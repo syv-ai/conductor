@@ -832,8 +832,11 @@ def people(ticket: str) -&gt; Series[str]:
   "is_series": true,
   "type": "str",
   "json_schema": {
-    "enum": ["ida", "bo", "eva"],
-    "type": "string"
+    "items": {
+      "enum": ["ida", "bo", "eva"],
+      "type": "string"
+    },
+    "type": "array"
   },
   "required": true,
   "choices": [

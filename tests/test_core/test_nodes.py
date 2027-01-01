@@ -2965,14 +2965,15 @@ def test_a_param_on_a_series_item_is_the_fields_own_and_refuses_a_negative_int_o
     def total(n: Series[count], m: Series[count | None] | None = None) -> int:
         return sum(n)
 
-    for name, may_be_none in (("n", False), ("m", True)):
+    item, null = {"type": "integer", "minimum": 0}, {"type": "null"}
+    or_null = {"anyOf": [{"type": "array", "items": {"anyOf": [item, null]}}, null]}
+    for name, whole in (("n", {"type": "array", "items": item}), ("m", or_null)):
         port = port_of(total, name)
-        item_schema = {"type": "integer", "minimum": 0}
         assert (port.type, port.title, port.is_series, port.json_schema) == (
             "int",
             "Count",
             True,
-            {"anyOf": [item_schema, {"type": "null"}]} if may_be_none else item_schema,
+            whole,
         )
         for wrong in ([-1], [True]):
             with pytest.raises(InvalidCallError) as refused:

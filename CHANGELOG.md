@@ -134,6 +134,10 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **What has an id or a name is found by it in every description (breaking).** `registry.describe().nodes` and `types` are by id, and a node's `inputs` and `outputs` by name, in `definition.describe()`, `registry.describe()` and `graph.describe()`, and so in what `GET /nodes` and `POST /compile` answer. They were lists, and `graph.describe()` had its own inputs and outputs by name already. An entry has its `id` or `name` as before.
   - **What a host changes:** `registry.describe().nodes["loud"].inputs["text"]` stands for a search in two lists. A loop is one over `.values()`, or `Object.values(...)` in JavaScript.
   - The order of the keys means something, so a description isn't to be stored. `questions` of a waiting call stays a list, since it is.
+- **`json_schema` of a port is the schema of its whole value (breaking).** A `Series[str]` is an array of texts, where it was a text and only `is_series` said more. An output inside loops has one array inside another per loop. So a port's `default` passes its own schema, and `graph.schemas` says the same of it. `type`, `choices` and `widget` are about one item as before.
+  - **What a host changes:** it drops an array it puts around the schema itself, and reads `json_schema.items` for one item.
+  - A graph's output that may be skipped takes `null`, which is how a run writes it. `graph.schemas` had it so.
+  - Of a list inside a list, the schema takes `null` only at the level where a run may leave something out. It took it at every level (fix).
 
 ## [4.7.0]
 

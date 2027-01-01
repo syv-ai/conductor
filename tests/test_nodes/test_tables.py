@@ -159,7 +159,8 @@ def test_split_gives_a_tables_rows_typed_as_its_row_type_declares_them():
         True,
         "{name: str, email: str | None}",
     )
-    assert described.json_schema["properties"] == {
+    (row,) = described.json_schema["$defs"].values()
+    assert row["properties"] == {
         "name": {"title": "Name", "type": "string"},
         "email": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Email"},
     }

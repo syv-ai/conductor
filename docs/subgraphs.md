@@ -190,7 +190,7 @@ print(graph.describe().nodes["per-line"].outputs["result"].loops)  # ['documents
 
 `join` takes a `Series[str]`, so it collects the inner loop. It's called once per document, with that document's lines. A node that takes one `str` would be called once per line instead. Again, that's what the same nodes do when drawn in one graph.
 
-In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, and each entry is one level of list. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
+In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, and each entry is one level of list. `json_schema` is the schema of the whole value, so here an array of arrays of text. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
 
 ### Branches
 
@@ -279,7 +279,8 @@ For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | N
 The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
 
 ```python
-print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
+print(graph.outputs["result"].json_schema)
+# {'items': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'type': 'array'}
 print(graph.describe().nodes["shout"].outputs["result"].json_schema)  # {'type': 'string'}
 ```
 

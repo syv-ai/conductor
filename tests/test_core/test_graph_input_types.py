@@ -1394,7 +1394,10 @@ def test_a_none_item_a_subgraph_leaves_out_keeps_its_place_inside() -> None:
     assert run.outputs["both"] == run.outputs["across"] == "[1, 3] [0.5, 1.5]"
     assert ("inner", "half", 1) in [call.loc for call in run.none_input_calls]
     schema = graph.outputs["half"].json_schema
-    assert schema == {"anyOf": [{"type": "number"}, {"type": "null"}]}
+    assert schema == {
+        "type": "array",
+        "items": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+    }
 
 
 _LEAVES_NONE_OUT = [

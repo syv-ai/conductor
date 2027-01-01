@@ -2533,7 +2533,7 @@ def test_a_questions_schema_lists_its_choices_as_its_enum(hint: Any, asked: Any,
 
     _, run = _once(assign, ticket="T-1")
     (question,) = run.waiting[0].questions
-    assert question.json_schema["enum"] == enum
+    assert question.json_schema.get("items", question.json_schema)["enum"] == enum
     assert [choice.id for choice in question.choices] == [i for i in enum if i is not None]
     if asked is None:
         assert assign.describe().outputs["result"].json_schema == question.json_schema

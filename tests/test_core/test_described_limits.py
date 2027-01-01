@@ -571,7 +571,7 @@ type FromDay = FROM_DAY
         (tuple[FROM_DAY, int], lambda s: s["prefixItems"][0]),
         (FROM_DAY | None, lambda s: s["anyOf"][0]),
         (FROM_DAY | int, lambda s: s["anyOf"][0]),
-        (Series[FROM_DAY], lambda s: s),
+        (Series[FROM_DAY], lambda s: s["items"]),
         (Booking, lambda s: s["properties"]["day"]),
         (Stay, lambda s: s["properties"]["day"]),
         (list[FromDay], lambda s: s["$defs"]["FromDay"]),

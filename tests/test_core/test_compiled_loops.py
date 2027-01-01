@@ -536,7 +536,8 @@ def test_an_edge_may_name_one_field_of_a_record_and_the_description_lists_the_fi
         "field": "phone",
     }
     (described,) = graph.describe().nodes["r"].outputs.values()
-    assert list(described.json_schema["properties"]) == ["name", "email"]
+    (record,) = described.json_schema["$defs"].values()
+    assert list(record["properties"]) == ["name", "email"]
 
 
 # -- several edges into one input ------------------------------------------------------------------
