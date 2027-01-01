@@ -720,7 +720,7 @@ print(run.with_answers("approve@1", True).resume_sync().outputs)</pre><pre class
     <p class="muted">The answer fills the node's outputs, so each output is one question. The <code>Ask</code> adds only what is known as the node runs.</p>
   </div>
   <p class="d-key-line"><span><i></i>a solid box is public</span><span><i class="int"></i>a dashed box is internal</span></p>
-  <p class="caption" id="q-caption">One internal function, <code class="int" title="Internal">as_asked</code>, builds the question. The host is shown that question, and <code class="int" title="Internal">AnswerValidator</code> checks the answer against it. The <code>Ask</code>'s choices and suggestions replace the output's own. Its default is filled in, and the question is then not required. On a node of one output, the question is always required, even when its output is a <a href="nodes-and-types.html#outputs">branch</a>. A default there is only what a host fills the answer in with.</p>
+  <p class="caption" id="q-caption">One internal function, <code class="int" title="Internal">as_asked</code>, builds the question. The host is shown that question, and <code class="int" title="Internal">AnswerValidator</code> checks the answer against it. The <code>Ask</code>'s choices replace the output's own, and an <code>Ask</code> that gives choices or suggestions takes the output's suggestions away. Its default is filled in, and the question is then not required. On a node of one output, the question is always required, even when its output is a <a href="nodes-and-types.html#outputs">branch</a>. A default there is only what a host fills the answer in with.</p>
   </div>
   <div>
     <figure class="diagram" aria-describedby="q-caption">

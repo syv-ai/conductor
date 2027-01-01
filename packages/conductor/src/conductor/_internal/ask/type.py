@@ -55,7 +55,8 @@ class Ask(BaseException):
             pick several.
         suggestions: Values to propose, beside any other value the output's type takes, as ``choices`` are given: a
             list, or a mapping by output name. A host shows them with a box for an answer of the person's own. Each
-            is a value the person could answer with, so beside ``choices`` each is one of them.
+            is a value the person could answer with, so beside ``choices`` each is one of them. With this or ``choices``,
+            the suggestions on the return type aren't shown. An empty list only takes them away.
         default: A proposed answer. It has the answer's shape: a value for a node with one output, or a mapping by
             output name for several, naming only the outputs it proposes for. On a node with several outputs, a
             question with a default may be left out of the answer. A node with one output is still answered with a

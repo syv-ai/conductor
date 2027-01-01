@@ -271,7 +271,7 @@ Inputs a graph refuses are an `InvalidCallError`, as before.
 | titles for `control-decide` in `with_titles` | `control-if`, with the names of [the table above](#rewrite-the-graphs). **No error** for an input still called `when`: it titles nothing. The palette doesn't show the titles of `then` and `else`, so a test reads them in [the compiled graph](#the-ports-of-control-if) |
 | titles for `if_true` and `if_false` of `control-choose` | `then` and `otherwise` |
 | `{"choices": {"upper": "Store"}}` in `with_titles` | `{"choices": {"upper": {"title": "Store"}}}`, which takes a `description` too |
-| a `Choice` with a `description` that isn't text, such as `description=7` | Text or `None`, or give the keyword another name. A saved run that waits with such a choice is `saved_run_unreadable`, so finish it on 4.7 |
+| a `Choice` with a `description` that isn't text, such as `description=7` | Text or `None`, or give the keyword another name. A saved run that asked with such a choice is `saved_run_unreadable`, also once it was answered |
 | `definition.outputs`, `.return_shape`, `.compute_added_inputs` and `.compute_outputs` | `definition.describe()`: its `outputs`, `takes_added_inputs` and `computes_outputs` |
 | a node that gives `emit` a value its registry's `event_type` refuses | fails in every run with `invalid_event`, where it failed only in a stream |
 | `@host_type` on a class after a node has used it, or twice with two meanings | `type_declared_too_late`. Declare it once, above the nodes |
