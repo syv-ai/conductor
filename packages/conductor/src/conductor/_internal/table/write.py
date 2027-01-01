@@ -24,6 +24,8 @@ import polars as pl
 from pydantic_core import CoreSchema, core_schema
 
 from conductor._internal.base import json_hash, json_typed_dict_schema
+from conductor._internal.problem import conductor_error
+from conductor._internal.utils import comma_separated
 
 #: The cell types a column is written with by name, each with its polars dtype and the schema that converts its
 #: cells back from JSON. A column of any other kind, such as a list or a struct, is written with the word ``json``
@@ -54,6 +56,13 @@ WRITTEN_CELLS: Mapping[str, CoreSchema] = {
     for word, kind in WORDS.items()
 }
 
+#: The refusal of a column with no ``type``, or with a word that isn't one.
+_NO_COLUMN_TYPE = conductor_error(
+    "not_a_choice",
+    "a column's 'type' must be one of {expected}",
+    {"expected": comma_separated(WORDS)},
+)
+
 #: The pydantic schema of a table's JSON, as the module docstring shows it. Each column's ``type`` word picks the
 #: schema its cells are checked by. Each column is read by conductor's config (``json_typed_dict_schema``), so a
 #: ``bytes`` column reads its cells from base64 text, as every ``bytes`` value does.
@@ -78,6 +87,9 @@ WRITTEN_TABLE = core_schema.typed_dict_schema(
                         for word, cells in WRITTEN_CELLS.items()
                     },
                     discriminator="type",
+                    custom_error_type=_NO_COLUMN_TYPE.type,
+                    custom_error_message=_NO_COLUMN_TYPE.message_template,
+                    custom_error_context=_NO_COLUMN_TYPE.context,
                 )
             )
         ),

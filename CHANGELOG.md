@@ -206,6 +206,17 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - A list inside a subgraph node is the new `SubgraphSource`, `{"node": "per-word", "inside": {"node": "split", "output": "result"}}`, where it was `per-word/split.result`. `inside` is the list as the subgraph's own graph names it, an output or a graph input of its own.
   - **What a host changes:** it reads the keys, and no longer splits a text.
 - **A problem is in `graph.describe()` once (breaking).** It is in the description's `problems`, and a node has no `problems` of its own. Those of a node are the ones whose `loc` starts with `["nodes", id]`.
+- **The log names a failed call as its problem does (fix).** A call in no loop was logged as `node 'fetch' failed for item ()`, and is `node 'fetch' failed`. One in a loop is `node 'fetch@2' failed`. **What a host changes:** nothing, unless it searches its log for the old text.
+- **`python -m conductor.about` takes a problem's type as an error prints it (fix).** `python -m conductor.about unknown_graph_input` found nothing, and wanted `unknown-graph-input`. Both are taken, and so is a section's heading. `conductor.about.get_section` does the same.
+- **`unknown_graph_input` says both things that add a graph input (fix).** It said to declare the input under the graph's `inputs`, which alone is `graph_input_not_used`. It now says to name it on the node's input that takes it too. Its `ctx` is the same. **What a host changes:** nothing, unless a test of its own holds the sentence.
+- **A fault in a table's JSON is at its path there (breaking).** In `{"columns": [{"name", "type", "values"}]}`, the `loc` of an error in `ctx.errors` of a wrong cell is `["columns", 1, "values", 0]`, which was `[1]` or `["amount"]`. That of a column at fault is `["columns", 1]`, which was `[1]` or `["amount"]` too, and a column left out is at `["columns"]`. A fault in rows is at the row and the column, as before.
+  - A column with no `type`, or an unknown one, is `not_a_choice`, and its message names the types there are. It was pydantic's `union_tag_not_found` or `union_tag_invalid`.
+  - `not_a_table` names both forms a table has in JSON, and was "a table must be a frame, or a list with one object per row".
+  - A column at fault in a table inside a list keeps the table's index: `[0, "amount"]`, where it was `["amount"]` (fix). In a union with another type, as `Table | int`, its `loc` is `[]` as that of any fault there. `ctx.column` names it as before.
+  - **What a host changes:** code that finds a cell or a column of a table given as JSON by `loc` reads the path.
+- **A class pydantic can't check is `type_not_supported_by_pydantic`, on a port and under `@host_type` (breaking).** On a port it was `type_not_named`, whose `@host_type` line was then refused as `host_type_not_supported`, a type that is gone. The message says what to do: make a class of your own a model or a dataclass, and put a library's in a model of your own, on a field that says how it is checked and written. `ctx.cls` is the class with its module. The guide to writing nodes shows it with `httpx.URL`.
+  - A class in a field of a dataclass is refused as it is on a port, under `@host_type` too. So a library's class there is `type_not_supported_by_pydantic`, and a subclass of `str` with no `@host_type` is `type_not_named`, with the line to write. Both were `type_not_supported`.
+  - **What a host changes:** words of its own for `host_type_not_supported` go under `type_not_supported_by_pydantic`, whose `ctx` has no `id`.
 
 ## [4.7.0]
 
