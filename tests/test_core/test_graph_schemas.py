@@ -26,7 +26,7 @@ from conductor import (
     make_graph,
 )
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel, Field, WithJsonSchema
+from pydantic import BaseModel, BeforeValidator, Field, PlainSerializer, WithJsonSchema
 from pydantic_core import core_schema
 
 
@@ -440,6 +440,20 @@ def test_a_choices_words_are_there_behind_a_type_alias() -> None:
     assert schema["$defs"]["_AliasedKind"]["description"] == _WORDS
 
 
+def test_an_alias_a_port_and_a_field_share_has_its_words_once_for_each() -> None:
+    class Saved(BaseModel):
+        kind: _AliasedKind
+
+    def save(own: Series[_AliasedKind], saved: Saved) -> str:
+        return ""
+
+    schema = _graph_of(save).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"] == _WORDS
+    assert json.dumps(schema).count("pg: ") == 2
+    assert _takes(schema, {"own": ["pg"], "saved": {"kind": "lite"}})
+    assert not _takes(schema, {"own": ["no"], "saved": {"kind": "lite"}})
+
+
 def _gives(value_type: Any) -> Callable[..., Any]:
     """Returns a node function with an input and an output of the type."""
 
@@ -492,6 +506,30 @@ def test_a_ports_own_choices_are_said_once_in_its_description_in_the_registrys_w
         ):
             assert schema["properties"][name]["description"] == words
             assert json.dumps(schema).count("pg: ") == 1
+
+
+@pytest.mark.parametrize(
+    "wrapped", [lambda own: own, lambda own: Series[own]], ids=["own", "series"]
+)
+def test_an_output_written_as_another_type_over_an_alias_with_choices_has_that_types_schema(
+    wrapped: Callable[[Any], Any],
+) -> None:
+    as_length = Annotated[_AliasedKind, PlainSerializer(len, return_type=int)]
+    graph = _graph_of(_gives(wrapped(as_length)))
+    said = graph.schemas.outputs_schema()["properties"]["result"]
+    assert {key: said[key] for key in said if key != "description"} == (
+        graph.outputs["result"].json_schema
+    )
+    assert "enum" not in json.dumps(said)
+
+
+def test_an_input_read_from_more_over_an_alias_with_choices_takes_what_a_run_takes() -> None:
+    first = BeforeValidator(
+        lambda value: "pg" if value == 1 else value, json_schema_input_type=int | str
+    )
+    graph = _graph_of(_gives(Annotated[_AliasedKind, first]))
+    Run(graph, {"own": 1})
+    Draft202012Validator(graph.schemas.inputs_schema()).validate({"own": 1})
 
 
 def test_an_output_in_a_loop_says_its_choices_once_in_its_description() -> None:
