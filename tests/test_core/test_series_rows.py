@@ -1005,8 +1005,8 @@ class PricedRow(TypedDict):
     price: Annotated[float, Param(ge=0)]
 
 
-def test_a_tables_json_schema_is_its_json_with_each_columns_values() -> None:
-    """A table's JSON schema is conductor's JSON for it, ``{"columns": [...]}``, one entry per column in the row's
+def test_a_tables_json_schema_is_its_rows_or_its_json_with_each_columns_values() -> None:
+    """A table is read from a list of rows, or from conductor's JSON for it, and written as the second, ``{"columns": [...]}``, one entry per column in the row's
     order, each with its name, the word for its type and the JSON schema of its values, where a cell's title, description and limit show.
 
     The table writes it with its own ``__get_pydantic_json_schema__``, so it is the same wherever the table sits: alone,
@@ -1043,9 +1043,22 @@ def test_a_tables_json_schema_is_its_json_with_each_columns_values() -> None:
         "additionalProperties": False,
     }
 
+    row = {
+        "type": "object",
+        "title": "PricedRow",
+        "description": PricedRow.__doc__,
+        "properties": {"item": item, "price": {"type": "number", "minimum": 0, "title": "Price"}},
+        "required": ["item", "price"],
+    }
+    given = {"anyOf": [{"type": "array", "items": row}, columns]}
+
     class PricedSheet(BaseModel):
         sheet: Table[PricedRow]
 
-    assert TypeAdapter(Table[PricedRow]).json_schema() == columns
-    assert TypeAdapter(list[Table[PricedRow]]).json_schema() == {"type": "array", "items": columns}
-    assert PricedSheet.model_json_schema()["properties"]["sheet"] == {**columns, "title": "Sheet"}
+    table, several = TypeAdapter(Table[PricedRow]), TypeAdapter(list[Table[PricedRow]])
+    assert table.json_schema() == given
+    assert table.json_schema(mode="serialization") == columns
+    assert several.json_schema() == {"type": "array", "items": given}
+    assert PricedSheet.model_json_schema()["properties"]["sheet"] == {**given, "title": "Sheet"}
+    written = PricedSheet.model_json_schema(mode="serialization")
+    assert written["properties"]["sheet"] == {**columns, "title": "Sheet"}

@@ -331,14 +331,6 @@ def test_a_pydantic_type_keeps_the_limits_it_has() -> None:
 _LIMIT = Field(ge=0)
 
 
-class _FieldRow(TypedDict):
-    times: Annotated[int, _LIMIT]
-
-
-class _ParamRow(TypedDict):
-    times: Annotated[int, Param(ge=0)]
-
-
 @pytest.mark.parametrize(
     ("field", "param"),
     [
@@ -350,7 +342,10 @@ class _ParamRow(TypedDict):
         (Annotated[Series[int], _LIMIT], Annotated[Series[int], Param(ge=0)]),
         (list[Annotated[int, _LIMIT]], list[Annotated[int, Param(ge=0)]]),
         (dict[str, Annotated[int, _LIMIT]], dict[str, Annotated[int, Param(ge=0)]]),
-        (Table[_FieldRow], Table[_ParamRow]),
+        (
+            Table[TypedDict("Row", {"times": Annotated[int, _LIMIT]})],
+            Table[TypedDict("Row", {"times": Annotated[int, Param(ge=0)]})],
+        ),
         (
             Annotated[float, Field(title="Share", description="Of the whole.", ge=0, lt=1)],
             Annotated[float, Param(title="Share", description="Of the whole.", ge=0, lt=1)],

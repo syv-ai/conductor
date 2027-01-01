@@ -1218,7 +1218,7 @@ def test_a_blank_cell_of_an_optional_bytes_field_reads_back_blank():
 def test_a_table_with_a_bytes_field_is_described_as_base64url_cells():
     (described,) = blob_sizes.describe().inputs.values()
     assert described.type == "Table[name: str, data: bytes]"
-    assert described.json_schema["properties"]["columns"]["prefixItems"][1] == {
+    assert described.json_schema["anyOf"][1]["properties"]["columns"]["prefixItems"][1] == {
         "type": "object",
         "properties": {
             "name": {"type": "string", "const": "data"},

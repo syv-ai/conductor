@@ -283,7 +283,7 @@ class Graph(Generic[C]):
             changed: dict[str, object] = {
                 "is_series": bool(loops) or port.is_series,
                 "loops": loops,
-                "json_schema": self._output_types[name].json_schema,
+                "json_schema": dict(self._output_types[name].json_schema("serialization")),
                 "required": not whole.skipped and not whole.none,
                 "default": None if whole.none and not whole.skipped else MISSING,
             }

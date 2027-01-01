@@ -51,6 +51,7 @@ from pydantic import (
 )
 from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from pydantic.fields import FieldInfo
+from pydantic.json_schema import JsonSchemaMode
 from pydantic.types import EncodedBytes, EncodedStr
 from pydantic_core import (
     CoreSchema,
@@ -334,10 +335,13 @@ class Type:
     def or_none(self) -> Type:
         """This type or ``None``, as its JSON schema says it: ``int | None`` for ``int``.
 
-        It is the type itself when its ``json_schema`` takes ``null`` already. That isn't what ``optional`` asks: a
-        host's check may take ``None`` and make a number of it, and its schema is then still a number's.
+        It is the type itself when the ``json_schema`` of its written values takes ``null`` already. That isn't what
+        ``optional`` asks: a host's check may take ``None`` and make a number of it, and its schema is then still a
+        number's.
         """
-        return self if takes_null(self.json_schema) else Type(union_of((self.hint, type(None))))
+        if takes_null(self.json_schema("serialization")):
+            return self
+        return Type(union_of((self.hint, type(None))))
 
     def takes_value(self, value: Any, *, as_it_is: bool = False) -> bool:
         """Says whether the type's argument check (``argument_validator``) takes ``value``, as the run checks it.
@@ -756,16 +760,29 @@ class Type:
         """Pydantic's serializer for a value of the type."""
         return self._built[1].serializer
 
-    @functools.cached_property
-    def json_schema(self) -> dict[str, Any]:
-        """The JSON schema of one value of the type, with every limit it has (``DescribedJsonSchema``).
+    def json_schema(self, mode: JsonSchemaMode) -> dict[str, Any]:
+        """Returns the JSON schema of a value of the type, with every limit it has (``DescribedJsonSchema``).
 
-        It is ``{}`` for a type pydantic can't write a JSON schema for. An editor then offers no control for it.
+        A type may be read from more forms than the one it is written in, as a table is from a list of rows. So it has
+        a schema in each of pydantic's two modes. It is ``{}`` for a type pydantic can't write a JSON schema for. An
+        editor then offers no control for it.
+
+        Args:
+            mode: ``"validation"`` for a value someone gives, and ``"serialization"`` for one conductor writes.
         """
-        try:
-            return self._built[1].json_schema(**WRITE_BY_NAME, schema_generator=DescribedJsonSchema)
-        except PydanticInvalidForJsonSchema:
-            return {}
+        if mode not in self._json_schemas:
+            try:
+                self._json_schemas[mode] = self._built[1].json_schema(
+                    **WRITE_BY_NAME, schema_generator=DescribedJsonSchema, mode=mode
+                )
+            except PydanticInvalidForJsonSchema:
+                self._json_schemas[mode] = {}
+        return self._json_schemas[mode]
+
+    @functools.cached_property
+    def _json_schemas(self) -> dict[JsonSchemaMode, dict[str, Any]]:
+        """The JSON schemas written so far, by mode (``json_schema``)."""
+        return {}
 
     @functools.cached_property
     def takes_any(self) -> bool:

@@ -42,6 +42,7 @@ from pydantic_core import (
     SchemaValidator,
     core_schema,
 )
+from pydantic_core.core_schema import TypedDictField
 
 from conductor._internal.base import READ_BY_NAME, json_text, json_typed_dict_schema
 from conductor._internal.problem import (
@@ -976,6 +977,12 @@ def _table_schemas(
         return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
+        written = written_form(write)
+        if write.mode == "serialization":
+            return written
+        return {"anyOf": [write(core_schema.list_schema(row_schema(described))), written]}
+
+    def written_form(write: GetJsonSchemaHandler) -> JsonSchemaValue:
         # pydantic's generator writes a cell as it writes any schema, with what a Param or a Field adds to it, like the
         # enum of its choices; calling ``write`` itself would write only the bare type
         generator = write.generate_json_schema  # type: ignore[attr-defined]
@@ -1004,16 +1011,15 @@ def _table_schemas(
     # each written with its row class, so a fault in a column names the row's field, as in a bare TypedDict; a row
     # is read by the row class's own config when it has one, else by conductor's, so a bytes cell reads base64
     row_class = origin if declared else None
-    one_row = (
-        json_typed_dict_schema(
-            {name: core_schema.typed_dict_field(cell) for name, cell in cells.items()},
-            cls=row_class,
-        )
-        if declared
-        else core_schema.dict_schema(core_schema.str_schema())
-    )
 
-    rows = core_schema.list_schema(one_row)
+    def row_schema(fields: dict[str, TypedDictField]) -> CoreSchema:
+        if not declared:
+            return core_schema.dict_schema(core_schema.str_schema())
+        return json_typed_dict_schema(fields, cls=row_class)
+
+    rows = core_schema.list_schema(
+        row_schema({name: core_schema.typed_dict_field(cell) for name, cell in cells.items()})
+    )
     no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:

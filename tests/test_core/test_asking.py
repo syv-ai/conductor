@@ -1252,10 +1252,12 @@ def test_a_table_is_answered_as_records_which_are_its_rows_and_keep_through_json
         and question.type.startswith("Table")
         and [
             c["properties"]["name"]["const"]
-            for c in question.json_schema["properties"]["columns"]["prefixItems"]
+            for c in question.json_schema["anyOf"][1]["properties"]["columns"]["prefixItems"]
         ]
         == ["sku", "qty"]
     )
+    # a person may answer with rows, which the schema says too
+    assert list(question.json_schema["anyOf"][0]["items"]["properties"]) == ["sku", "qty"]
     assert question.default == {
         "columns": [
             {"name": "sku", "type": "str", "values": ["A"]},

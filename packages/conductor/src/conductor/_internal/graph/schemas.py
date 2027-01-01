@@ -10,12 +10,13 @@ graph output the one ``type_written`` gives.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
+from pydantic.json_schema import JsonSchemaMode
 
 from conductor._internal.base import with_arguments, with_keys, without_aliases
 from conductor._internal.port import Port, PortDescription
@@ -52,7 +53,9 @@ class GraphSchemas:
             }
         """
         graph = self._graph
-        return _object_schema(graph.inputs, (graph._inputs[name].whole for name in graph.inputs))
+        return _object_schema(
+            graph.inputs, [graph._inputs[name].whole for name in graph.inputs], "validation"
+        )
 
     def outputs_schema(self) -> dict[str, Any]:
         """Returns the JSON schema of the object a complete run gives (``run.outputs_to_json``).
@@ -60,20 +63,26 @@ class GraphSchemas:
         An output that a run may leave out takes ``null``, since that is how it is written then.
         """
         graph = self._graph
-        return _object_schema(graph.outputs, (graph._output_types[name] for name in graph.outputs))
+        return _object_schema(
+            graph.outputs, [graph._output_types[name] for name in graph.outputs], "serialization"
+        )
 
 
-def _object_schema(ports: Mapping[str, PortDescription], types: Iterable[Type]) -> dict[str, Any]:
+def _object_schema(
+    ports: Mapping[str, PortDescription], types: Sequence[Type], mode: JsonSchemaMode
+) -> dict[str, Any]:
     """Returns the JSON schema of an object with a property for each of ``ports``.
 
     Args:
         ports: The ports, by name.
         types: The type of each port's whole value, in the same order.
+        mode: Whether the schema is of values someone gives, or of those a run writes (``Type.json_schema``).
     """
     # The types become the items of one tuple, so pydantic writes them all in one document: a class that several of
     # them use is one definition, and two classes that share a name get longer ones. The names of the ports stay out
     # of it, since pydantic would take one like "$ref" for a keyword.
-    together = without_aliases(Type(with_arguments(tuple, tuple(map(_hint, types)))).json_schema)
+    hints = tuple(_hint(value_type, mode) for value_type in types)
+    together = without_aliases(Type(with_arguments(tuple, hints)).json_schema(mode))
     properties = {}
     for (name, port), written in zip(ports.items(), together.get("prefixItems", []), strict=True):
         texts = {"title": port.title, "description": port.description}
@@ -104,17 +113,17 @@ def type_written(port: Port, may_be_none: Sequence[bool]) -> Type:
     """
     written = port.type
     if port.is_series:
-        written = Type(with_arguments(list, (_hint(written),)))
+        written = Type(with_arguments(list, (_hint(written, "serialization"),)))
     *outer, innermost = may_be_none
     if innermost:
         written = written.or_none
     for none in reversed(outer):
-        written = Type(with_arguments(list, (_hint(written),)))
+        written = Type(with_arguments(list, (_hint(written, "serialization"),)))
         if none:
             written = written.or_none
     return written
 
 
-def _hint(value_type: Type) -> Any:
+def _hint(value_type: Type, mode: JsonSchemaMode) -> Any:
     """Returns the hint of ``value_type``, or ``Any`` for a type pydantic can't write a JSON schema for."""
-    return value_type.hint if value_type.json_schema else Any
+    return value_type.hint if value_type.json_schema(mode) else Any

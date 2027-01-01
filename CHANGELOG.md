@@ -138,6 +138,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - **What a host changes:** it drops an array it puts around the schema itself, and reads `json_schema.items` for one item.
   - A graph's output that may be skipped takes `null`, which is how a run writes it. `graph.schemas` had it so.
   - Of a list inside a list, the schema takes `null` only at the level where a run may leave something out. It took it at every level (fix).
+- **The `json_schema` of a `Table` input says a list of rows too (breaking).** It is an `anyOf` of a list of row objects and the `columns` form, wherever in a type the table is, and so in `graph.schemas.inputs_schema()`. Conductor has always read both. A model that is given the schema as a tool's parameters can now write rows.
+  - **An input's schema says what may be given, and an output's what conductor writes (breaking).** They are pydantic's two modes of a JSON schema. A question is given, so it says what an input does. An output of a `Table` has the `columns` form alone, as before, and one of a `Decimal` is text. A `computed_field` of a host's model, and a duration it writes as a number, are in an output's schema as they are written (fix).
+  - **What a host changes:** what reads the columns of a table input reads `anyOf[0].items.properties`, or `anyOf[1]` for what it read before.
 
 ## [4.7.0]
 

@@ -13,7 +13,18 @@ from typing import Annotated, Any, Literal, TypedDict
 import polars as pl
 import pytest
 from annotated_types import Interval
-from conductor import JSON_CONFIG, NodeRegistry, Param, Series, Table, host_type, node
+from conductor import (
+    JSON_CONFIG,
+    Graph,
+    InvalidCallError,
+    NodeRegistry,
+    Param,
+    Series,
+    Table,
+    host_type,
+    make_graph,
+    node,
+)
 from jsonschema import Draft202012Validator
 from pydantic import (
     AfterValidator,
@@ -28,12 +39,15 @@ from pydantic import (
     HttpUrl,
     MongoDsn,
     PastDatetime,
+    PlainSerializer,
     PlainValidator,
     RedisDsn,
     StringConstraints,
     TypeAdapter,
     WithJsonSchema,
+    computed_field,
     condecimal,
+    with_config,
 )
 from pydantic_core import CoreSchema, core_schema
 
@@ -41,6 +55,16 @@ DAY = dt.date(2026, 1, 1)
 AN_HOUR_AHEAD = dt.timezone(dt.timedelta(hours=1))
 FROM_DAY = Annotated[dt.date, Param(ge=DAY)]
 FROM_DAY_SCHEMA = {"type": "string", "format": "date", "x-limits": {"ge": "2026-01-01"}}
+
+
+def schema_written_of(hint: Any) -> dict[str, Any]:
+    """Returns the JSON schema ``describe()`` gives an output of type ``hint``."""
+
+    def give():
+        raise NotImplementedError
+
+    give.__annotations__ = {"return": hint}
+    return node("give")(give).describe().outputs["result"].json_schema
 
 
 def schema_of(hint: Any) -> dict[str, Any]:
@@ -92,7 +116,50 @@ def test_a_bound_on_a_date_a_time_or_a_duration_is_in_the_schema(of, value, writ
     ],
 )  # fmt: skip
 def test_every_other_limit_json_schema_has_no_keyword_for_is_in_the_schema(hint, limits):
-    assert schema_of(hint)["x-limits"] == limits
+    assert schema_of(hint)["x-limits"] == schema_written_of(hint)["x-limits"] == limits
+
+
+def test_an_output_is_described_as_it_is_written_and_an_input_as_it_is_read():
+    """Each is one of pydantic's two modes of a JSON schema. A limit is where the value it is about is."""
+    as_days = PlainSerializer(lambda day: day.toordinal(), return_type=int)
+    numbered = Annotated[dt.date, Param(ge=DAY), as_days]
+    assert schema_of(numbered) == FROM_DAY_SCHEMA
+    assert schema_written_of(numbered) == {"type": "integer"}
+
+    texts = Annotated[dt.date, Param(ge=DAY), BeforeValidator(str, json_schema_input_type=str)]
+    assert schema_of(texts) == {"type": "string"}
+    assert schema_written_of(texts) == FROM_DAY_SCHEMA
+
+
+def test_a_bound_on_a_decimal_is_a_keyword_where_it_is_given_and_a_limit_where_it_is_written():
+    """A caller may give a number, and conductor writes text, which JSON Schema has no keyword to bound."""
+    price = Annotated[Decimal, Param(ge=0, multiple_of=Decimal("0.5"))]
+    assert schema_of(price) == {
+        "anyOf": [{"type": "number", "minimum": 0, "multipleOf": 0.5}, {"type": "string"}]
+    }
+    assert schema_written_of(price) == {
+        "type": "string",
+        "x-limits": {"ge": 0, "multiple_of": "0.5"},
+    }
+
+
+def test_a_hosts_model_passes_the_schema_of_the_output_it_is_written_on():
+    """Its computed field is there, and a duration it writes as a number is one."""
+
+    class Booked(BaseModel):
+        model_config = ConfigDict(**{**JSON_CONFIG, "ser_json_timedelta": "float"}, extra="forbid")
+        nights: int
+        each: dt.timedelta
+
+        @computed_field
+        @property
+        def days(self) -> int:
+            return self.nights + 1
+
+    value = json.loads(Booked(nights=2, each=dt.timedelta(hours=1)).model_dump_json())
+    assert value == {"nights": 2, "each": 3600.0, "days": 3}
+    assert Draft202012Validator(schema_written_of(Booked)).is_valid(value)
+    assert Draft202012Validator(schema_of(Booked)).is_valid({"nights": 2, "each": "PT1H"})
 
 
 @host_type("grade", title="Grade")
@@ -577,8 +644,11 @@ type FromDay = FROM_DAY
         (list[FromDay], lambda s: s["$defs"]["FromDay"]),
         (
             Table[Booking],
-            lambda s: s["properties"]["columns"]["prefixItems"][0]["properties"]["values"]["items"],
+            lambda s: s["anyOf"][1]["properties"]["columns"]["prefixItems"][0]["properties"][
+                "values"
+            ]["items"],
         ),
+        (Table[Booking], lambda s: s["anyOf"][0]["items"]["properties"]["day"]),
     ],
 )
 def test_a_limit_inside_a_type_is_in_the_schema(hint, find):
@@ -636,7 +706,112 @@ def test_a_table_conductor_writes_passes_its_schema_whatever_its_columns(table, 
     """Every word a column is written with is one the schema names, and its cells pass."""
     given = written(table, pl.DataFrame(CELLS).head(rows))
     assert [column["type"] for column in given["columns"]] == list(CELLS)
-    Draft202012Validator(schema_of(table)).validate(given)
+    for schema in (schema_of(table), schema_written_of(table)):
+        Draft202012Validator(schema).validate(given)
+
+
+class _Visit(TypedDict):
+    name: str
+    day: dt.date
+    note: str | None
+    seen: Any
+
+
+@with_config(ConfigDict(extra="forbid"))
+class _OnlyName(TypedDict):
+    name: str
+
+
+class _Visits(BaseModel):
+    model_config = ConfigDict(**JSON_CONFIG)
+
+    visits: Table[_Visit]
+    beside: Table | None = None
+
+
+_ROW = {"name": "Ann", "day": "2026-01-01", "note": None, "seen": {"a": 1}}
+_COLUMNS = {
+    "columns": [
+        {"name": "name", "type": "str", "values": ["Ann"]},
+        {"name": "day", "type": "date", "values": ["2026-01-01"]},
+        {"name": "note", "type": "str", "values": [None]},
+        {"name": "seen", "type": "json", "values": [{"a": 1}]},
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("hint", "given", "taken"),
+    [
+        *[
+            (Table[_Visit], given, taken)
+            for given, taken in [
+                ([_ROW, _ROW], True),
+                ([], True),
+                ([{**_ROW, "note": "Late.", "seen": None}], True),
+                ([{**_ROW, "beside": 1}], True),
+                ([{key: _ROW[key] for key in _ROW if key != "note"}], False),
+                ([{**_ROW, "day": None}], False),
+                ([{**_ROW, "name": 1}], False),
+                ([["Ann", "2026-01-01", None, None]], False),
+                (_ROW, False),
+                (_COLUMNS, True),
+                ({"columns": [*_COLUMNS["columns"][:1], *_COLUMNS["columns"][2:]]}, False),
+                ({**_COLUMNS, "rows": 1}, False),
+                ("Ann", False),
+                (None, False),
+            ]
+        ],
+        (Table[_OnlyName], [{"name": "Ann"}], True),
+        (Table[_OnlyName], [{"name": "Ann", "beside": 1}], False),
+        (Table, [{"a": 1}, {"b": "x"}], True),
+        (Table, [{}], True),
+        (Table, [], True),
+        (Table, [1], False),
+        (Table, column_of("a", "int", 1, None), True),
+        (Table, column_of("a", "int", "x"), False),
+        (Table[_Visit] | None, None, True),
+        (Table[_Visit] | None, [_ROW], True),
+        (list[Table[_Visit]], [[_ROW], _COLUMNS], True),
+        (list[Table[_Visit]], [_ROW], False),
+        (Series[Table[_Visit]], [[_ROW], _COLUMNS], True),
+        (dict[str, Table], {"a": [{"b": 1}]}, True),
+        (_Visits, {"visits": [_ROW]}, True),
+        (_Visits, {"visits": [_ROW], "beside": [{"b": 1}]}, True),
+        (_Visits, {"visits": _COLUMNS, "beside": column_of("a", "int", 1)}, True),
+        (_Visits, {"visits": [_ROW], "beside": [1]}, False),
+        (Series[_Visit], [_ROW], True),
+        (Series[_Visit], _COLUMNS, False),
+    ],
+)
+def test_the_schema_of_an_input_takes_a_table_in_the_forms_a_caller_may_give_it(hint, given, taken):
+    """A table is read from a list of rows or from the columns conductor writes, wherever in a type it is."""
+
+    def take(value):
+        return "taken"
+
+    take.__annotations__ = {"value": hint, "return": str}
+    registry = NodeRegistry()
+    graph = Graph.compile(make_graph(registry.node("take")(take)), registry)
+    try:
+        read = graph.run_sync({"value": given}).status == "complete"
+    except InvalidCallError:
+        read = False
+
+    assert read is taken
+    for schema in (graph.inputs["value"].json_schema, schema_of(hint)):
+        Draft202012Validator.check_schema(schema)
+        assert Draft202012Validator(schema).is_valid(given) is taken
+    assert Draft202012Validator(graph.schemas.inputs_schema()).is_valid({"value": given}) is taken
+
+
+def test_the_schema_of_an_output_takes_a_table_only_as_conductor_writes_it():
+    checks = Draft202012Validator(schema_written_of(Table[_Visit]))
+    assert checks.is_valid(_COLUMNS)
+    assert not checks.is_valid([_ROW])
+    inside = Draft202012Validator(schema_written_of(_Visits))
+    assert inside.is_valid({"visits": _COLUMNS, "beside": None})
+    assert not inside.is_valid({"visits": [_ROW], "beside": None})
 
 
 def test_a_row_type_with_no_fields_has_a_valid_schema():
