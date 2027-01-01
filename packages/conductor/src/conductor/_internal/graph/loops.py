@@ -109,7 +109,7 @@ def _given_one_value(
             compile_problems.type_mismatch_series_given_one_value(
                 node_id,
                 name,
-                source=str(one_value[0].wired_to),
+                source=one_value[0].text,
                 got=type_in_message(one_value[0].type, one_value[0].type.text),
                 expected=type_in_message(port.whole, port.whole.text),
                 item=type_in_message(item, item.text),

@@ -39,7 +39,7 @@ def compile_record(record: GraphRecord, definitions: Definitions[Any]) -> Graph[
     """
     graphs: dict[tuple[str, int], Graph[Any]] = {}
     circles: dict[tuple[str, int], str] = {}
-    outer = Compiler(record, definitions, graphs, circles, in_subgraph=False)
+    outer = Compiler(record, definitions, graphs, circles)
     compilers: dict[tuple[str, int], Compiler] = {}
     seen: set[tuple[str, int]] = set()
     stack: list[tuple[SubgraphDefinition, Compiler | None]] = [
@@ -52,7 +52,7 @@ def compile_record(record: GraphRecord, definitions: Definitions[Any]) -> Graph[
             compilers[key] = compiler
         elif key not in seen:
             seen.add(key)
-            compiler = Compiler(definition.graph, definitions, graphs, circles, in_subgraph=True)
+            compiler = Compiler(definition.graph, definitions, graphs, circles)
             stack.append((definition, compiler))
             stack += [(inner, None) for inner in compiler.subgraphs.values()]
     circles |= _circles(compilers)
