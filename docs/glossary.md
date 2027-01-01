@@ -64,6 +64,12 @@ How conductor calls a node: how many times to try again, how long a try may take
 
 You set it on the node: `@registry.node("fetch", policy=Policy(retries=3))`.
 
+Only a failure outside your code is tried again: an `ExternalError`, a try that took too long, or an exception you list in `retry_on`. See [Try again](nodes-errors.md#try-again).
+
+### Hook
+
+A function you give a node, that works out its inputs or its outputs from the values set in the graph. You only need one when the signature can't say it. See [When the values decide the outputs](nodes-any-type.md#when-the-values-decide-the-outputs).
+
 ### Context
 
 Things your nodes need that don't belong in the graph, such as a database client or the current user. You pass it when you run the graph, with `context=...`. A node asks for it with its first parameter, `ctx: Context[...]`.
@@ -212,6 +218,14 @@ Where a server keeps its runs, normally a table in your database. See [Serving r
 ### Worker
 
 The part of your server that takes runs from the store, runs them, and saves how far they got. You can have [many](many-workers.md) that share one store.
+
+### Lease
+
+How long a worker holds a run before it has to say that it's still there. If the worker dies, the lease runs out, and another worker takes the run.
+
+### Metadata
+
+What you want to know about a run later, such as who started it. You give it when the run starts, and it's kept with the run. It decides [who sees which run](serving-runs.md#who-sees-which-run).
 
 ## Agents
 

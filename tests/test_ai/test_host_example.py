@@ -48,8 +48,10 @@ def chatting(host: ModuleType, *calls: Call, toolset: Any = None) -> Iterator[As
         )
 
 
-async def say(client: AsyncClient, text: str | None = "Refund it.") -> Response:
-    return await client.post("/chats/c", json={"text": text})
+async def say(
+    client: AsyncClient, text: str | None = "Refund it.", *, user: str = "ida"
+) -> Response:
+    return await client.post("/chats/c", json={"text": text}, headers={"x-user": user})
 
 
 async def ask(client: AsyncClient) -> dict[str, str]:
@@ -63,8 +65,12 @@ def open_questions(reply: Response) -> dict[str, str]:
     return {call: waiting[0]["id"] for call, waiting in reply.json()["questions"].items()}
 
 
-async def answer(client: AsyncClient, call: str, question: str, value: object = True) -> Response:
-    return await client.post(f"/chats/c/calls/{call}", json={"answers": {question: value}})
+async def answer(
+    client: AsyncClient, call: str, question: str, value: object = True, *, user: str = "bo"
+) -> Response:
+    return await client.post(
+        f"/chats/c/calls/{call}", json={"answers": {question: value}}, headers={"x-user": user}
+    )
 
 
 @contextmanager
@@ -107,6 +113,18 @@ async def test_an_answer_pays_once_and_the_agent_goes_on(host: ModuleType) -> No
         last = await say(client, None)
         assert (last.status_code, last.json()["text"]) == (200, "done")
         assert (await answer(client, call, question)).status_code == 404
+    assert len(host.payments) == 1
+
+
+async def test_nobody_writes_in_the_chat_of_another_or_approves_their_own_refund(
+    host: ModuleType,
+) -> None:
+    with chatting(host, REFUND) as client:
+        [(call, question)] = (await ask(client)).items()
+        assert (await say(client, "Refund it to me.", user="eva")).status_code == 404
+        assert (await answer(client, call, question, user="ida")).status_code == 403
+        assert host.payments == []
+        assert (await answer(client, call, question, user="bo")).status_code == 200
     assert len(host.payments) == 1
 
 
@@ -219,7 +237,7 @@ async def test_an_answer_to_a_chat_there_is_none_of_is_refused(host: ModuleType)
 async def test_a_chat_has_the_nodes_of_its_own_user_whoever_answers(
     host: ModuleType, monkeypatch: MonkeyPatch
 ) -> None:
-    """Bob's ``refund`` is another than Ida's. He asks, and she answers."""
+    """Bob's ``refund`` is another than Ida's. Bob asks, and Ida answers."""
     paid_by_bobs: list[str] = []
     bobs: NodeRegistry[Any] = NodeRegistry(context_type=host.Services)
     bobs.add(host.approve)
@@ -233,10 +251,8 @@ async def test_a_chat_has_the_nodes_of_its_own_user_whoever_answers(
     monkeypatch.setattr(host, "nodes_of", lambda user: bobs if user == "bob" else host.registry)
 
     with chatting(host, REFUND) as client:
-        host.app.dependency_overrides[host.caller] = lambda: "bob"
-        [(call, question)] = (await ask(client)).items()
-        host.app.dependency_overrides[host.caller] = lambda: "ida"
-        assert (await answer(client, call, question)).status_code == 200
+        [(call, question)] = open_questions(await say(client, user="bob")).items()
+        assert (await answer(client, call, question, user="ida")).status_code == 200
     assert (paid_by_bobs, host.payments) == (["B2"], [])
 
 

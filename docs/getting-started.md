@@ -125,12 +125,15 @@ The types did that. `str` is one text, and `Series[str]` is many:
 
 Inside your function, a `Series` is a plain list.
 
+!!! warning
+    A `None` is left out of that list. So don't collect two `Series` and match them up by their place: one `None`, and the rest no longer fit together. Put what belongs together in one value first, and collect that.
+
 !!! note
     Only a `Series` starts a loop. If a node returns a plain `list` or a table, that's one value, and the next node gets all of it. To loop over it, return it as a `Series` from a node, or use the Split node from [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes).
 
 ??? note "More about loops, for when you need it"
     * The calls of a loop are made one at a time. A node can also be [called for several items at once](nodes-series.md#several-calls-at-once).
-    * An item that is `None` is left out when a node takes a `Series[str]`, so `len(texts)` counts the items with a value. Write `Series[str | None]` to keep every item in its place.
+    * Write `Series[str | None]` to get the items that are `None` too, each in its place.
     * A node inside a loop gets one item per call, so a `Series` input on it [can't collect that same loop](nodes-series.md#compare-each-one-with-all-of-them). To compare each item with all of them, collect the items first in a node outside the loop, such as `series-collect` from `syv-conductor-nodes`, and wire its result in.
 
 ## Nodes that ask a person
@@ -186,7 +189,7 @@ The new part is in `approve`:
 
 `read` returns a `Series` of invoices, so `approve` runs once for each invoice.
 
-This time a chain isn't enough, because `approve` needs two values from `read`. So you say where each [edge](glossary.md#edge) goes:
+This time a chain isn't enough, because `approve` needs two values from `read`. So you say where each [edge](glossary.md#edge) goes. `read.result.name` is the field `name` of the `result` that `read` gives:
 
 ```python
 record = make_graph(
@@ -210,6 +213,9 @@ for waiting in run.waiting:
     print(waiting.prompt)
 # Approve Bo, 5000 kr.?
 ```
+
+!!! note
+    An `Invoice` here is a `TypedDict`, so it's one value, `result`, with fields in it. It's the same with a pydantic model. But if a node returns a dataclass, each field is an output of its own, and the edge is `read.name`. See [Several outputs](nodes-branches.md).
 
 Ida's invoice was approved right away. Bo's is waiting for a person. And `summary` is waiting too, because it needs every answer.
 
@@ -400,7 +406,7 @@ There are two ways to say no:
 
 A declined run can't go on. To ask again, start a new run from it with `run.again_sync()`.
 
-You can read all of it with `python -m conductor.about asking-a-person`.
+There is more you can ask for, such as a choice, a form or a file. See [Ask a person](nodes-asking.md).
 
 ## Run it again with a change
 
@@ -463,6 +469,8 @@ app = FastAPI()
 app.include_router(routes)
 ```
 
+This route only starts a run and tells you what it asks. It doesn't keep the run, so nobody can answer yet.
+
 Start it, and open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) to try the route:
 
 ```bash
@@ -480,8 +488,13 @@ What is `RefusalRoute` for? A caller may send something wrong, such as a number 
 }]}
 ```
 
-!!! tip
-    You don't have to write the routes that save runs and answer them. The same package has routes that keep runs in a database, and start, follow and answer them. See [Serving runs over HTTP](serving-runs.md).
+### Which way to serve it?
+
+| You want | Use |
+|---|---|
+| A graph that is done within one request | `await graph.run(...)` in a route, as here |
+| Runs that wait for people, or take long, for graphs that you choose | a `Worker`, called from your own routes, as in [Approve invoices over HTTP](example-invoices.md) |
+| The same, for graphs that your users make | a `Worker` with the routes that come with it, as in [Serving runs over HTTP](serving-runs.md) |
 
 ## Recap
 

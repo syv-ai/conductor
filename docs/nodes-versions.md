@@ -47,7 +47,7 @@ print(moved.model_dump(mode="json")["nodes"]["greet"])  # {'node': 'greet', 'ver
 You can upgrade:
 
 - every node, to its newest version: `registry.upgrade(saved)`
-- one node: `registry.upgrade(saved, "greet")`
+- one node, by its id in the graph: `registry.upgrade(saved, "greet")`
 - one node, to a certain version: `registry.upgrade(saved, "greet", to=2)`
 
 !!! note
@@ -55,7 +55,7 @@ You can upgrade:
 
 ### Remove an input or an output
 
-Name what is gone: `Upgrade(dropped_inputs=("mood",))`, or `dropped_outputs=(...)`. Upgrading then removes what the input got, or what was connected to the output.
+Name what is gone: `Upgrade(dropped_inputs=("mood",))`, or `dropped_outputs=(...)`. Upgrading then removes what the input got. For an output, it removes the edges out of it, and every output of the graph that came from it. So look at what the graph returns afterwards.
 
 If something is gone and you don't name it, conductor refuses the new version right where you declare it, with [`upgrade_missing`](problems.md#upgrade_missing). So you can't lose one by accident.
 
@@ -73,7 +73,7 @@ The rules are in `python -m conductor.about versions-and-policies`.
 
 - **You change the inputs or the outputs.** Yes, as above.
 - **You fix the code.** No. Conductor sees that the code changed, and a later run calls the node again instead of [reusing](glossary.md#reuse) old results. That goes for the helpers and the prompt templates in your own package too.
-- **You change something outside the code,** such as a library or a data file. Conductor can't see that. Make a new version if old results shouldn't be reused.
+- **You change something outside the code,** such as a library or a data file. Conductor can't see that. To call the node again in one run, name it: `run.again_sync(forget=["greet"])`. To do it everywhere, make a new version. Then it's called again in each graph you move to it with `registry.upgrade`.
 
 What exactly it looks at is in `python -m conductor.about running-again`.
 

@@ -148,6 +148,8 @@ How each one is worked out, and when it changes, is in `python -m conductor.abou
 
 `run.to_json()` is the whole run as JSON. Save it, read it back with `Run.from_json(saved, graph)`, and go on with `run.resume_sync()` or `await run.resume()`. That can be days later, and in another process.
 
+Save the graph's record next to it. A saved run can only be read into the graph it was made from, so if somebody edits the graph in the meantime, you need the old one to read it.
+
 You can also make a run without calling anything. `Run(graph, inputs)` checks the inputs and stops there. So you can save it now, and run it somewhere else.
 
 !!! warning
@@ -529,6 +531,8 @@ run = Run(edited_graph, old_run.inputs, previous=old_run).resume_sync()
 ```
 
 So if you change the prompt of the last node, only that node is called.
+
+Is the old run saved? Then read it into the old graph first: `Run.from_json(saved, Graph.compile(old_record, registry))`.
 
 A node is reused when your edit left it alone: it has the same id, version, code, inputs and outputs, and is inside the same loops.
 

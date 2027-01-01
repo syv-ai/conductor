@@ -145,7 +145,7 @@ The package brings skills that teach your coding agent to write nodes and graphs
 uvx library-skills --all --yes
 ```
 
-Add `--claude` for Claude Code. See [Work with an agent](https://github.com/syv-ai/conductor/blob/main/docs/work-with-an-agent.md) for a prompt to start from.
+This links the skills of every package you have installed, without asking. Leave out `--all --yes` to choose. Add `--claude` for Claude Code. See [Work with an agent](https://github.com/syv-ai/conductor/blob/main/docs/work-with-an-agent.md) for a prompt to start from.
 
 ## Learn more
 

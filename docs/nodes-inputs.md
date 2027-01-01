@@ -61,7 +61,7 @@ for problem in graph.problems:
 
 Compiling doesn't raise for a mistake like this. It puts a [problem](glossary.md#problem) in `graph.problems`, with the place it's in and a message that says how to fix it. An editor can show it right on the node.
 
-Conductor checks the limits on every value a graph sets and every value a caller passes. Your function never has to.
+Conductor checks the limits on every value, wherever it comes from, so your function never has to. One that a caller passes raises an `InvalidCallError`. One that comes from another node fails the run.
 
 ## Let people choose
 
@@ -198,7 +198,7 @@ The rules are in `python -m conductor.about the-node-contract` and `python -m co
 ## Recap
 
 - `Annotated[int, Param(title=..., ge=1, le=10)]` gives an input a title and limits.
-- A value that isn't allowed is a problem in `graph.problems`, before anything runs.
+- A value in the graph that isn't allowed is a problem in `graph.problems`, before anything runs.
 - `choices` limits the values, and `suggestions` only offers them.
 - `constant_only=True` makes an input a setting.
 - Add a `widget` only when the type doesn't say enough.

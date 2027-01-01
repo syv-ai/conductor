@@ -158,7 +158,7 @@ Conductor makes an event loop for that one call.
     - **The `def` nodes in such a graph run in another thread.** A `sqlite3` connection in the context only works in the thread that made it. Open it in the node instead, or with `check_same_thread=False`.
     - **A context variable that such a `def` node sets** doesn't reach your code after `run_sync`.
 
-    In a graph with only `def` nodes, `run_sync` calls them in your own thread.
+    In a graph with only `def` nodes, `run_sync` calls them in your own thread. But a node with an `attempt_timeout`, or a `concurrency` above 1, always runs in another one.
 
 ### Several at once
 

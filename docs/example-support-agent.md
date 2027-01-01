@@ -93,6 +93,8 @@ def approve_refund(
     what, price = order_of(services, order)
     if amount > price:
         raise NodeError(f"{order} cost only {price} kr.", type="refund_too_large")
+    if order in services.shop.refunds:
+        raise NodeError(f"{order} is paid back already.", type="paid_back_already")
     if amount <= 500:
         return amount
     raise Ask(f"{services.customer} wants {amount} kr. back for {what}: {why}. How much do we pay?", default=amount)
@@ -101,6 +103,9 @@ def approve_refund(
 @registry.node("pay_back")
 def pay_back(services: Context[Services], order: str, amount: int) -> str:
     """Pays an amount back for an order."""
+    _, price = order_of(services, order)
+    if amount > price:
+        raise NodeError(f"{order} cost only {price} kr.", type="refund_too_large")
     paid = services.shop.refunds.setdefault(order, amount)
     return f"{paid} kr. are on their way"
 ```
@@ -108,6 +113,8 @@ def pay_back(services: Context[Services], order: str, amount: int) -> str:
 `approve_refund` gives the amount to pay. A small one it approves itself. For a large one it asks a manager, and the manager's answer is the amount. `default` is what we suggest to them.
 
 The checks come before the question. So nobody is asked about an order that isn't there, or about more than it cost.
+
+`pay_back` checks the amount again. The manager's answer is typed by a person, and a person can write a zero too many.
 
 Now make one tool of the two:
 
@@ -127,11 +134,11 @@ registry.subgraph("refund", refund, description="Pays a customer back for an ord
 
 `refund` is a [subgraph](subgraphs.md): a graph you can use as one node. The amount that is paid is the one that was approved, and never the one the model asked for.
 
-## The agent
+## A model that needs no key
+
+This stands in for a real model, so you can run the page. Copy it, and don't worry about how it works. It looks the order up, asks for the refund, and then repeats what it's told:
 
 ```python
-from conductor_ai import NodeToolset
-from pydantic_ai import Agent, DeferredToolRequests
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -147,7 +154,13 @@ def scripted(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if last.tool_name == "find_order" and last.outcome == "success":
         return ModelResponse([ToolCallPart("refund", {"order": order, "amount": int(amount), "why": why})])
     return ModelResponse([TextPart(f"Dear customer. {last.content}")])
+```
 
+## The agent
+
+```python
+from conductor_ai import NodeToolset
+from pydantic_ai import Agent, DeferredToolRequests
 
 agent = Agent(
     FunctionModel(scripted),  # yours: "anthropic:claude-sonnet-5-6"
@@ -164,7 +177,9 @@ The agent gets two tools, `find_order` and `refund`. It doesn't get `pay_back`. 
 
 ## Ask the manager
 
-When the agent stops for a question, you show it to a person, and go on with the answer. That's one function:
+When a node asks, the agent stops, and its output is the calls that wait. For each call, its metadata has two things: `run`, the saved [run](glossary.md#run), and `graph`, the graph it's a run of.
+
+So you can load the run, answer it and go on, as with any run. That's one function:
 
 ```python
 from collections.abc import Callable
@@ -190,10 +205,10 @@ def support(message: str, services: Services, manager: Callable[[Waiting], int |
             [question] = run.waiting
             reply = manager(question)
             if isinstance(reply, No):
-                run = run.decline(question, reason=reply.because)
+                run = run.decline(question, reason=reply.because)  # the run ends here
             else:
-                run = run.answer(question, reply)
-            told[call.tool_call_id] = tool_result(run.resume_sync(context=services))
+                run = run.answer(question, reply).resume_sync(context=services)
+            told[call.tool_call_id] = tool_result(run)
         result = agent.run_sync(
             message_history=result.all_messages(),
             deferred_tool_results=result.output.build_results(calls=told),
@@ -204,9 +219,9 @@ def support(message: str, services: Services, manager: Callable[[Waiting], int |
 
 Step by step, for each call that waits:
 
-1. Read its [run](glossary.md#run). The agent keeps it in the call's metadata.
-2. Show the manager the question, and give the run the answer. A `No` declines it, with the reason.
-3. Go on with the run. If the answer was an amount, `pay_back` is called now.
+1. Load its run.
+2. Show the manager the question.
+3. If the answer is an amount, give it to the run and go on. `pay_back` is called now. If it's a `No`, decline the question, with the reason, and the run ends.
 4. Make a `tool_result` of it, which is what the model is told.
 
 Then the agent goes on, and writes to the customer.
@@ -268,15 +283,16 @@ The order isn't hers, so there is nothing to pay back, and no manager was asked.
 The rules of your shop are in normal functions. So you can test them without an agent, a model or a graph:
 
 ```python
-print(approve_refund(ida, "A1", 300, "broken"))  # 300
+customer = Services("ida", Shop())
+print(approve_refund(customer, "A1", 300, "broken"))  # 300
 
 try:
-    approve_refund(ida, "A1", 900, "broken")
+    approve_refund(customer, "A1", 900, "broken")
 except NodeError as error:
     print(error)  # A1 cost only 300 kr.
 ```
 
-Whatever a customer gets the model to write, these rules hold.
+Whatever a customer gets the model to write, these rules hold. And whatever the manager types, nobody gets back more than they paid.
 
 ## Make it yours
 

@@ -6,14 +6,19 @@ The agent can pay money back for an order. But a person has to approve it first,
 
 This is how it goes:
 
-1. The person writes "Refund A1."
+1. Ida, who works in support, writes "Refund A1."
 2. The agent calls the [tool](glossary.md#tool) `refund`, and it asks: "Pay 50 back for A1?"
-3. The person says yes, and the money is paid.
+3. A colleague, Bo, says yes, and the money is paid.
 4. The agent goes on, and tells how it went.
 
 There can be days between two of those steps. So everything you keep between two requests is JSON, and any process can take the next one.
 
 You need two routes: one for what the person writes, and one for an answer to a question.
+
+```bash
+uv add syv-conductor-ai "syv-conductor-providers[fastapi]"
+uv add --dev httpx
+```
 
 !!! tip
     Put the blocks on this page after one another in a file, and you have the whole app. It runs as it is, since a scripted model stands in for a real one.
@@ -136,7 +141,7 @@ So a request *takes* the chat before it does anything:
 ```python
 from fastapi import HTTPException
 
-chats: dict[str, str] = {}  # yours: a table in your database, with who may see and answer each chat
+chats: dict[str, str] = {}  # yours: a table in your database
 
 
 def read(chat_id: str) -> Chat | None:
@@ -223,13 +228,17 @@ Now the web part. `RefusalRoute` makes a wrong answer a 422 that says what is wr
 from typing import Annotated
 
 from conductor_providers.fastapi import RefusalRoute
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Header
 
 router = APIRouter(route_class=RefusalRoute)
 
 
-def caller() -> str:
-    return "ida"  # yours: who is calling
+def caller(x_user: Annotated[str, Header()]) -> str:
+    return x_user  # yours: your login. This one believes whatever the header says
+
+
+def may_answer(user: str, chat: Chat) -> bool:
+    return user != chat.user  # yours: who approves. Here it's anybody but the one who asked
 
 
 class Prompt(BaseModel):
@@ -246,6 +255,8 @@ class Answers(BaseModel):
 @router.post("/chats/{chat_id}")
 async def say(chat_id: str, prompt: Prompt, user: Annotated[str, Depends(caller)]) -> Reply:
     chat = read(chat_id) or Chat(user=user)
+    if chat.user != user:
+        raise HTTPException(404, "No such chat.")
     if open_questions(chat):
         raise HTTPException(409, "A question waits for an answer first.")
     if prompt.text is None and not runs_of(chat):
@@ -256,14 +267,18 @@ async def say(chat_id: str, prompt: Prompt, user: Annotated[str, Depends(caller)
 
 It checks first, and takes the chat after. So a request that is refused has done nothing.
 
-### What the person answers
+The first check is that the chat is the caller's own. The agent runs as the user who has the chat, so nobody else may write in it.
+
+### What the colleague answers
 
 ```python
 @router.post("/chats/{chat_id}/calls/{call_id}")
-async def answer(chat_id: str, call_id: str, body: Answers) -> Reply:
+async def answer(chat_id: str, call_id: str, body: Answers, user: Annotated[str, Depends(caller)]) -> Reply:
     chat = read(chat_id)
     if chat is None or call_id not in (runs := runs_of(chat)):
         raise HTTPException(404, "No such call.")
+    if not may_answer(user, chat):
+        raise HTTPException(403, "Somebody else has to answer this.")
     run = runs[call_id].answer(body.answers)  # refused, if no such question is open
     take(chat_id, chat)
     run = await run.resume(context=Services(chat.user))
@@ -284,13 +299,14 @@ This route doesn't call the model. When no questions are left, the client sends 
 
 ## Try it
 
-The person asks for a refund, and gets a question back:
+Ida asks for a refund, and gets a question back:
 
 ```python
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
-first = client.post("/chats/c1", json={"text": "Refund A1."}).json()
+ida, bo = {"x-user": "ida"}, {"x-user": "bo"}
+first = client.post("/chats/c1", json={"text": "Refund A1."}, headers=ida).json()
 [question] = first["questions"]["call-1"]
 print(question["prompt"])  # Pay 50 back for A1?
 ```
@@ -298,21 +314,22 @@ print(question["prompt"])  # Pay 50 back for A1?
 The question wants a `bool`. So what if the client sends `"yes"`?
 
 ```python
-wrong = client.post("/chats/c1/calls/call-1", json={"answers": {question["id"]: "yes"}})
+wrong = client.post("/chats/c1/calls/call-1", json={"answers": {question["id"]: "yes"}}, headers=bo)
 print(wrong.status_code)  # 422
 ```
 
-It's refused, and nothing has happened. Now let's send a real answer, and send it twice:
+It's refused, and nothing has happened. Now let's send a real answer. Ida tries first, and then Bo sends it twice:
 
 ```python
 right = {"answers": {question["id"]: True}}
-print(client.post("/chats/c1/calls/call-1", json=right).json()["questions"])  # {}
-print(client.post("/chats/c1/calls/call-1", json=right).status_code)  # 422
-print(client.post("/chats/c1", json={}).json()["text"])  # {'outputs': {'result': 'paid 50'}, 'failed_calls': []}
+print(client.post("/chats/c1/calls/call-1", json=right, headers=ida).status_code)  # 403
+print(client.post("/chats/c1/calls/call-1", json=right, headers=bo).json()["questions"])  # {}
+print(client.post("/chats/c1/calls/call-1", json=right, headers=bo).status_code)  # 422
+print(client.post("/chats/c1", json={}, headers=ida).json()["text"])  # {'outputs': {'result': 'paid 50'}, 'failed_calls': []}
 print(payments)  # ['50 for A1, by ida']
 ```
 
-The second answer was refused, and the money was paid once. 🎉
+Ida can't approve a refund that Ida asked for. Bo's second answer was refused, and the money was paid once. 🎉
 
 ## When something goes wrong
 

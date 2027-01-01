@@ -9,7 +9,7 @@ hide:
 
 # Run graphs of typed Python functions
 
-You write the functions. Someone else wires them together in an editor, and the [graph](glossary.md#graph) they draw reaches you as JSON. Conductor checks it, tells you what's wrong with it, and runs it.
+You write the functions, and connect them in a [graph](glossary.md#graph). Conductor checks it, runs it, and waits when a person has to decide. And since a graph is plain JSON, the people who use your app can make their own.
 
 </div>
 <figure class="home-graph">
@@ -47,7 +47,7 @@ uv add syv-conductor
 uvx library-skills --all --yes
 ```
 
-Your coding agent gets skills that teach it conductor, and a reference it can read offline.
+Your coding agent gets skills that teach it conductor, and a reference it can read offline. The command links the skills of every package you have installed.
 
 [Work with an agent](work-with-an-agent.md){ .md-button .md-button--primary }
 
@@ -99,7 +99,19 @@ print(graph.run_sync({"text": "a\nb\nc"}).outputs)  # {'result': 'A!+B!+C!'}
 
 <div class="home-more" markdown>
 
-## See a whole one
+## Is it for you?
+
+- **A step is slow, or costs money.** What is done is saved, and isn't done again when something after it fails or changes.
+- **A person decides in the middle.** They may take days, and your server may restart in the meantime.
+- **Your users put the steps together.** You decide which functions they get, and conductor tells them what is wrong with what they made.
+
+If a normal function with a `for` loop does the job, write that. And conductor has no editor of its own. It gives yours the nodes, their inputs and the problems to show, as JSON.
+
+</div>
+
+<div class="home-more" markdown>
+
+## Three whole examples
 
 - **[Approve invoices over HTTP](example-invoices.md).** A web API where a manager says yes or no, a week later if need be.
 - **[A table from a pile of documents](example-documents.md).** A model reads each receipt once, four at a time.

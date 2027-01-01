@@ -33,7 +33,9 @@ print(city.describe().inputs["address"].type)              # Address
 
 There's nothing to register. The editor knows the type by the name of the class, and people read the name written out: `DeliveryAddress` becomes "Delivery address".
 
-A dataclass and an enum work the same way, and so does such a class from a library.
+An enum works the same way, and so does such a class from a library.
+
+So does a dataclass, as an input. But if you *return* a dataclass, each field becomes an output of its own. That's how a node gets [several outputs](nodes-branches.md). To return it as one value, make it a pydantic model instead, or put `@host_type` on it.
 
 !!! warning
     Never change a value your node is given. Every node that reads it gets the same object.
@@ -238,11 +240,20 @@ Where did `phone` go? `Contact` doesn't have it, so it was dropped. A `Table[Con
 !!! note
     A column has one type. So `1` next to `2.5` becomes `1.0`, and `1` next to `"x"` is refused. Inside one cell, lists and objects can be at most 20 deep.
 
+In JSON, a table is written by column, and not by row. So this is what a client gets when your graph returns one over HTTP:
+
+```json
+{"columns": [
+  {"name": "name", "type": "str", "values": ["Ida"]},
+  {"name": "email", "type": "str", "values": ["ida@a.dk"]}
+]}
+```
+
 There is more you can do with tables: [go through the rows](nodes-any-type.md#look-inside-the-type), or [let people pick a column](nodes-any-type.md#the-name-of-a-column).
 
 ## A type that takes another
 
-An edge goes from an output to an input of the same class, or of a parent class. Anything else is refused, with [`type_mismatch`](problems.md#type_mismatch).
+An edge goes from an output to an input that can take its values: the same class, a parent class, or a wider type, such as an `int` into a `float`. Two classes that have nothing to do with each other can't be connected. That's a [`type_mismatch`](problems.md#type_mismatch).
 
 So you can't connect a `Celsius` to a `Temperature`. Unless `Temperature` accepts it:
 
@@ -300,20 +311,18 @@ So keep the file in a storage of your own, and pass a small value that says wher
 
 ```python
 import hashlib
-from dataclasses import dataclass
 
 storage: dict[str, bytes] = {}  # stands in for your storage
 
 
-@dataclass
-class Photo:
+class Photo(BaseModel):
     key: str
 
 
 def store_photo(data: bytes) -> Photo:
     key = hashlib.sha256(data).hexdigest()
     storage[key] = data
-    return Photo(key)
+    return Photo(key=key)
 
 
 @registry.node("mirror")

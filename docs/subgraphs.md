@@ -77,7 +77,7 @@ The inner nodes work as if you had drawn them in the outer graph:
 - When you cancel a run, or its `timeout` runs out, they stop like any other node.
 - `run.again_sync(...)` [reuses](glossary.md#reuse) their earlier results.
 
-A node with `concurrency=2` never has more than two calls going. It doesn't matter how many words there are, or how many runs.
+A node with `concurrency=2` never has more than two calls going in one process. It doesn't matter how many words there are, or how many runs.
 
 !!! note
     The subgraph itself has no `Policy`. It's never called. Only its inner nodes are.
