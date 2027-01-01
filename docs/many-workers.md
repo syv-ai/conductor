@@ -34,6 +34,10 @@ Each stored event has `at`, the time it happened, such as `"2026-12-26T09:30:00.
 
 When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
+## The upgrade from 4.x
+
+Stop every 4.x worker before the first 5.0 one starts: [Upgrading from 4.x to 5.0](upgrading-to-5.0.md#stop-the-4x-workers-first) says why.
+
 ## The upgrade from 3.0
 
 Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
