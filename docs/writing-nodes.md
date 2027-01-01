@@ -99,6 +99,7 @@ You can also say exactly how a graph is wired. Each place in it is written `"nod
 - `edges=[("shout.result", "count-letters.text")]` lists the edges.
 - `constants={"shout.text": "hey"}` gives an input a fixed value, the same on every run.
 - `defaults={"shout.text": "hey"}` makes an input a graph input, with a value the caller may change.
+- `inputs={"mark": "shout.mark"}` makes an input a graph input of that name. An input with a default is one only when it is named here or in `defaults`, and it keeps its default.
 
 ```python
 fixed = Graph.compile(make_graph(shout, constants={"shout.text": "hey"}), registry)

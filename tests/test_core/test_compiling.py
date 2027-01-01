@@ -1560,10 +1560,35 @@ def test_with_inputs_refuses_every_problem_at_once():
         ("unknown_graph_input", ("inputs", "typo")),
     ]
     assert [p.msg for p in refused.value.problems if p.type == "unknown_graph_input"] == [
-        f"The graph has no input '{name}'. Use the name of one of its inputs, or declare '{name}' "
-        "under the graph's inputs."
+        f"The graph has no input '{name}'. Use the name of one of its inputs, or declare '{name}' under the graph's "
+        "inputs and name it as the graph_input of the node's input that takes it."
         for name in ("text", "typo")
     ]
+
+
+def test_an_input_left_at_its_default_can_be_given_by_doing_what_the_refusal_says():
+    """``make_graph`` leaves out an input with a default. The refusal names both changes to the record, in its JSON, so a
+    person who only has the graph over HTTP can make them."""
+
+    @node("mark")
+    def mark(line: str, sign: str = "!") -> str:
+        return line + sign
+
+    registry = registry_of(mark)
+    record = make_graph(mark).model_dump(mode="json", exclude_unset=True)
+    given = {"line": "a", "sign": "?"}
+    with pytest.raises(InvalidCallError) as refused:
+        Graph.compile(record, registry).run_sync(given)
+    (problem,) = refused.value.problems
+    assert (
+        "declare 'sign' under the graph's inputs and name it as the graph_input of the node's input"
+        in problem.msg
+    )
+
+    record["inputs"]["sign"] = {}
+    record["nodes"]["mark"]["inputs"]["sign"] = {"graph_input": "sign"}
+
+    assert Graph.compile(record, registry).run_sync(given).outputs == {"result": "a?"}
 
 
 def test_a_table_graph_input_given_one_record_or_a_wrong_key_inside_is_refused_as_its_value_not_as_its_name():
