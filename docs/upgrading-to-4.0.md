@@ -6,7 +6,7 @@ If you are on 2.x, [upgrade to 3.0](upgrading-to-3.0.md) first.
 
 You change your code on a branch, run a check on the graphs and runs you have stored, and mend what it finds while 3.0 still runs. Then you deploy. You don't have to stop 3.0 first, and you can go back.
 
-The page is long because it covers everything. You won't need all of it: begin with the two tables, search your code for what they say, and read on only where you get a hit. If you don't use `syv-conductor-providers`, skip the [worker](glossary.md#worker) and the routes.
+The page is long because it covers everything. You won't need all of it. Begin with the two tables, and search your code for what they say. Then read [The routes](#the-routes) if you have HTTP clients, [Where the worker is imported from](#where-the-worker-is-imported-from) if you use the worker, and the headings of [What behaves differently](#what-behaves-differently). And always run [the check](#what-to-change-in-stored-data). If you don't use `syv-conductor-providers`, skip the [worker](glossary.md#worker) and the routes.
 
 To know why something changed, look in the [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md), which also has every detail. The reference, `python -m conductor.about`, has the rules of 4.0.
 
@@ -40,6 +40,7 @@ Search your code for each as plain text, such as `rg -F '.again('`. Without `-F`
 | A problem inside a subgraph is no longer in the graph that uses it, so an editor can't mark the inner node by its `loc` | `.loc` | Show it in [the subgraph's own graph](#graphs) |
 | `only_costs_nothing=True`, and `POST /estimate` with a `previous`, count reused calls as finished | `only_costs_nothing`, `/estimate` | Show [the calls left](#estimates): `total - finished - waiting` |
 | Outputs come in the order the nodes run in | `.outputs` | [Sort them by name](#outputs) where the order counts |
+| A number written as text, such as `"0"`, is refused as a date, where it was 1970-01-01 | `date` | Send [the date as text](#dates) |
 | An unnamed column is `""`, never `column_0` | `column_0` | Read [`""`](#tables) |
 | Each event has `at`, so it no longer equals one made by hand, as in a test | `RunEnd(`, `NodeStart(`, `"run_end"`, `"node_start"` | Compare [without the times](#event-times) |
 
@@ -327,7 +328,7 @@ print(danish.words(saved_by_3_0))  # 'shout' has no input 'txet'. Its inputs are
 **It can't find these three**, so look for them yourself:
 
 - **A sentence that can still be filled, but is wrong now.** One for `timeout` may say that the call isn't retried, and it is now. One for `input_given_two_ways` that has only `{input}` has lost the node: write `{node_id}.{input}`. One for `invalid_argument` may say that the type is wrong, and the text may be one JSON can't write.
-- **A code you have no sentence for.** It is shown in English. A test such as the one in [In your own words](OVERVIEW.md#in-your-own-words) names them.
+- **A code you have no sentence for.** It is shown in English. A test such as the one in [In your own words](OVERVIEW.md#in-your-own-words) names them. That test is written for 5.0. Here, write `.codes` where it says `.types`, and `with_sentences` where it says `reword`.
 - **Code that compares `problem.type`** with a code that is gone or split. It never matches, and nothing says so.
 
 This table has every code and `ctx` key that changed. "Reworded" means that conductor's own sentence has changed, so read yours again.
@@ -389,7 +390,7 @@ This table has every code and `ctx` key that changed. "Reworded" means that cond
 
 ## What behaves differently
 
-This part has the details. [The table above](#what-changes-with-no-error) says what to look for first, and links to the parts you need.
+This part has the details. [The table above](#what-changes-with-no-error) says what to look for first. It doesn't have everything, so read the headings here too.
 
 ### Graphs
 

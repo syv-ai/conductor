@@ -7,7 +7,7 @@ That's useful when a run takes longer than a request. Maybe a [node](glossary.md
 You get routes to start a run, follow its events, answer its questions, go on with it and cancel it. They work the same with one server process or ten.
 
 ```bash
-uv add "syv-conductor-providers[fastapi]"
+uv add "syv-conductor-providers[fastapi]" uvicorn
 ```
 
 !!! tip
@@ -80,12 +80,17 @@ There are three parts in it:
 - **The [worker](glossary.md#worker)** runs them. It gets its nodes from `nodes_for`.
 - **The router** puts HTTP routes in front of the worker.
 
+!!! warning
+    One of the routes is `POST /runs`, and it runs any graph that is sent to it, made of the nodes you offer. That's what you want when your users make graphs in an editor. But then [guard it](#who-may-run-any-graph).
+
+    Do you choose the graphs yourself? Then leave the router out, and write your own routes, as in [Approve invoices over HTTP](example-invoices.md).
+
 The lines marked `yours` are where your own login and your own nodes go. We'll come back to `run_metadata`, `own_runs` and `run_context` further down.
 
 ### Start it
 
 ```bash
-uvicorn app:app
+uv run uvicorn app:app
 ```
 
 Open `http://localhost:8000/docs`, and you'll see all the routes in FastAPI's interactive docs.
@@ -300,11 +305,11 @@ def every_run() -> Callable[[dict[str, str]], bool]:
 
 ### What you get back
 
-Every route under `/runs`, but the one for events, gives you the run as it is after the call:
+Every route under `/runs`, but the one for events, gives you the run as it is after the call. A `POST` gives it with a 202, since the run may go on after you have your answer:
 
 - `id`, and `metadata` as the JSON the run keeps, whatever type you gave the worker.
 - `status`, and `cause`, the problem that ended the run, if one did.
-- `waiting`: the questions that wait for a person.
+- `waiting`: the questions that wait for a person. Each one also has all the inputs of the node that asks, so give that node only what the person may see.
 - `outputs`, once the run is `complete`.
 - `failed_calls`: the calls that failed without ending the run.
 - `progress`: how far it is.
@@ -373,7 +378,7 @@ The stream ends when the run stops running. The browser opens it again by itself
 
 So when a person answers a question on your page, you don't have to do anything more. The page keeps its `EventSource`, and the next events come within seconds, there and on every other page that follows the run.
 
-If you want them at once, or you closed the stream at its `run_end`, open a new `EventSource`. It begins at the run's first event, so clear what you drew.
+If you want them at once, call `source.close()` and open a new `EventSource`. Do that too if you closed the stream at its `run_end`. It begins at the run's first event, so clear what you drew.
 
 !!! note
     A client that isn't a browser does the same by hand. It opens the stream again with the header `Last-Event-ID`, set to the `id` of the last event it got, and stops when it gets a 204.
@@ -385,7 +390,7 @@ If you want them at once, or you closed the stream at its `run_end`, open a new 
 
 A run can ask one person while its other nodes are still working. So an answer may arrive while the run is running.
 
-The answer is then queued, and you get a 202 with the run still `running`. When the run stops, it gets everything in the queue, in the order it came.
+The answer is then queued, and you get the run back, still `running`. When the run stops, it gets everything in the queue, in the order it came.
 
 If it turns an answer down, you find it in the run's `refused`, by its waiting id.
 
@@ -405,14 +410,13 @@ The calls it made are kept, so `again` can start a new run that reuses them.
 
 The reason is in the `ctx.reason` of the run's `cause`, and in its `run_end` event.
 
-Some finer points:
-
-- If another worker has the run, it hears about the cancel the next time it saves the run or renews its hold on it. Calls may still be made until then.
-- A cancel wins over the answers in the queue, whether they came before or after it. They are kept on the run, and it ends `cancelled` all the same.
-- Of a cancel and a decline, the one sent first wins.
-- If the run can't be loaded, it ends `cancelled`, with everything queued in `refused`, also a decline that was sent first.
-- If you cancel twice, the first reason is kept.
-- A handed-back run with answers still in its queue is cancelled the way a running one is.
+??? note "The finer points"
+    - If another worker has the run, it hears about the cancel the next time it saves the run or renews its hold on it. Calls may still be made until then.
+    - A cancel wins over the answers in the queue, whether they came before or after it. They are kept on the run, and it ends `cancelled` all the same.
+    - Of a cancel and a decline, the one sent first wins.
+    - If the run can't be loaded, it ends `cancelled`, with everything queued in `refused`, also a decline that was sent first.
+    - If you cancel twice, the first reason is kept.
+    - A handed-back run with answers still in its queue is cancelled the way a running one is.
 
 ### A client made from the OpenAPI page
 
@@ -608,7 +612,7 @@ handler.setFormatter(logging.Formatter("%(levelname)s %(name)s run=%(run_id)s %(
 logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to tag every record
 ```
 
-Every record the handler gets now has `record.run_id`: the worker's, conductor's and your nodes' own. It's `None` for what isn't about a run.
+Every record the handler gets now has `record.run_id`: the worker's, conductor's and your nodes' own. It's `None` for what is logged while no worker is going on with a run, such as in a route of yours, also when the line is about a run. There, give it yourself: `extra={"run_id": run_id}`.
 
 ## Your own routes
 

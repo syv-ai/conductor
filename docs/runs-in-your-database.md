@@ -238,7 +238,12 @@ class WaitingSinceStore(OwnRunStore):
 Why is the note kept by the part of the id before the `~`? The part after it changes when you deploy a change to the node's code. The part before it is the call, and a call that was answered never asks again in its run. So the question keeps its waiting time across a deploy.
 
 !!! note
-    Each `Waiting` carries the inputs of the call that asks, so `outcome` can be large. That's why it isn't written at every save, but when the run stops, when it takes an answer while no worker has it, at the first save after a worker takes the run, and when another call has asked or has failed and been skipped.
+    Each `Waiting` carries the inputs of the call that asks, so `outcome` can be large. That's why it's written only when:
+
+    - the run stops
+    - the run takes an answer while no worker has it
+    - a worker has taken the run, and saves it for the first time
+    - another call has asked, or has failed and been skipped
 
     How far the run is changes all the time, so it isn't in `outcome`. Get it with `RunView.of_row(row).progress`, as in [Reading a run from your table](#reading-a-run-from-your-table).
 
@@ -441,7 +446,7 @@ Always commit first. Then a transaction that is rolled back never starts a run.
 
 Another worker may get to the run before your `resume` does. That's fine: you get the run back as it is.
 
-It's the same for a cancel and a decline. If the `RunWrite` had an `event`, the run has ended, and `resume` gives it back so. If it had none, it's queued, and `resume` tells the worker that has the run at once.
+It's the same for a cancel and a decline. If the `RunWrite` had an `event`, the run has ended, and `resume` gives it back so. If it had none, it's queued. If this worker has the run, `resume` tells it at once. Another worker hears it the next time it saves the run or renews its hold on it, so within 10 seconds by default.
 
 !!! warning "When there was nothing to write"
     If `writes.answer` or `writes.admit` returns `None`, call `worker.read`, not `worker.resume`. Otherwise, if the run had failed, `resume` would make its failed call again.

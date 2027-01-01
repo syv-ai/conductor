@@ -2,9 +2,12 @@
 
 Does your app run on conductor 4.7? This page takes it to 5.0, one step at a time.
 
-If you are on 3.0, [upgrade to 4.0](upgrading-to-4.0.md) first.
+If you are on an earlier 4.x, upgrade to 4.7 first. If you are on 3.0, [upgrade to 4.0](upgrading-to-4.0.md) first.
 
 Most of the work is in your code, and a type checker finds much of it for you. You do it on a branch, while 4.7 still runs. Then there is one deploy, where you stop the old [workers](glossary.md#worker) before you start the new ones.
+
+!!! warning
+    If you keep runs, there is no way back without a backup. 4.x can't read a run that 5.0 has written, not even one that is done. So don't skip the backup in step 9.
 
 If you have stored graphs, four ready-made nodes need a closer look: `control-decide`, `control-choose`, `control-switch` and `text-join`. Graphs that use them have to be rewritten, and there is a function for it below. Below, they are called "the four nodes".
 
@@ -24,7 +27,7 @@ You don't have to read the whole page. Follow the steps, and skip those that are
 | | **On the day of the deploy** | |
 | 7 | [Stop new runs, and finish or cancel the old ones](#stop-new-runs-and-finish-the-old-ones) of the graphs you rewrite | you have none of the four nodes |
 | 8 | [Stop every 4.x worker](#stop-the-4x-workers-first) | you have no worker |
-| 9 | Rewrite the stored graphs, and keep a copy of the old ones, in case you go back. Put the code and the clients out | |
+| 9 | Back up the runs and their events, and the stored graphs, now that nothing writes. Then rewrite the stored graphs, and put the code and the clients out | |
 
 !!! warning "Look for **No error**"
     Some changes give no error: your code still runs, and does something else. They are marked **No error** on this page. Nothing will tell you about them, so search your code for those.
@@ -575,4 +578,4 @@ An estimate no longer calls `context`.
 
 1. On 4.7: find the graphs and the runs that use the four nodes.
 2. On a branch: change your code, run a type checker and your tests, and rewrite the graphs on a copy.
-3. On the day: stop new runs, finish the old ones, stop every 4.x worker, rewrite the stored graphs, and start 5.0. Keep a copy of the old graphs, in case you go back.
+3. On the day: stop new runs, finish the old ones, stop every 4.x worker, back up the runs and the graphs, rewrite the stored graphs, and start 5.0.

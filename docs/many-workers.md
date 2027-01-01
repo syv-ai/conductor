@@ -5,7 +5,7 @@ You can run as many [workers](glossary.md#worker) on one [store](glossary.md#sto
 There is nothing to set up. If you have the [app from the last page](serving-runs.md#the-smallest-app), this starts four processes, each with a worker, on the same SQLite file:
 
 ```bash
-uvicorn app:app --workers 4
+uv run uvicorn app:app --workers 4
 ```
 
 A run that one process started can be read, followed and answered through any of the others. And if a process dies, another one goes on with its runs.
@@ -51,6 +51,8 @@ When a worker shuts down, it:
 3. Saves the run, and hands it back.
 
 Another worker picks the run up within seconds, and no call that finished is made twice.
+
+Give the process time for that. If it's killed before its longest call is done, that call is made again.
 
 ## Share the load
 
@@ -133,9 +135,11 @@ async def move_run(
 
 The new run has an id of its own, so point your links at it. It starts with the worker's own `max_items`.
 
-What the edit didn't touch isn't called again, and questions that are answered keep their answers. For a question that still waits:
+A call isn't made again if its node has the same id and gets the same arguments, and a question that is answered there keeps its answer. So don't rename a node in the edit: under a new id it's called again, and asks again.
 
-- If the edit left its call as it was, it goes on waiting. If it has another place in the graph now, an answer to its old id is refused as `not_waiting`, with the new id in `ctx.moved_to`.
+For a question that still waits:
+
+- If the edit left its call as it was, it goes on waiting. In a series, its item may have another place in the list now. Then an answer to its old id is refused as `not_waiting`, with the new id in `ctx.moved_to`.
 - If the edit changed the call's arguments, or you changed its node's code, the question is asked again under a new id.
 
 !!! note "When a default has changed"
@@ -192,7 +196,7 @@ An event stored by conductor 3.0 has neither. Read into `Event`, both are `None`
 
 - Start as many workers as you like on one store. Each serves every run.
 - If one dies, another goes on from the last checkpoint. `checkpoint_every` decides how much is done again.
-- A deploy loses nothing.
+- A deploy loses nothing, if the process gets the time to finish its calls.
 - `max_runs` shares the load, and `timeout` limits the time.
 - A run keeps the graph it was started with, but not the nodes.
 
