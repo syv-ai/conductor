@@ -777,7 +777,7 @@ def test_scenario_14_without_the_for_each_wire_the_two_series_do_not_nest_and_th
         REGISTRY,
     )
     (problem,) = graph.problems
-    assert (problem.type, problem.loc) == ("series_not_nested", ("llm",))
+    assert (problem.type, problem.loc) == ("series_not_nested", ("nodes", "llm"))
     assert problem.ctx["inputs"] == ["prompt", "text"]
     assert set(problem.ctx["series"]) == {"text-list.result", "upload.result"}
 
@@ -793,7 +793,7 @@ def test_scenario_14b_the_summary_of_several_refuses_one_document_and_takes_an_u
         REGISTRY,
     )
     assert [(p.type, p.loc) for p in one_document.problems] == [
-        ("type_mismatch_series_given_one_value", ("llm-all", "texts"))
+        ("type_mismatch_series_given_one_value", ("nodes", "llm-all", "inputs", "texts"))
     ]
     ASKED.clear()
     an_upload = Graph.compile(

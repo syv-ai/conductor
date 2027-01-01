@@ -409,7 +409,8 @@ def item_limit(*loc: str | int, series: str, items: int, max_items: int) -> str:
     To fix it, call ``run.with_max_items(n).resume_sync()``. It goes on with a higher limit, and calls nothing again.
 
     Args:
-        loc: The call that returned the series. ``("inputs", name)`` for a list the caller gave.
+        loc: The call that returned the series. For a list no call returned, its path in the graph record: ``("inputs",
+            name)`` for one the caller gave, or the input of a subgraph node with a constant.
         series: The series, written as its source, like ``"lines.result"``, or as its graph input, ``"texts"``.
         items: How many items it has.
         max_items: The run's item limit.

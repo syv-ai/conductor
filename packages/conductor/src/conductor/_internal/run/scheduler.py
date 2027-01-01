@@ -171,7 +171,6 @@ from typing import Any, Literal
 
 from conductor._internal.ask import Ask
 from conductor._internal.base import ItemIndexes, Loc, NodePath, place_text
-from conductor._internal.graph import GRAPH
 from conductor._internal.node import LONGEST_WAIT, RunningCalls, shared_running_calls
 from conductor._internal.problem import (
     LOGGER,
@@ -1688,7 +1687,8 @@ class Scheduler:
         for series, given in self.outcomes.lists_given.items():
             if series in self.limited_series and length(given) > self.max_items:
                 path, name = series
-                loc = ("inputs", name) if path == GRAPH else (*path, name)
+                # no call made the list, so the problem is at the place that gave it, as a refusal's is
+                loc = (*(step for node_id in path for step in ("nodes", node_id)), "inputs", name)
                 self._end_over_item_limit(
                     loc, place_text(path, name), length(given), self.max_items
                 )

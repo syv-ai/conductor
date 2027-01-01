@@ -1197,7 +1197,7 @@ def test_one_value_per_word_into_a_series_input_is_a_type_mismatch_and_collectin
     assert _one_value_problems(Graph.compile(ranked, registry)) == [
         (
             "type_mismatch_series_given_one_value",
-            ("rank", "everyone"),
+            ("nodes", "rank", "inputs", "everyone"),
             "'upper.result' gives each call of 'rank' one str, but 'rank.everyone' takes a Series of str. "
             "To give it every item of a loop, collect them first in a node outside the loop that takes a "
             "Series. Else make it an input that takes one str.",
@@ -1261,7 +1261,7 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
     registry, (flat, in_subgraph), inside = drawn(both)
     refused = _one_value_problems(Graph.compile(flat, registry))
     assert [problem[:2] for problem in refused] == [
-        ("type_mismatch_series_given_one_value", ("both", "a"))
+        ("type_mismatch_series_given_one_value", ("nodes", "both", "inputs", "a"))
     ]
     assert _one_value_problems(Graph.compile(inside, registry)) == refused
     assert not Graph.compile(in_subgraph, registry).is_runnable
@@ -1290,9 +1290,9 @@ def test_a_subgraph_called_per_word_that_collects_a_value_it_makes_once_is_refus
     registry = registry_of(_words, upper, _gather, _rank, rank_one, rank_among)
     per_word = make_graph(_words, rank_one, edges=[("words.result", "rank-one.word")])
     refused = Graph.compile(per_word, registry).problems
-    assert [(p.type, p.loc) for p in refused] == [("subgraph_has_problems", ("rank-one",))]
+    assert [(p.type, p.loc) for p in refused] == [("subgraph_has_problems", ("nodes", "rank-one"))]
     assert [(p.type, p.loc) for p in Graph.compile(rank_one.graph, registry).problems] == [
-        ("type_mismatch_series_given_one_value", ("rank", "everyone"))
+        ("type_mismatch_series_given_one_value", ("nodes", "rank", "inputs", "everyone"))
     ]
     takes_the_series = make_graph(
         _words,
@@ -1335,8 +1335,8 @@ def test_every_edge_that_gives_a_series_input_one_value_is_a_problem_a_script_ca
         if problem.type == "type_mismatch_series_given_one_value"
     )
     assert one_value == [
-        ("title.result", ("join-title", "texts")),
-        ("upper.result", ("join-upper", "texts")),
+        ("title.result", ("nodes", "join-title", "inputs", "texts")),
+        ("upper.result", ("nodes", "join-upper", "inputs", "texts")),
     ]
 
 
@@ -1352,8 +1352,8 @@ def test_a_series_input_downstream_of_an_input_not_wired_yet_gets_the_problem_it
     )  # upper.text may yet be wired to a loop, which would make join collect
     problems = Graph.compile(half_drawn, registry_of(upper, join)).problems
     assert sorted((p.type, p.loc) for p in problems) == [
-        ("input_has_no_value", ("upper", "text")),
-        ("type_mismatch_series_given_one_value", ("join", "texts")),
+        ("input_has_no_value", ("nodes", "upper", "inputs", "text")),
+        ("type_mismatch_series_given_one_value", ("nodes", "join", "inputs", "texts")),
     ]
 
 
@@ -1370,8 +1370,8 @@ def test_an_invalid_constant_upstream_does_not_hide_a_one_value_downstream():
     )
     problems = Graph.compile(record, registry_of(repeat, join)).problems
     assert sorted((p.type, p.loc) for p in problems) == [
-        ("invalid_value", ("repeat", "times")),
-        ("type_mismatch_series_given_one_value", ("join", "texts")),
+        ("invalid_value", ("nodes", "repeat", "inputs", "times")),
+        ("type_mismatch_series_given_one_value", ("nodes", "join", "inputs", "texts")),
     ]
 
 
@@ -1396,8 +1396,10 @@ def test_a_subgraph_collecting_a_node_it_calls_once_is_refused_on_its_own_and_pe
     def refused(record: Any) -> list[tuple[Any, ...]]:
         return [(p.type, p.loc) for p in Graph.compile(record, registry).problems]
 
-    assert refused(own_record) == [("type_mismatch_series_given_one_value", ("join", "texts"))]
-    assert refused(per_word) == [("subgraph_has_problems", ("shout-all",))]
+    assert refused(own_record) == [
+        ("type_mismatch_series_given_one_value", ("nodes", "join", "inputs", "texts"))
+    ]
+    assert refused(per_word) == [("subgraph_has_problems", ("nodes", "shout-all"))]
     assert Graph.compile(flat, registry).run_sync({"text": "a b"}).outputs == {"result": "A+B"}
 
 
@@ -2055,7 +2057,7 @@ def test_a_column_of_a_table_is_no_source_until_the_table_is_split():
         edges=(("c.result.email", "u.text"),),
     )
     assert [(p.type, p.loc) for p in compiled.problems] == [
-        ("unknown_output_field_of_whole_table_or_list", ("u", "text"))
+        ("unknown_output_field_of_whole_table_or_list", ("nodes", "u", "inputs", "text"))
     ]
     assert (
         problems(
@@ -2541,7 +2543,7 @@ def test_a_constant_cell_its_column_type_cannot_read_is_a_compile_problem_naming
     (problem,) = compiled.problems
     assert (problem.type, problem.loc, problem.ctx["column"]) == (
         "invalid_value",
-        ("d", "rows"),
+        ("nodes", "d", "inputs", "rows"),
         "when",
     )
     assert (
@@ -2604,7 +2606,7 @@ def test_series_from_different_branches_names_the_node_they_go_into():
 
     (problem,) = Graph.compile(record, registry).problems
 
-    assert (problem.type, problem.loc) == ("series_from_different_branches", ("c",))
+    assert (problem.type, problem.loc) == ("series_from_different_branches", ("nodes", "c"))
     assert (problem.ctx["node_id"], problem.ctx["inputs"]) == ("c", ["a", "b"])
 
 
@@ -2686,7 +2688,7 @@ def test_two_edges_into_one_input_that_can_both_have_a_value_are_a_problem_never
     (problem,) = compiled.problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "several_edges_into_one_input",
-        ("m", "text"),
+        ("nodes", "m", "inputs", "text"),
         {"node_id": "m", "input": "text", "sources": ["a.result", "b.result"]},
     )
 
@@ -3291,7 +3293,7 @@ def test_two_series_into_one_subgraph_node_are_one_problem_with_the_outer_graphs
     (problem,) = compiled.problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "series_not_nested",
-        ("sub",),
+        ("nodes", "sub"),
         {"node_id": "sub", "series": ["d1.result", "d2.result"], "inputs": ["a", "b"]},
     )
     assert "sub/" not in problem.msg
@@ -3425,7 +3427,9 @@ def test_a_subgraph_node_wired_from_upstream_needs_every_other_input_wired_too()
     }
     compiled = Graph.compile(record, registry_of(upper, pair, inner))
 
-    assert [(p.type, p.loc) for p in compiled.problems] == [("input_has_no_value", ("e", "b"))]
+    assert [(p.type, p.loc) for p in compiled.problems] == [
+        ("input_has_no_value", ("nodes", "e", "inputs", "b"))
+    ]
 
 
 def _nested() -> Any:

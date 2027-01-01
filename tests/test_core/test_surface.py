@@ -202,7 +202,7 @@ def test_a_problem_dumps_to_json_and_reads_back():
 
     assert dumped == {
         "type": "unknown_input",
-        "loc": ["s", "facter"],
+        "loc": ["nodes", "s", "inputs", "facter"],
         "msg": told.msg,
         "ctx": {"node_id": "s", "input": "facter", "version": 1},
     }
@@ -245,7 +245,7 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
         assert filled(kind.sentence, problem.ctx) == problem.msg
 
 
-def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
+def test_an_edge_from_an_output_that_is_not_there_says_to_name_one_there_is():
     graph = Graph.compile(
         {
             "nodes": {
@@ -262,8 +262,8 @@ def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     (found,) = graph.problems
     assert (found.type, found.ctx, found.msg) == (
         "unknown_output",
-        {"node_id": "b", "input": "value", "source": "a.reslt"},
-        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge.",
+        {"source": "a.reslt"},
+        "'a.reslt' isn't an output of its node. Name one of the node's outputs, which its graph's describe() lists, or remove what reads 'a.reslt'.",
     )
 
 
@@ -282,7 +282,7 @@ def test_a_wrong_constant_names_the_input_and_the_type_but_never_the_value():
     )
 
     (found,) = graph.problems
-    assert (found.type, found.loc) == ("invalid_value", ("s", "factor"))
+    assert (found.type, found.loc) == ("invalid_value", ("nodes", "s", "inputs", "factor"))
     assert "integer" in found.msg
     assert "seventy" not in found.msg and "seventy" not in json.dumps(found.ctx)
 
@@ -293,7 +293,7 @@ def test_a_refused_run_lists_each_problem_with_its_place_and_code():
 
     assert (
         str(raised.value)
-        == "1 problem(s):\n  s.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
+        == "1 problem(s):\n  nodes.s.inputs.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
     )
 
 

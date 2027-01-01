@@ -73,7 +73,7 @@ def test_an_input_that_takes_only_a_constant_refuses_an_edge_and_a_graph_input(
     node_id: str, entry: dict[str, Any], declared: dict[str, Any]
 ):
     assert _problems({"width": entry}, node_id, declared) == [
-        ("input_takes_only_a_constant", ("p", "width"))
+        ("input_takes_only_a_constant", ("nodes", "p", "inputs", "width"))
     ]
 
 
@@ -106,7 +106,10 @@ def test_an_input_a_hook_reads_with_no_value_has_no_value_and_is_told_to_take_a_
         {"nodes": {"p": {"node": "parts", "inputs": {"text": {"constant": "a"}}}}},
         REGISTRY,
     ).problems
-    assert (problem.type, problem.loc) == ("input_has_no_value_constant_only", ("p", "width"))
+    assert (problem.type, problem.loc) == (
+        "input_has_no_value_constant_only",
+        ("nodes", "p", "inputs", "width"),
+    )
     assert problem.msg == "'width' gets no value, and it only takes a constant. Give it one."
 
 
@@ -131,7 +134,7 @@ def test_make_graph_never_makes_it_a_graph_input():
     left_open = make_graph(cut)
     assert list(left_open.nodes["cut"].inputs) == ["text"]
     assert [(p.type, p.loc) for p in Graph.compile(left_open, registry_of(cut)).problems] == [
-        ("input_has_no_value_constant_only", ("cut", "at"))
+        ("input_has_no_value_constant_only", ("nodes", "cut", "inputs", "at"))
     ]
 
 
@@ -225,7 +228,7 @@ def test_a_series_item_can_take_only_a_constant():
         }
     }
     assert [(p.type, p.loc) for p in Graph.compile(record, registry_of(word, pick)).problems] == [
-        ("input_takes_only_a_constant", ("p", "at"))
+        ("input_takes_only_a_constant", ("nodes", "p", "inputs", "at"))
     ]
 
 
@@ -263,7 +266,7 @@ def test_an_input_a_hook_adds_can_take_only_a_constant(
     }
     graph = Graph.compile(record, registry_of(word, settings))
     assert [(p.type, p.loc, p.ctx.get("given")) for p in graph.problems] == (
-        [] if found is None else [(found[0], ("s", "setting0"), found[1])]
+        [] if found is None else [(found[0], ("nodes", "s", "inputs", "setting0"), found[1])]
     )
     assert [i.port.constant_only for i in graph.describe().nodes["s"].inputs] == [True, True]
 

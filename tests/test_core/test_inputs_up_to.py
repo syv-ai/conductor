@@ -226,7 +226,7 @@ def test_a_node_that_cant_be_called_takes_what_its_record_names_and_those_it_rea
     )
 
     assert _refused(lambda: graph.with_inputs(up_to=["after"])) == [
-        ("unknown_input", ("broken", "gone"))
+        ("unknown_input", ("nodes", "broken", "inputs", "gone"))
     ]
     assert set(_names(graph, "broken")) == {"url", "l", "q"}
     assert set(_names(graph, "after")) == {"url", "l", "q", "z"}
@@ -351,7 +351,8 @@ def test_it_refuses_what_up_to_refuses_in_the_same_way(up_to: Any) -> None:
     assert [(p.type, p.loc) for p in ours] == [(p.type, p.loc) for p in theirs]
     if isinstance(up_to, list) and "gone" in up_to:
         assert [(p.type, p.loc, p.ctx) for p in ours] == [
-            ("node_not_in_graph", ("up_to", id), {"node_id": id}) for id in ("gone", "s/l")
+            ("node_not_in_graph", ("up_to", index), {"node_id": id})
+            for index, id in ((1, "gone"), (2, "s/l"))
         ]
         return
     (problem,), (other,) = ours, theirs

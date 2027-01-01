@@ -40,7 +40,7 @@ from pydantic import TypeAdapter, ValidationError
 from typing_extensions import TypeVar
 
 from conductor_providers.log import log
-from conductor_providers.problems import no_such_run
+from conductor_providers.problems import unknown_run
 from conductor_providers.state import RunOutcome, RunState
 
 #: The type of a run's metadata: what the host keeps on it. ``dict[str, str]`` unless the host names a model.
@@ -578,7 +578,7 @@ class GuardedStore(Generic[M]):
             The row as the last try left it.
 
         Raises:
-            InvalidCallError: The row is gone when it is read again (``no_such_run``).
+            InvalidCallError: The row is gone when it is read again (``unknown_run``).
         """
         if read_first:
             row = await self._read_again(row)
@@ -590,11 +590,11 @@ class GuardedStore(Generic[M]):
         """The run's row as the store has it now, read again.
 
         Raises:
-            InvalidCallError: The row is gone (``no_such_run``).
+            InvalidCallError: The row is gone (``unknown_run``).
         """
         read = await self.get(row.stored.id)
         if read is None:
-            raise InvalidCallError([no_such_run()])
+            raise InvalidCallError([unknown_run("run_id")])
         return read
 
     async def expired(self, now: float) -> list[RunRow[M]]:

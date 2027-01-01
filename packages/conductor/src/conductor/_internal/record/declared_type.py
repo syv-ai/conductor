@@ -29,7 +29,7 @@ from pydantic import AfterValidator, Field
 from pydantic_core import PydanticCustomError, PydanticKnownError
 
 from conductor._internal.base import ConductorModel, union_of, with_arguments, writable_text
-from conductor._internal.problem import conductor_error
+from conductor._internal.problem import RECORD_SENTENCES, conductor_error
 from conductor._internal.series import Series
 from conductor._internal.types import TYPE_ID
 
@@ -51,8 +51,7 @@ _MOST_NESTED = 20
 def _not_a_type(text: str) -> PydanticCustomError:
     return conductor_error(
         "not_a_type",
-        "'{text}' isn't written as a type is: a type's id, such as int, or list[...] or Series[...] of a type, with "
-        "| None after one that may be None",
+        RECORD_SENTENCES["not_a_type"],
         {"text": writable_text(text)},
     )
 
@@ -187,7 +186,7 @@ def _check_columns(columns: tuple[ColumnRecord, ...]) -> tuple[ColumnRecord, ...
     for column in columns:
         if column.name in seen:
             raise conductor_error(
-                "repeated_column", "the column '{column}' is listed twice", {"column": column.name}
+                "repeated_column", RECORD_SENTENCES["repeated_column"], {"column": column.name}
             )
         seen.add(column.name)
     return columns
