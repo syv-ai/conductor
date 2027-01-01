@@ -646,6 +646,40 @@ def _read(
         raise ValidationError.from_exception_data(error.title, faults) from None
 
 
+def _at_its_column(
+    table: Mapping[str, list[dict[str, Any]]],
+    read: Callable[[], tuple[pl.DataFrame, dict[str, list[Any]]]],
+) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+    """Reads a table's JSON by calling ``read``, each fault at its path in the JSON (``TableType._walked``).
+
+    ``read`` checks a frame, so it knows a column by its name. In the JSON a column has a place in the list.
+
+    Args:
+        table: The table's JSON.
+        read: Makes the frame of it, and returns what the row type read from it.
+
+    Raises:
+        ValidationError: What ``read`` refused: a cell at ``("cells", index, name, row)``, and a whole column at
+            ``("columns", index)``, or at ``("columns",)`` when the JSON lacks it.
+    """
+    index_of = {column["name"]: index for index, column in enumerate(table["columns"])}
+    try:
+        return read()
+    except ValidationError as error:
+        title = error.title
+        faults = [
+            raised_again(fault, ("cells", index_of[str(name)], name, *in_column))
+            for fault in error.errors()
+            for name, *in_column in [fault["loc"]]
+        ]
+    except PydanticCustomError as error:
+        if (named := (error.context or {}).get("column")) is None:
+            raise
+        place = ("columns", index_of[named]) if named in index_of else ("columns",)
+        title, faults = "Table", [{"type": error, "loc": place, "input": table}]
+    raise ValidationError.from_exception_data(title, faults)
+
+
 def _by_row(error: ValidationError, columns: list[str]) -> ValidationError:
     """Returns ``error``, raised for a table read column by column, with each fault at its row and then its column, in
     the order of the rows, as rows read one by one are refused."""
@@ -825,9 +859,10 @@ def _table_schemas(
         return from_cells((name, [one.get(name) for one in rows]) for name in names), {}
 
     def from_cells(cells: Iterable[tuple[str, list[Any]]]) -> pl.DataFrame:
-        return _frame_of(
+        frame = _frame_of(
             column_of(name, values, cell_types.get(name, cell_type(Any))) for name, values in cells
         )
+        return as_saved(frame, typed)
 
     def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
         # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
@@ -906,6 +941,12 @@ def _table_schemas(
         )
 
     def from_frame(
+        frame: pl.DataFrame, *, given: bool
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        read, cells = checked_frame(frame, given=given)
+        return as_saved(read, typed), cells
+
+    def checked_frame(
         frame: pl.DataFrame, *, given: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         for name, dtype in frame.schema.items():
@@ -988,6 +1029,16 @@ def _table_schemas(
         frame = frame if frame.columns == list(columns) else frame.select(list(columns))
         return of_declared_types(frame), cells
 
+    def from_written(
+        table: Mapping[str, list[dict[str, Any]]], *, from_text: bool
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        return _at_its_column(
+            table,
+            lambda: from_frame(
+                _frame_written(table, declared=declared, from_text=from_text), given=False
+            ),
+        )
+
     def from_frame_form(value: Any) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         frames = FRAMES_INSIDE.get()
         if isinstance(value, pl.DataFrame) or frames is None:
@@ -996,7 +1047,7 @@ def _table_schemas(
         # a frame given alone is held to it by its reader, which sees no frame inside a value
         if (refused := not_finite(read[0])) is not None:
             raise refused
-        return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
+        return frames.read_as(value, Type(source), read[0]), read[1]
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
         written = written_form(write)
@@ -1047,24 +1098,18 @@ def _table_schemas(
     no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
-        written = core_schema.no_info_after_validator_function(
-            functools.partial(_frame_written, declared=declared, from_text=from_text), WRITTEN_TABLE
-        )
-        any_form = core_schema.tagged_union_schema(
+        return core_schema.tagged_union_schema(
             {
                 "frame": core_schema.no_info_plain_validator_function(from_frame_form),
                 "rows": rows_form,
                 "written": core_schema.no_info_after_validator_function(
-                    functools.partial(from_frame, given=False), written
+                    functools.partial(from_written, from_text=from_text), WRITTEN_TABLE
                 ),
             },
             discriminator=_table_form,
             custom_error_type=no_table.type,
             custom_error_message=no_table.message_template,
             custom_error_context=no_table.context,
-        )
-        return core_schema.no_info_after_validator_function(
-            lambda read: (as_saved(read[0], typed), read[1]), any_form
         )
 
     read_rows = core_schema.no_info_after_validator_function(from_rows, rows)

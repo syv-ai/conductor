@@ -545,6 +545,33 @@ def test_a_keyword_a_policy_does_not_have_is_refused():
             Policy(**wrong)
 
 
+def test_a_failed_call_is_logged_at_its_place_as_the_runs_cause_names_it(caplog):
+    """A call in no loop is logged by its node alone, and a call in a loop with the item's number."""
+
+    @node("half")
+    def half(n: int) -> int:
+        return 10 // n
+
+    registry = registry_of(half)
+    once = Graph.compile(make_graph(half), registry)
+    looped = Graph.compile(
+        {
+            "inputs": {"n": {"type": "Series[int]"}},
+            "nodes": {"half": {"node": "half", "inputs": {"n": {"graph_input": "n"}}}},
+        },
+        registry,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="conductor"):
+        once.run_sync({"n": 0})
+        looped.run_sync({"n": [1, 2, 0]})
+
+    assert [record.getMessage() for record in caplog.records] == [
+        "node 'half' failed",
+        "node 'half@2' failed",
+    ]
+
+
 @pytest.mark.parametrize("listened", [False, True])
 def test_a_retried_failure_is_logged_whether_or_not_the_run_is_streamed(listened: bool, caplog):
     """One scheduler, with or without a listener: the failure a retry follows goes to the log either way, as a

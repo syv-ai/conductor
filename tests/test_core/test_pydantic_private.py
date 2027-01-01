@@ -18,6 +18,7 @@ from annotated_types import Ge, MaxLen
 from conductor._internal.base import (  # noqa: TID251, PLC2701
     checks_named_by,
     checks_only_a_limit,
+    class_without_a_schema,
     field_checks,
     guessed_limit,
     limit_pydantic_compares,
@@ -40,6 +41,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
+from pydantic.errors import PydanticSchemaGenerationError
 from pydantic.json_schema import GenerateJsonSchema
 from pydantic_core import core_schema
 from pydantic_core.core_schema import TupleSchema
@@ -213,3 +215,15 @@ def test_a_refusal_of_pydantics_own_is_told_from_an_error_a_hosts_class_raises()
         "Model 'Cat' needs a discriminator field for key 'kind'"
     )
     assert reason(Broken) is None
+
+
+def test_the_class_pydantic_has_no_schema_for_is_found_wherever_it_is() -> None:
+    class Plain[T]: ...
+
+    def found(hint: Any) -> type | None:
+        with pytest.raises(PydanticSchemaGenerationError) as raised:
+            TypeAdapter(hint)
+        return class_without_a_schema(raised.value)
+
+    assert found(Plain) is found(dict[str, list[Plain]]) is found(Plain[int]) is Plain
+    assert found(5) is None

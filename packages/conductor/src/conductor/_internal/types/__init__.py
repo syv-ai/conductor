@@ -78,7 +78,7 @@ from .read import (
     written_as_json,
 )
 from .rules import not_a_bool
-from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, json_by_its_class, made_key
+from .type import TABLE_ROW, UNTYPED, Type, TypeRefusal, Walked, json_by_its_class, made_key
 
 __all__ = [
     "FRAMES_INSIDE",
@@ -100,6 +100,7 @@ __all__ = [
     "Param",
     "Type",
     "TypeRefusal",
+    "Walked",
     "a_number",
     "alias_value",
     "allows_extra",
