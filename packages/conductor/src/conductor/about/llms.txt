@@ -2099,7 +2099,7 @@ The core knows nothing of agents. `syv-conductor-pydantic-ai` makes nodes of a r
 
 - A tool is a graph of that one node, with a graph input for each of its inputs that isn't `constant_only`, and runs as any graph does.
 - Its name is the node's id with `_` for each character that isn't an ASCII letter, a digit, `_` or `-`, with a `_` in front where it would start with a digit or `-`, cut at 64 characters. Each input is named by the same rule. Two of the nodes named, or two inputs of one, that come to one name are a `pydantic_ai.UserError` where the toolset is made. The names inside a value are left as they are.
-- Its description is the node's title and description. An input's is its title, or its own name, where that isn't its name in the tool, then its description, then `id: title` for each choice whose title isn't its id.
+- Its description is the node's title and description. An input's is its title, or its own name, where that isn't its name in the tool, then its description, then a line `id: title - description` for each choice. A title that is the choice's id is left out, and a choice with neither has no line. An input's own suggestions aren't in it.
 - Its `metadata` is the node's `id`, `version`, `category`, `tags`, `extra` and `asks`.
 - A named node whose graph has problems is a `pydantic_ai.UserError` there too, such as one with a `constant_only` input and no default. An id the registry doesn't have is a `KeyError`.
 

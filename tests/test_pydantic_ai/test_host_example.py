@@ -143,21 +143,69 @@ async def test_an_answer_to_a_chat_there_is_none_of_is_refused(host: ModuleType)
         assert (await answer(client, {"call": "x"})).status_code == 409
 
 
-async def test_a_model_that_cannot_be_reached_does_not_make_the_run_pay_again(
-    host: ModuleType,
-) -> None:
-    """What went on is saved before the agent is called, and the chat stays taken."""
-
+@contextmanager
+def model_down(host: ModuleType) -> Iterator[None]:
     def down(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         raise ConnectionError
 
+    with host.agent.override(model=FunctionModel(down)):
+        yield
+
+
+def give_back(host: ModuleType) -> None:
+    """Sets ``taken`` back to false, as the page leaves to the host."""
+    host.save("c", host.Chat.model_validate_json(host.chats["c"]), taken=False)
+
+
+async def test_a_prompt_the_model_could_not_be_reached_for_is_sent_again(host: ModuleType) -> None:
+    with chatting(host, REFUND) as client:
+        with model_down(host):
+            assert (await client.post("/chats/c", json={"text": "Refund it."})).status_code == 500
+        assert (await client.post("/chats/c", json={"text": "Refund it."})).status_code == 409
+
+        give_back(host)
+        assert (await answer(client, await ask(client))).status_code == 200
+    assert len(host.payments) == 1
+
+
+async def test_a_chat_goes_on_after_a_payment_the_model_could_not_be_told_of(
+    host: ModuleType,
+) -> None:
+    """The run is saved before the agent is called, so no answers are needed, and nothing is paid again."""
     with chatting(host, REFUND) as client:
         questions = await ask(client)
-        with host.agent.override(model=FunctionModel(down)):
+        with model_down(host):
+            assert (await answer(client, questions)).status_code == 500
+        assert (await answer(client, {})).status_code == 409
+
+        give_back(host)
+        assert (await answer(client, questions)).status_code == 409
+        last = await answer(client, {})
+        assert (last.status_code, last.json()["text"]) == (200, "done")
+        assert (await answer(client, {})).status_code == 409
+    assert len(host.payments) == 1
+
+
+async def test_a_run_that_paid_and_was_not_saved_still_has_its_question_open(
+    host: ModuleType, monkeypatch: MonkeyPatch
+) -> None:
+    """The chat stays taken, so that the host looks in the bank before the same answer pays again."""
+    save = host.save
+
+    def save_until_paid(*args: Any, **more: Any) -> None:
+        if host.payments:
+            raise ConnectionError
+        save(*args, **more)
+
+    with chatting(host, REFUND) as client:
+        questions = await ask(client)
+        with monkeypatch.context() as store_lost:
+            store_lost.setattr(host, "save", save_until_paid)
             assert (await answer(client, questions)).status_code == 500
         assert (await answer(client, questions)).status_code == 409
-    assert len(host.payments) == 1
-    stored = host.Chat.model_validate_json(host.chats["c"])
-    requests = host.REQUESTS.validate_json(stored.requests)
-    [run] = [host.run_of(requests, call.tool_call_id) for call in requests.calls]
-    assert run.status == "complete"
+        assert len(host.payments) == 1
+
+        give_back(host)
+        assert (await answer(client, {})).status_code == 409
+        assert (await answer(client, questions)).status_code == 200
+    assert len(host.payments) == 2

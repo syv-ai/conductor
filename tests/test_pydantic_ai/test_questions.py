@@ -50,6 +50,20 @@ def refund_form(order: str) -> Refund:
     raise Ask(f"Refund for {order}?", default={"amount": 50})
 
 
+@dataclass(frozen=True)
+class Storage:
+    store: str
+    size: Annotated[str, Param(choices=[Choice("s", "Small", "Up to 10 GB"), Choice("l", "Large")])]
+
+
+@registry.node("pick-store", asks=True)
+def pick_store(app: str) -> Storage:
+    raise Ask(
+        f"Where does {app} keep its data?",
+        suggestions={"store": [Choice("pg", "Postgres", "One server, SQL")]},
+    )
+
+
 @registry.node("look-up")
 def look_up(order: str) -> int:
     return 250
@@ -134,6 +148,17 @@ def test_a_form_is_answered_with_what_it_does_not_propose() -> None:
 
     run = run.with_answers(run.waiting[0], {"reason": "late"}).resume_sync()
     assert tool_result(run) == {"amount": 50, "reason": "late"}
+
+
+def test_a_question_has_its_suggestions_and_its_choices_descriptions_after_it_is_stored() -> None:
+    _, requests = asked(("pick-store", {"app": "shop"}))
+    run = waiting_run(REQUESTS.validate_json(REQUESTS.dump_json(requests)))
+    store, size = run.waiting[0].questions
+    assert store.suggestions == (Choice("pg", "Postgres", "One server, SQL"),)
+    assert size.choices == (Choice("s", "Small", "Up to 10 GB"), Choice("l", "Large"))
+
+    run = run.with_answers(run.waiting[0], {"store": "duckdb", "size": "s"}).resume_sync()
+    assert tool_result(run) == {"store": "duckdb", "size": "s"}
 
 
 def test_a_subgraph_asks_twice_before_the_agent_goes_on() -> None:

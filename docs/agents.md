@@ -53,7 +53,7 @@ print(result.output)  # {"price":{"result":250},"refund":{"result":"ida paid 1 b
 `TestModel` is Pydantic AI's model for tests. It calls every tool once, with arguments made up from the schema, and no request is sent.
 
 - **The model can call every node you name, by itself and with any arguments the node takes.** Say a subgraph has a person approve before it pays. Name the subgraph and not the node that pays, or the model can pay with nobody asked. The subgraph finds its own nodes in the registry, and they are no tools.
-- To offer every node, write `NodeToolset(registry, registry)`, since a registry gives its ids. A node added later is then offered too.
+- To offer every node, write `NodeToolset(registry, registry)`, since a registry gives its ids. A node added later is then offered too. Every node must then be one that [can be a tool](#what-the-model-reads): the registry of `conductor_nodes` has some that can't, such as `control-switch`.
 - A subgraph is a tool as a node is. To make a whole graph one, add it as a subgraph: `registry.subgraph("refund-order", record)`.
 - The agent's `deps` is the run's context. A registry with no `context_type` goes with any `deps`.
 - A node runs as in any graph: its `Policy` holds, also across calls the model makes at once, and a `def` node never blocks the event loop.
@@ -68,7 +68,7 @@ print(repr(tool.description))  # 'Price\nFinds what an order cost.'
 print(tool.parameters_json_schema["properties"])  # {'order': {'type': 'string', 'description': "The order's number, such as A1."}}
 ```
 
-A model chooses a tool by its description and fills it in by those of its inputs. It is given what a person is shown in an editor: a node's title and description, and for each input its title, its description and its choices with their titles. They come from the docstring or from `Param`, as [Writing nodes for others](writing-nodes.md) says. For other words, or another language, give the toolset `registry.with_titles(...)`.
+A model chooses a tool by its description and fills it in by those of its inputs. It is given what a person is shown in an editor: a node's title and description, and for each input its title, its description and its choices with their titles and descriptions. The suggestions of an input aren't sent, so write in its description what the model should know of them. The texts come from the docstring or from `Param`, as [Writing nodes for others](writing-nodes.md) says. For other words, or another language, give the toolset `registry.with_titles(...)`.
 
 **Names.** Model providers take fewer names than conductor does. A tool is named by its node's id, and each character that isn't an ASCII letter, a digit, `_` or `-` is written `_`. A name that would start with a digit or `-` gets a `_` in front, and the whole is cut at 64 characters. The inputs are named the same way:
 
@@ -129,13 +129,17 @@ careful = toolset.approval_required(writes)  # a person approves each call of a 
 searched = toolset.defer_loading()  # hundreds of nodes: the model searches for the tools it needs
 ```
 
-A wrong argument is refused before a person is asked to approve the call.
+A wrong argument is refused before a person is asked to approve the call. A call that waits for approval is in the `approvals` of the agent's `DeferredToolRequests`, and has no run yet. [The chat below](#a-chat-over-http) handles questions alone, so add approvals to it before you use `approval_required` there, as [Pydantic AI's page](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) shows.
 
 **Nodes that differ from one run to the next,** such as those a user wrote, go in a function that makes the toolset. With `per_run_step=False` it is made once for a run, and not again for each request to the model:
 
 ```python
 def nodes_of(user: str) -> NodeRegistry[Services]:
-    return registry  # yours: the nodes this user may use
+    return registry  # yours: the nodes this user has
+
+
+def offered_to(user: str) -> list[str]:
+    return ["price"]  # yours: the ids of those the model may call
 
 
 helper = Agent(model, deps_type=Services)
@@ -143,11 +147,13 @@ helper = Agent(model, deps_type=Services)
 
 @helper.toolset(per_run_step=False)
 def nodes_of_the_user(ctx: RunContext[Services]) -> NodeToolset[Services]:
-    return NodeToolset(nodes_of(ctx.deps.user), ["price"])
+    return NodeToolset(nodes_of(ctx.deps.user), offered_to(ctx.deps.user))
 
 
 print(helper.run_sync("What did A1 cost?", deps=Services("ida")).output)  # {"price":{"result":250}}
 ```
+
+Offer only ids the user's registry has. Any other is a `KeyError`, which ends the agent's run.
 
 ## A node that asks a person
 
@@ -416,7 +422,7 @@ async def say(
 ) -> Reply:
     with taken(chat_id) as chat:
         if REQUESTS.validate_json(chat.requests).calls:
-            raise HTTPException(409, "A question waits for an answer first.")
+            raise HTTPException(409, "Send the answers first.")
         messages = ModelMessagesTypeAdapter.validate_json(chat.messages)
         return keep(chat_id, await agent.run(prompt.text, deps=deps, message_history=messages))
 
@@ -431,7 +437,7 @@ async def answer(
             call_id: {waiting.id for waiting in questions}
             for call_id, questions in open_questions(requests).items()
         }
-        if not asked or asked != {call_id: set(given) for call_id, given in body.answers.items()}:
+        if not requests.calls or asked != {call_id: set(given) for call_id, given in body.answers.items()}:
             raise HTTPException(409, "Answer every open question, and no other.")
         answered = {
             call_id: run_of(requests, call_id).with_answers(given)
@@ -471,4 +477,8 @@ print(client.post("/chats/c1/answers", json=right).status_code)  # 409
 print(payments)  # ['50 for A1, by ida']
 ```
 
-If the process dies or the model can't be reached, the chat stays taken, with each run that went on saved in it. What the agent's other tools did since isn't saved, so whether the chat may go on is yours to decide.
+**If the model can't be reached, or the process dies, the chat stays taken.** What was done since the last save isn't known, so look before you set `taken` back to false. A tool the agent called by itself since then may be called again. What the client sends next depends on where the chat stopped:
+
+- **On a prompt:** nothing of it is saved, so the client sends it again.
+- **After every answered run had gone on:** the runs are saved with what they did. With no question open, the client sends `{"answers": {}}`, and the agent is told of them. The refund isn't paid again.
+- **While a run went on:** it may have paid without being saved. Its question is still open, and the same answer pays again. So look in the bank first, or have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once).

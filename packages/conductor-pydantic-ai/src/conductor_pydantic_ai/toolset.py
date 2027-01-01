@@ -12,6 +12,7 @@ from contextlib import aclosing
 from typing import Any, overload
 
 from conductor import (
+    Choice,
     Graph,
     InvalidCallError,
     NodeDescription,
@@ -201,21 +202,28 @@ def _schema_of(graph: Graph[Any], names: Mapping[str, str]) -> dict[str, Any]:
     """Returns the JSON schema of the tool's arguments.
 
     What a person is shown of an input beside its type goes in its description: the input's title, or its own name,
-    where that isn't what the model knows it by, and the title of each choice. Pydantic AI leaves a schema's ``title``
-    out for some providers.
+    where that isn't what the model knows it by, and the title and description of each choice. Pydantic AI leaves a
+    schema's ``title`` out for some providers.
     """
     schema = graph.schemas.inputs_schema()
     for argument, port in graph.inputs.items():
         shown = port.title or names[argument]
-        choices = [(str(choice.id), choice.title) for choice in port.choices or ()]
         described = _lines(
             shown if shown != argument else None,
             port.description,
-            *(f"{id_}: {title}" for id_, title in choices if id_ != title),
+            *(_choice_line(choice) for choice in port.choices or ()),
         )
         if described is not None:
             schema["properties"][argument]["description"] = described
     return schema
+
+
+def _choice_line(choice: Choice) -> str | None:
+    """Returns what there is to say of a choice beside its id, as ``pg: Postgres - One server, SQL``, or ``None``."""
+    known = str(choice.id)
+    title = choice.title if choice.title != known else None
+    said = " - ".join(text for text in (title, choice.description) if text is not None)
+    return f"{known}: {said}" if said else None
 
 
 def _lines(*texts: str | None) -> str | None:

@@ -19,7 +19,12 @@ Customer = Annotated[
     Param(
         title="Customer",
         description="Who pays.",
-        choices=[Choice("u1", "Ida"), Choice("u2", "Bo"), "other"],
+        choices=[
+            Choice("u1", "Ida"),
+            Choice("u2", "Bo", "Away until Monday"),
+            Choice("u3", "u3", "Pays by invoice"),
+            "other",
+        ],
     ),
 ]
 
@@ -77,7 +82,7 @@ def test_a_node_with_no_description_has_its_title_as_the_tools() -> None:
     assert definitions(NodeToolset(registry, registry))["n1"].description == "Cut a text"
 
 
-def test_a_model_reads_an_inputs_title_and_its_choices_titles_in_the_description() -> None:
+def test_a_model_reads_an_inputs_title_and_what_its_choices_say_in_the_description() -> None:
     registry = NodeRegistry()
 
     @registry.node("bill")
@@ -85,7 +90,9 @@ def test_a_model_reads_an_inputs_title_and_its_choices_titles_in_the_description
         return c
 
     schema = definitions(NodeToolset(registry, registry))["bill"].parameters_json_schema
-    assert schema["properties"]["c"]["description"] == "Customer\nWho pays.\nu1: Ida\nu2: Bo"
+    assert schema["properties"]["c"]["description"] == (
+        "Customer\nWho pays.\nu1: Ida\nu2: Bo - Away until Monday\nu3: Pays by invoice"
+    )
 
 
 def test_a_table_is_offered_as_rows_first() -> None:
