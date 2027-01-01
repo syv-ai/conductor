@@ -22,6 +22,7 @@ from pydantic_core.core_schema import (
     BytesSchema,
     EnumSchema,
     StringSchema,
+    TaggedUnionSchema,
 )
 
 from conductor._internal.base import (
@@ -112,6 +113,12 @@ def takes_null(written: JsonSchemaValue) -> bool:
     return taken(written, frozenset())
 
 
+class MadeTitle(str):
+    """A title pydantic made from a field's name, as ``"Due date"`` from ``due_date``, which nobody wrote."""
+
+    __slots__ = ()
+
+
 class DescribedJsonSchema(JsonSchemaOfParts):
     """The JSON schema generator of a port's type, which also writes the limits JSON Schema has no keyword for.
 
@@ -137,6 +144,10 @@ class DescribedJsonSchema(JsonSchemaOfParts):
             kind: with_limits(write) if kind in _WITHOUT_KEYWORD else write
             for kind, write in methods.items()
         }
+
+    def get_title_from_name(self, name: str) -> str:
+        """Returns the title pydantic gives a field whose author gave it none, told apart from one that is written."""
+        return MadeTitle(super().get_title_from_name(name))
 
     def generate_inner(self, schema: Any) -> JsonSchemaValue:
         """Returns the schema of one part of a type, with the limits of that part JSON Schema has no keyword for.
@@ -172,6 +183,16 @@ class DescribedJsonSchema(JsonSchemaOfParts):
         if _flags(schema.get("pattern")):
             del written["pattern"]
         return written
+
+    def tagged_union_schema(self, schema: TaggedUnionSchema) -> JsonSchemaValue:
+        """Returns the schema of a union told apart by a field, which says that a value has that field.
+
+        Without it pydantic can't pick a member, so it refuses the value, also when the field has a default. A model's
+        own schema is the same alone, where the default counts, so the union says it.
+        """
+        written = super().tagged_union_schema(schema)
+        told_apart_by = written.get("discriminator", {}).get("propertyName")
+        return with_keys(written, {"required": [told_apart_by]} if told_apart_by else {})
 
 
 def _flags(pattern: str | Pattern[str] | None) -> str:

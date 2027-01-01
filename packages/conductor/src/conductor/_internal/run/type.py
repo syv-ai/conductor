@@ -88,9 +88,9 @@ from .state import (
     EndedEarly,
     LastResume,
     RunStatus,
+    StopCheck,
     kept_by_an_answer,
     status_of,
-    stop_check,
 )
 from .stream import stream
 from .validator import WaitingIdValidator
@@ -189,7 +189,7 @@ class Run(Generic[C]):
         ``ready`` means a call is left to make, ``waiting`` that a call waits for a person, and ``complete`` that
         every call has an outcome. A run that a ``resume()`` ended early says how: ``failed``, ``stopped`` or
         ``timed_out``. A run ended for good before it was complete is ``cancelled``, or ``declined`` when a person ended
-        it with ``with_decline``. A copy made while a ``resume()`` is still going is ``running``. ``state.py`` has the
+        it with ``with_decline``. A copy made while a ``resume()`` is still going is ``running`` until every call is done. ``state.py`` has the
         whole rule.
         """
         return status_of(self._outcomes, self._last_resume)[0]
@@ -340,9 +340,9 @@ class Run(Generic[C]):
           it again. A ``threading.Event`` can go in the context too, so a slow node can check it from any thread.
         - Set ``hand_back`` to stop the same way but leave the run running, to go on with it later, here or in another
           process. A host that shuts down does this. The calls going on are waited for and kept. The last event is
-          then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``. If ``cancel`` is set as well, it
-          wins. Set after the stream has seen ``hand_back``, it only cancels the calls of ``async def`` nodes, so the run
-          comes back at once. The run doesn't save ``up_to``, so whoever goes on with it says it again.
+          then a ``RunCheckpoint`` whose run is ``running``, and there is no ``RunEnd``, unless every call is done by then. A
+          run that finds ``cancel`` set as well is handed back all the same, and the calls of ``async def`` nodes are
+          cancelled, so it comes back sooner. Set ``hand_back`` first then. The run doesn't save ``up_to``, so whoever goes on with it says it again.
         - Pass ``checkpoint_every`` (seconds) to get a ``RunCheckpoint`` at most that often. One comes once an outcome
           was recorded since the last and the seconds have passed, also while a long call runs. They count from when
           you ask for the event after the last one, so a slow save gives fewer checkpoints. Pass
@@ -450,7 +450,8 @@ class Run(Generic[C]):
         """Runs the scheduler on this thread. A run that may call an ``async def`` node is awaited on a loop of its own
         instead, so it is stopped as any awaited run is."""
         if self.graph._blueprint.async_nodes <= not_called:
-            stop = stop_check(limits["timeout"], limits["cancel"])
+            timeout, cancel = limits["timeout"], limits["cancel"]
+            stop = None if timeout is None and cancel is None else StopCheck(timeout, cancel)
             return self._run_scheduler(not_called, context, None, stop, None)
         return run_on_own_loop(lambda: self._resume(not_called, context, limits))
 
@@ -501,7 +502,7 @@ class Run(Generic[C]):
         not_called: frozenset[BlueprintFunctionNode],
         context: C | None,
         emit: Callable[[EventBase], None] | None,
-        stop: Callable[[], LastResume] | None,
+        stop: StopCheck | None,
         loop_calls: LoopCalls | None,
         checkpoint_taken_at: Callable[[], float | None] | None = None,
         checkpoint_every: float | None = None,
@@ -601,10 +602,10 @@ class Run(Generic[C]):
             )
         # A run handed back is still running. It didn't end, and the host saves it to go on elsewhere.
         if emit is not None:
-            if stopped == "running":
+            status, cause = status_of(run._outcomes, run._last_resume)
+            if status == "running":
                 emit(with_run(RunCheckpoint(at=datetime.now(UTC)), run))
             else:
-                status, cause = status_of(run._outcomes, run._last_resume)
                 emit(with_run(RunEnd(at=datetime.now(UTC), status=status, cause=cause), run))
         return run
 
