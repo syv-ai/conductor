@@ -18,6 +18,7 @@ from conductor import (
     PortDescription,
     Series,
     Table,
+    host_type,
     make_graph,
     node,
 )
@@ -183,11 +184,105 @@ class Comment(BaseModel):
     about: "Comment | None" = None
 
 
-def test_a_type_inside_itself_is_described_without_its_fields_there():
-    text, about = _by_name(_input(Comment).fields).values()
-    assert (text.type, about.type) == ("str", "Comment")
-    assert about.fields is None
-    assert about.json_schema["$defs"]
+class Person(BaseModel):
+    name: str
+    firm: "Firm | None" = None
+
+
+class Firm(BaseModel):
+    name: str
+    boss: Person
+
+
+type Members = list[Person]
+
+
+class Club(TypedDict):
+    name: str
+    first: "Annotated[Solo | Duo, Field(discriminator='size')]"
+    members: Members
+
+
+class Solo(BaseModel):
+    size: Literal[1]
+    club: Club
+
+
+class Duo(BaseModel):
+    size: Literal[2]
+
+
+@pytest.mark.parametrize(
+    ("hint", "leading_back", "others"),
+    [
+        (Comment, ["about"], ["text"]),
+        (Person, ["firm"], ["name"]),
+        (Firm, ["boss"], ["name"]),
+        (Club, ["first"], ["name", "members"]),
+    ],
+    ids=["itself", "through-another", "from-the-other", "a-member-of-a-union"],
+)
+def test_a_field_that_leads_back_to_its_type_says_so_in_its_schema_alone(
+    hint, leading_back, others
+):
+    """So a description of a type that holds itself ends, whatever it holds itself through."""
+    fields = _by_name(_input(hint).fields)
+    assert sorted(fields) == sorted([*leading_back, *others])
+    for name in leading_back:
+        assert (fields[name].fields, fields[name].one_of) == (None, None)
+        assert fields[name].json_schema["$defs"]
+
+
+type Filter = Annotated[
+    Equals | Less | Not | And | Or | Xor | Nand | Nor, Field(discriminator="op")
+]
+
+
+class Equals(BaseModel):
+    op: Literal["eq"]
+    value: str
+
+
+class Less(BaseModel):
+    op: Literal["lt"]
+    value: int
+
+
+class Not(BaseModel):
+    op: Literal["not"]
+    of: Filter
+
+
+class And(BaseModel):
+    op: Literal["and"]
+    left: Filter
+    right: Filter
+
+
+class Or(And):
+    op: Literal["or"]
+
+
+class Xor(And):
+    op: Literal["xor"]
+
+
+class Nand(And):
+    op: Literal["nand"]
+
+
+class Nor(And):
+    op: Literal["nor"]
+
+
+def test_a_union_whose_members_hold_it_is_described_once():
+    """A filter is a common type. Written out at each place it is in, this one comes to 140 MB."""
+    described = _input(Filter)
+    members = _by_name(described.one_of)
+    assert list(_by_name(members["Equals"].fields)) == ["op", "value"]
+    left = _by_name(members["And"].fields)["left"]
+    assert (left.type, left.one_of) == ("Filter", None)
+    assert len(described.model_dump_json()) < 200_000
 
 
 type Reply = Decision
@@ -196,6 +291,125 @@ type Reply = Decision
 @pytest.mark.parametrize("hint", [Reply, Reply | None])
 def test_an_alias_is_read_as_what_it_stands_for(hint):
     assert [one.name for one in _input(hint).one_of or ()] == ["Approve", "Reject"]
+
+
+class Labels(BaseModel):
+    words: Series[Literal["new", "old"]]
+    lines: Series[Line] | None = None
+
+
+def test_a_series_in_a_model_is_described_as_a_series_on_a_port():
+    """Its schema is the whole list's. Its type, choices and fields are one item's."""
+    words, lines = _by_name(_input(Labels).fields).values()
+    on_a_port = _input(Series[Literal["new", "old"]])
+    for described in (words, on_a_port):
+        assert (described.is_series, described.type, described.json_schema) == (
+            True,
+            "str",
+            {"type": "array", "items": {"type": "string", "enum": ["new", "old"]}},
+        )
+        assert [choice.id for choice in described.choices or ()] == ["new", "old"]
+    assert (lines.is_series, lines.type) == (True, "Line")
+    assert list(_by_name(lines.fields)) == ["text", "count"]
+
+
+class Cat(BaseModel):
+    """An animal that purrs."""
+
+    kind: Literal["cat"] = "cat"
+    lives: int = 9
+
+
+class Dog(BaseModel):
+    kind: Literal["dog"] = "dog"
+    name: str
+
+
+Pet = Annotated[Cat | Dog, Field(discriminator="kind")]
+
+
+@pytest.mark.parametrize("hint", [Pet, Pet | None])
+def test_the_field_that_tells_a_union_apart_is_required_though_it_has_a_default(hint):
+    """An answer without it is refused, since nothing says which member it is. Alone, the model fills it in."""
+
+    @node("pick", title="Pick", description="For a test.", asks=True)
+    def pick() -> hint:
+        raise Ask("Which?")
+
+    run = Graph.compile(make_graph(pick), registry_of(pick)).run_sync()
+    (question,) = run.waiting[0].questions
+    cat = _by_name(question.one_of)["Cat"]
+    kind, lives = _by_name(cat.fields).values()
+    assert (kind.required, kind.default) == (True, "cat")
+    assert (lives.required, lives.default) == (False, 9)
+    assert cat.json_schema["required"] == ["kind"]
+    with pytest.raises(InvalidCallError):
+        run.with_answers("pick", {"lives": 9})
+    assert run.with_answers("pick", {"kind": "cat"}).resume_sync().outputs == {"result": Cat()}
+
+    alone, _ = _by_name(_input(Cat).fields).values()
+    assert (alone.required, alone.default) == (False, "cat")
+
+
+def test_a_json_schema_requires_the_field_that_tells_its_union_apart():
+    """It is said of the union, so a model's own definition is the same in it and on its own."""
+
+    class Visit(BaseModel):
+        pet: Pet
+        cat: Cat
+
+    schema = _input(Visit).json_schema
+    assert schema["properties"]["pet"]["required"] == ["kind"]
+    assert "required" not in schema["$defs"]["Cat"]
+
+
+class Keep(TypedDict):
+    """Nothing changes."""
+
+    move: Literal["keep"]
+
+
+class SellAll(TypedDict):
+    move: Literal["sell"]
+
+
+@host_type("swap-one", title="Swap it")
+class Swap(BaseModel):
+    move: Literal["swap"]
+
+
+def _another_keep() -> Any:
+    class Keep(TypedDict):
+        move: Literal["hold"]
+
+    return Keep
+
+
+def test_each_member_has_a_name_of_its_own_and_its_types_title():
+    """Two ``TypedDict``s of the same fields have one type id, so the name is the one the JSON schema knows it by."""
+    described = _input(
+        Annotated[Keep | SellAll | Swap | _another_keep(), Field(discriminator="move")]
+    )
+    members = described.one_of or ()
+    assert [(one.title, one.type) for one in members] == [
+        ("Keep", "{move: str}"),
+        ("Sell all", "{move: str}"),
+        ("Swap it", "swap-one"),
+        ("Keep", "{move: str}"),
+    ]
+    assert [one.name for one in members][1:3] == ["SellAll", "Swap"]
+    by_tag = described.json_schema["discriminator"]["mapping"]
+    assert [f"#/$defs/{one.name}" for one in members] == [
+        by_tag[tag] for tag in ("keep", "sell", "swap", "hold")
+    ]
+    assert len({one.name for one in members}) == 4
+
+
+def test_a_member_is_described_by_its_json_schema():
+    """As a field is: a class's docstring is the description pydantic gives it there."""
+    members = _by_name(_input(Pet).one_of)
+    assert members["Cat"].description == "An animal that purrs."
+    assert members["Dog"].description is None
 
 
 class Later(BaseModel):

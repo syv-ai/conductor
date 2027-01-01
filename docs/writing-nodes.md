@@ -877,9 +877,9 @@ print(run.with_answers(run.waiting[0], {"decision": "reject", "reason": "Too dea
 # {'result': Reject(decision='reject', reason='Too dear')}
 ```
 
-The question's `one_of` describes each model, and its `fields` what to ask for, each as a question is described. So an editor draws the models as a pick, and then the fields of the one that is picked, with the code that draws any question. A required field with one choice, as `decision` here, is filled in and not shown. A rejection without a reason is refused. A field may be a union of models too, which is a follow-up inside a follow-up.
+The question's `one_of` describes each model, and its `fields` what to ask for, each as a question is described. So an editor draws the models as a pick, and then the fields of the one that is picked, with the code that draws any question. A required field with one choice, as `decision` here, is filled in and not shown. It is required in `one_of` also when the model gives it a default, since it says which model an answer is. A rejection without a reason is refused. A field may be a union of models too, which is a follow-up inside a follow-up.
 
-An input whose type is a model has `fields` the same way. The same `Param` titles a field and gives it a widget, choices or suggestions.
+An input whose type is a model has `fields` the same way. The same `Param` titles a field and gives it a widget, choices or suggestions. A model in `one_of` has the title of its type, its class's name written out, and `@host_type("reject", title="Turn it down")` above the class gives it another.
 
 When each answer leads to nodes of its own, give each an output that defaults to `SKIPPED` instead. Those are [branches](#several-outputs-and-branches): the person answers one, and the graph goes that way.
 

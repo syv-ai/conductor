@@ -103,10 +103,12 @@ class PortDescription(ConductorModel):
             ``Series``, they are one item's. A field's ``json_schema``, ``required`` and ``default`` are those the
             port's own ``json_schema`` gives it. A field with no ``default`` that isn't ``required`` may be left out,
             and its type says what it is then. ``None`` for any other type, for one with ``choices``, whose values are
-            picked whole, inside itself for a type that holds itself, and for a type with a field that couldn't be an
-            input. ``json_schema`` says what a value is in every case.
-        one_of: The members of the port's type, when it is a union of such types: a description of each, named by its
-            type's id. A value is one of them. ``None`` for any other type, as for ``fields``.
+            picked whole, for a field whose type leads back to the type it is in, and for a type with a field that
+            couldn't be an input. ``json_schema`` says what a value is in every case.
+        one_of: The members of the port's type, when it is a union of such types: a description of each, with the title
+            of its type. Its ``name`` is the one ``json_schema`` has it by in its ``$defs``, so no two are alike. A value
+            is one of them, or ``null`` where ``json_schema`` takes that. A member's own ``fields`` may be ``None``, as
+            a port's may. ``None`` for any other type, as for ``fields``.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least

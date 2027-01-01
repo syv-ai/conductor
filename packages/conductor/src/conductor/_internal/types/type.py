@@ -93,7 +93,7 @@ from conductor._internal.problem import (
     shape_error,
     value_free_errors,
 )
-from conductor._internal.utils import qualified_name
+from conductor._internal.utils import qualified_name, written_out
 
 from .choice import Choice, canonical_json, declared_choices
 from .fit import fit
@@ -626,9 +626,9 @@ class Type:
             origin is Annotated
         ):  # a union's member keeps what checks it, which doesn't change its name
             return Type(one)._named
-        # a TypedDict has no declared name, so it is named by its fields (_row_name)
+        # a TypedDict is known by its fields, and titled as any other class of a host's is
         if is_typed_dict(one):
-            return _row_name(one, ()), "Row", ()
+            return _row_name(one, ()), written_out(origin.__name__), ()
         # checked before NAMES is looked up, since a value that is no type, like [int], may not be hashable
         _check_is_type(one)
         own_id, title = NAMES[origin] if origin in NAMES else _host_name(origin)

@@ -8,7 +8,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 - **A description says what its value is made of (additive).** An input or a question whose type is a pydantic model, a dataclass or a `TypedDict` has `fields`, and one whose type is a union of them has `one_of`. Each is a list of `PortDescription`, so an editor draws a form, or a follow-up question, with the code that draws one port.
   - A field takes its title, widget, choices and suggestions from its `Param`, as a port does. What it takes, its default and whether it is required are the port's `json_schema`'s own.
-  - Both are `null` for any other type, for a port with choices, and for a model with a field that couldn't be an input.
+  - Both are `null` for any other type, for a port with choices, for a field whose type leads back to the type it is in, and for a model with a field that couldn't be an input.
+  - The JSON schema of a union told apart by a field says that the field is `required`, also when the models give it a default. A value without it was always refused.
   - A registry of large models describes itself in more JSON: 200 nodes with a small model each came to 2.4 times as much, and with models three deep 6 times, or 46 kB compressed.
 - **An input or a question suggests values and still takes any other (additive).** `Param(suggestions=["pg", "lite"])` and `Ask("Which?", suggestions=options)` are written as `choices` are, each a value or a `Choice`, and by output name for several outputs. Choices limit the value, and suggestions don't: an editor shows them beside a box for an answer of the person's own.
   - `PortDescription.suggestions` has them, in an input, a graph input and a question, and is `null` in the JSON when there are none, as `choices` is. Inside a type they are the `examples` of its `json_schema`.

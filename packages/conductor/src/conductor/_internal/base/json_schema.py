@@ -93,13 +93,16 @@ def part_of(whole: JsonSchemaValue, part: JsonSchemaValue) -> JsonSchemaValue:
     definitions = whole.get("$defs", {})
     used: dict[str, Any] = {}
     waiting = [part]
+
+    def noted(ref: str) -> str:
+        name = ref.removeprefix(_DEFINITIONS)
+        if name in definitions and name not in used:
+            used[name] = definitions[name]
+            waiting.append(definitions[name])
+        return ref
+
     while waiting:
-        met: list[str] = []
-        _with_refs(waiting.pop(), lambda ref: met.append(ref) or ref)  # type: ignore[func-returns-value]
-        for name in (ref.removeprefix(_DEFINITIONS) for ref in met):
-            if name in definitions and name not in used:
-                used[name] = definitions[name]
-                waiting.append(definitions[name])
+        _with_refs(waiting.pop(), noted)
     return {"$defs": used, **part} if used else part
 
 
@@ -149,10 +152,19 @@ class JsonSchemaOfParts(GenerateJsonSchema):
     """
 
     def generate(self, schema: CoreSchema, mode: JsonSchemaMode = "validation") -> JsonSchemaValue:
-        """Returns the JSON schema of ``schema``, with each ``$ref`` pydantic can't follow as the host wrote it."""
+        """Returns the JSON schema of ``schema``, with each ``$ref`` pydantic can't follow as the host wrote it.
+
+        A type that holds itself is one of its own definitions, and its schema a ``$ref`` to that. Where it holds itself
+        through another type, pydantic may write it out in both places, and here it is the ``$ref`` too.
+        """
         written: JsonSchemaValue = _with_refs(
             super().generate(schema, mode), lambda ref: ref.removeprefix(_KEPT)
         )
+        definitions = written.get("$defs", {})
+        itself = {key: value for key, value in written.items() if key != "$defs"}
+        for name, definition in definitions.items():
+            if definition == itself:
+                return {"$defs": definitions, "$ref": f"{_DEFINITIONS}{name}"}
         return written
 
     def generate_inner(self, schema: Any) -> JsonSchemaValue:
