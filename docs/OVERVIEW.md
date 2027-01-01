@@ -48,7 +48,7 @@ A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint
 
 ### The type of a graph input
 
-A graph input has the type of the inputs it feeds. The record can say the type itself, written as in a Python signature. That suits a graph that must keep its interface while its nodes change, and an editor where a person draws the inputs first:
+A graph input has the type of the inputs it feeds. The record can say the type itself. That suits a graph that must keep its interface while its nodes change, and an editor where a person draws the inputs first:
 
 ```python
 from conductor import Column, Graph, NodeRegistry, Table, node
@@ -77,7 +77,46 @@ print(graph.inputs["sales"].type)  # Table[region: str, amount: float | None]
 print(graph.problems[0].msg)  # The graph record gives 'by' a value that isn't valid: Input should be 'region' or 'amount'. Give it a value of the input's type.
 ```
 
-The names are `bool`, `int`, `float`, `str`, `bytes`, `date`, `datetime`, `time`, `timedelta`, `Decimal`, `Any` and `Table`, with `list[...]`, `Series[...]` and `| None` around them. From there on, the graph input is an output of that type. A node that doesn't take it has the problem an edge would give it.
+From there on, the graph input is an output of that type. A node that doesn't take it has the problem an edge would give it.
+
+A type is written by its id, with `list[...]`, `Series[...]` and `| None` around it as in a Python signature. Conductor's own types, such as `int`, `str`, `date`, `Decimal`, `Any` and `Table`, are always there. A class of your own has the id you give it with `@host_type`, and is there when a node in the registry uses it, or when you name it with `NodeRegistry(types=[...])`. A generic model's id has its arguments, as `registry.types` lists it: `box[int]`. So a node that reads one page stays as it is, and the graph says whether a caller gives one or several:
+
+```python
+from conductor import Graph, NodeRegistry, host_type, node
+from pydantic import BaseModel, ConfigDict
+
+
+@host_type("page", title="Page")
+class Page(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    text: str
+
+
+@node("read", title="Read", description="Reads the text of a page.")
+def read(page: Page) -> str:
+    return page.text
+
+
+registry = NodeRegistry()
+registry.add(read)
+
+
+def texts_of(type_: str) -> Graph:
+    record = {
+        "inputs": {"pages": {"type": type_}},
+        "nodes": {"read": {"node": "read", "inputs": {"page": {"graph_input": "pages"}}}},
+        "outputs": {"texts": {"node": "read", "output": "result"}},
+    }
+    return Graph.compile(record, registry)
+
+
+print(texts_of("page").run({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
+print(texts_of("Series[page]").run({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
+print(texts_of("Series[pgae]").problems[0].type)  # unknown_type
+```
+
+An id that names no type is a problem of the graph, as an unknown node is, so an editor can still open the graph and show it.
 
 ## One or many
 

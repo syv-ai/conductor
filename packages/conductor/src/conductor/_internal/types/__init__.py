@@ -59,7 +59,7 @@ from .hint import (
     type_fields,
     union_members,
 )
-from .host_type import NAMES, NotBlank, host_type, is_declared
+from .host_type import NAMES, OWN_TYPES, TYPE_ID, NotBlank, host_type, is_declared
 from .json_schema import takes_null
 from .kind_by_key import KindByKey
 from .param import SIZED, Param, as_written, split_hint
@@ -78,8 +78,10 @@ __all__ = [
     "FRAMES_INSIDE",
     "GIVEN",
     "NAMES",
+    "OWN_TYPES",
     "SIZED",
     "TABLE_ROW",
+    "TYPE_ID",
     "UNTYPED",
     "Choice",
     "Choices",

@@ -205,6 +205,7 @@ def _faults(build: Any) -> list[tuple[str, list[str | int]]]:
         ("date", "conductors_own_type_id"),
         ("list[int]", "type_id_not_one_word"),
         ("a b", "type_id_not_one_word"),
+        ("a\n", "type_id_not_one_word"),
         ("a|b", "type_id_not_one_word"),
         ("", "type_id_not_one_word"),
     ],
