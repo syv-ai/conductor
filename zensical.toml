@@ -27,6 +27,7 @@ nav = [
   ] },
   { "Look up" = [
     { "Illustrated pages" = "explainers.md" },
+    { "Glossary" = "glossary.md" },
     { "Problems" = "problems.md" },
   ] },
   { "Upgrading" = [
