@@ -693,7 +693,7 @@ There are seven things to know while both run, or after you have gone back:
 And now the nice part. If you wrote any of these yourself, you can delete it: 🎉
 
 - Your copy of the guide's SQLite store. `SqliteRunStore`, from `conductor_providers`, reads the tables that one made, `runs` and `events`. Keep your own if you added columns, or write runs in your own transactions.
-- Code that catches a node's failure and returns it as data, or as a branch of its own, only so that one item doesn't end the run: use [`Policy(on_failure="skip")`](writing-nodes.md#when-one-item-may-fail) once 3.0 is gone.
+- Code that catches a node's failure and returns it as data, or as a branch of its own, only so that one item doesn't end the run: use [`Policy(on_failure="skip")`](nodes-errors.md#when-one-item-may-fail) once 3.0 is gone.
 - A gate of your own that waits as long as a service's `Retry-After` says: raise `ExternalError(..., retry_after=30.0)`.
 - A `try` around `worker.resume` for a run that another worker had finished already.
 - Code that starts a run again when `POST /runs` was a 409 or a 500 though the run was stored: the route gives the run.

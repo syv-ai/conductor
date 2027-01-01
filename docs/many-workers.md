@@ -35,12 +35,12 @@ So choose `checkpoint_every` as the seconds of finished calls you can afford to 
 
 Pass `checkpoint_every=0`. Then the run is saved after every call, so less is made again after a crash: the calls going on, and those since the last save that got through.
 
-Each save writes the whole run, so [keep large values out of it](writing-nodes.md#large-values). Only one save is written at a time. What finishes meanwhile is in the next one.
+Each save writes the whole run, so [keep large values out of it](nodes-types.md#large-values). Only one save is written at a time. What finishes meanwhile is in the next one.
 
 `0` is good for a few calls that cost money. For a long [series](glossary.md#series) of cheap calls, a save every few seconds costs less.
 
 !!! warning
-    A call that must happen only once, such as a payment, [needs more than that](writing-nodes.md#a-call-that-must-happen-once).
+    A call that must happen only once, such as a payment, [needs more than that](nodes-errors.md#a-call-that-must-happen-once).
 
 ## When you deploy
 

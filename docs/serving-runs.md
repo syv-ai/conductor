@@ -557,7 +557,7 @@ def count_runs(ctx: Context[HostContext], status: str) -> int:
 
 ### Stop a slow node
 
-When a run is cancelled, no new calls are made, and the calls of `async def` nodes that are going on are cancelled ([how a node is stopped](writing-nodes.md#calling-an-async-client)).
+When a run is cancelled, no new calls are made, and the calls of `async def` nodes that are going on are cancelled ([how a node is stopped](nodes-context.md#calling-an-async-client)).
 
 But a `def` node runs to its end. If it's slow and costs money, such as a language model that streams its reply, look at the stop event between the steps:
 

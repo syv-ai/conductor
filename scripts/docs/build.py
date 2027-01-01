@@ -54,9 +54,11 @@ def _llms_txt(config: dict[str, Any]) -> str:
 
 
 def _link(site_url: str, page: dict[str, str]) -> str:
+    """Returns a page's line in the list: its title, its address and its first paragraph, whose own links go."""
     ((title, path),) = page.items()
     first = re.search(r"^(?![#<\-`|]).+", (DOCS / path).read_text(), re.M)
-    return f"- [{title}]({site_url}{path})" + (f": {first[0]}" if first else "")
+    about = re.sub(r"\[([^]]+)]\([^)]+\)", r"\1", first[0]) if first else ""
+    return f"- [{title}]({site_url}{path})" + (f": {about}" if about else "")
 
 
 if __name__ == "__main__":

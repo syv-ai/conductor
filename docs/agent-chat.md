@@ -327,7 +327,7 @@ That's on purpose. You don't know what was done since the last save. So look bef
 !!! warning
     The run may have paid without being saved. Its question is still open, so the same answer pays again.
 
-    You can also have `pay` give the bank [a key for each payment](writing-nodes.md#a-call-that-must-happen-once).
+    You can also have `pay` give the bank [a key for each payment](nodes-errors.md#a-call-that-must-happen-once).
 
 ### When the chat is busy
 

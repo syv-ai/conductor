@@ -515,7 +515,7 @@ The registry works them out from the nodes inside. That's why you ask the regist
 
 A subgraph has versions, as a function node does. You pass `version=` and `replaces=`, and each version has its own graph record.
 
-A graph that uses version 1 keeps using version 1, until [`registry.upgrade`](writing-nodes.md#a-second-version) moves it to version 2.
+A graph that uses version 1 keeps using version 1, until [`registry.upgrade`](nodes-versions.md#a-second-version) moves it to version 2.
 
 Is an old version going away? Give it `deprecated="Use version 2"`. An editor finds that text in `graph.describe().nodes["shout"].deprecated`, for the version the graph uses. It's there even when the old version no longer compiles, and it's `None` if you didn't write one.
 

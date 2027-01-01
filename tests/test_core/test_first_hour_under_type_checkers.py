@@ -1,6 +1,6 @@
 """The programs a new user writes in their first hour run, and pass mypy and pyright in strict mode.
 
-These are the README's program, the custom widget from ``docs/writing-nodes.md``, and a few small programs below.
+These are the README's program, the custom widget from ``docs/nodes-inputs.md``, and a few small programs below.
 A new user's editor runs a type checker, so a red squiggle on the first example would be a bad start. One of the
 programs checks that a ``Table[R]`` keeps its row type ``R`` for the checker. Another, a host's file, calls every
 public signature whose values depend on the graph, and passes mypy's ``--disallow-any-expr`` too: conductor types
@@ -21,7 +21,7 @@ import pytest
 from pytest import TempPathFactory
 
 _README = Path(__file__).parents[2] / "README.md"
-_WRITING_NODES = Path(__file__).parents[2] / "docs" / "writing-nodes.md"
+_NODES_INPUTS = Path(__file__).parents[2] / "docs" / "nodes-inputs.md"
 
 _A_FRAME_IN_AND_OUT = """
 from typing import TypedDict
@@ -440,7 +440,7 @@ def _programs() -> dict[str, str]:
         "bare_names.py": _BARE_NAMES,
         "docs_custom_widget.py": next(
             block
-            for block in re.findall(r"```python\n(.*?)```", _WRITING_NODES.read_text(), re.S)
+            for block in re.findall(r"```python\n(.*?)```", _NODES_INPUTS.read_text(), re.S)
             if "(Widget):" in block
         ),
     }

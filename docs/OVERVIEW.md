@@ -77,7 +77,7 @@ So you never write the same thing twice.
 - Compile each [subgraph](subgraphs.md) once, on its own.
 - Check every [edge](glossary.md#edge) and every [constant](glossary.md#constant).
 - Work out the types of a node that takes any type, from what is connected to it.
-- Call your [hooks](writing-nodes.md), if a node has some that work out its inputs and outputs.
+- Call your [hooks](nodes-any-type.md#when-the-values-decide-the-outputs), if a node has some that work out its inputs and outputs.
 
 None of your nodes are called yet.
 
@@ -213,7 +213,7 @@ That decides how often a node is called. Here is a longer graph:
 A node that takes a `Table` collects rows into a table in the same way.
 
 !!! tip
-    The calls of one node are made [one at a time](writing-nodes.md#several-calls-at-once), unless its `Policy` says otherwise.
+    The calls of one node are made [one at a time](nodes-series.md#several-calls-at-once), unless its `Policy` says otherwise.
 
 What about a value from before the loop, returned by a node before `split`? It's the same on every call.
 
@@ -239,7 +239,7 @@ If it's the caller who gives the list, let the graph input be a `Series`. You'll
 
 If a node's input is a `str` and it gets `None`, the node isn't called for that item. The call is [left out](glossary.md#left-out), and `run.left_out` lists it.
 
-If you want the node to get the `None`, write `str | None`. There's more in [writing nodes](writing-nodes.md#types).
+If you want the node to get the `None`, write `str | None`. There's more in [writing nodes](nodes-types.md).
 
 ## Take one way or another
 
@@ -593,11 +593,11 @@ And where do you find it?
 | You asked a run for something it can't give | `RunError` is raised |
 
 !!! warning
-    With `on_failure="skip"`, a run can be `complete` even though some calls failed. So look at `run.failed_calls` after it. There's more in [when one item may fail](writing-nodes.md#when-one-item-may-fail).
+    With `on_failure="skip"`, a run can be `complete` even though some calls failed. So look at `run.failed_calls` after it. There's more in [when one item may fail](nodes-errors.md#when-one-item-may-fail).
 
 ### When a node fails
 
-Should it be tried again first? You set that on the node's `Policy`, see [writing nodes](writing-nodes.md#when-something-fails).
+Should it be tried again first? You set that on the node's `Policy`, see [writing nodes](nodes-errors.md).
 
 Once a call has failed, no new calls start. Those already running finish, and their results are kept. So when you resume, they aren't made again.
 
@@ -745,7 +745,7 @@ Say your nodes open documents, and not everybody may read every document.
 
 **Let the node that opens a document check who is asking.** Then it doesn't matter how the document got there. Every call checks.
 
-The run's [context](writing-nodes.md#what-the-host-gives-the-run) says who the run is for:
+The run's [context](nodes-context.md) says who the run is for:
 
 ```python
 from dataclasses import dataclass
@@ -857,7 +857,7 @@ It misses:
 - One that a node makes while the graph runs, such as by reading it from a text, and one that a person answers with.
 - A default in a node's own function.
 - One on a node that didn't compile.
-- A value of another class that yours [`accepts`](writing-nodes.md#a-type-that-takes-another), if yours can't be read from the other's JSON. That's so if the fields have other names, or with `extra="forbid"`.
+- A value of another class that yours [`accepts`](nodes-types.md#a-type-that-takes-another), if yours can't be read from the other's JSON. That's so if the fields have other names, or with `extra="forbid"`.
 
 ## Recap
 

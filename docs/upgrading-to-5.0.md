@@ -371,7 +371,7 @@ These are rarer. Look down the first column, and stop at what you use:
 Nothing else in your nodes has to change.
 
 !!! tip "New in 5.0, if you want it"
-    - A node may be an [`async def`](writing-nodes.md#calling-an-async-client).
+    - A node may be an [`async def`](nodes-context.md#calling-an-async-client).
     - You may leave out `title` and `description`.
     - A model or a dataclass needs no `@host_type`, and it needn't be frozen.
     - pydantic's `Field` works in a type hint.
@@ -547,7 +547,7 @@ Your function now yields the context, where it returned it:
 It's called on your event loop now, and not on a thread. So:
 
 - Read a database that blocks with `await asyncio.to_thread(...)`.
-- If the context held your event loop, so that a node could call an async client, make that node an [`async def`](writing-nodes.md#calling-an-async-client) and take the loop out. A script or a test that kept a loop on a thread for such a node can drop both, since `run_sync` calls an `async def` node by itself:
+- If the context held your event loop, so that a node could call an async client, make that node an [`async def`](nodes-context.md#calling-an-async-client) and take the loop out. A script or a test that kept a loop on a thread for such a node can drop both, since `run_sync` calls an `async def` node by itself:
 
 ```diff
 -def rate(ctx: Context[Services], currency: str) -> float:
