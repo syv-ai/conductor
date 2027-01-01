@@ -590,7 +590,9 @@ body { margin: 0; }
 <script type="text/x-python">
 import json
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
 
 from conductor import SKIPPED, Ask, Choice, Graph, InvalidCallError, NodeRegistry, Param, Run, Series, make_graph, node, subgraph
 
@@ -629,7 +631,7 @@ def run_alone(definition, **inputs):
 
 def questions(definition, *, leave_out=(), **inputs):
     """The questions a graph of one node asks, with the fields the explorer leaves out to save room."""
-    hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", *leave_out}
+    hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", "fields", "one_of", *leave_out}
     asked = [
         {key: item for key, item in question.items() if key not in hidden}
         for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"]
@@ -681,6 +683,8 @@ print(run.results)</pre><pre class="out">waiting
       "required": true,
       "choices": null,
       "suggestions": null,
+      "fields": null,
+      "one_of": null,
       "widget": null,
       "constant_only": false,
       "takes_any": false,
@@ -764,7 +768,7 @@ print(run.with_answers("approve@1", True).resume_sync().outputs)</pre><pre class
       </div>
       <div class="tabs" role="tablist" id="q-tabs" aria-label="Return types"></div>
       <p class="ex-note" id="q-note"></p>
-      <p class="small">The question is printed from <code>model_dump(mode="json")</code> in the series' JSON layout (two-space indent, a short list on one line), with <code>title</code>, <code>description</code>, <code>widget</code>, <code>type_variables</code>, <code>loops</code>, <code>constant_only</code> and <code>takes_any</code> left out to save room. A node with several questions prints them as a list. <code>run_alone(node, ...)</code> runs a graph of that one node.</p>
+      <p class="small">The question is printed from <code>model_dump(mode="json")</code> in the series' JSON layout (two-space indent, a short list on one line), with <code>title</code>, <code>description</code>, <code>widget</code>, <code>type_variables</code>, <code>loops</code>, <code>constant_only</code>, <code>takes_any</code>, <code>fields</code> and <code>one_of</code> left out to save room. A node with several questions prints them as a list. <code>run_alone(node, ...)</code> runs a graph of that one node.</p>
     </div>
     <div>
       <p class="eyebrow">The node, and an answer to it</p>
@@ -984,7 +988,48 @@ def close(ticket: str) -&gt; Closing:
     "suggestions": null
   }
 ]</pre></template>
-  <template id="q-7"><pre data-lang="py" data-slot="code">@dataclass
+  <template id="q-7"><pre data-lang="py" data-slot="code">class Approve(BaseModel):
+    decision: Literal["approve"]
+
+class Reject(BaseModel):
+    decision: Literal["reject"]
+    reason: Annotated[str, Param(title="Why not?")]
+
+@node("decide", asks=True)
+def decide(ticket: str) -&gt; Annotated[
+        Approve | Reject, Field(discriminator="decision")]:
+    raise Ask(f"Approve {ticket}?")</pre><script type="text/x-python">asked = run_alone(decide, ticket="T1").waiting[0].model_dump(mode="json")["questions"][0]
+shown = ("name", "title", "required")
+print(dumps({"name": asked["name"], "one_of": [
+    {"name": one["name"], "title": one["title"], "fields": [{key: field[key] for key in shown} for field in one["fields"]]}
+    for one in asked["one_of"]]}))</script><pre data-lang="json" class="out" data-slot="json">{
+  "name": "result",
+  "one_of": [
+    {
+      "name": "Approve",
+      "title": "Approve",
+      "fields": [{"name": "decision", "title": null, "required": true}]
+    },
+    {
+      "name": "Reject",
+      "title": "Reject",
+      "fields": [
+        {
+          "name": "decision",
+          "title": null,
+          "required": true
+        },
+        {
+          "name": "reason",
+          "title": "Why not?",
+          "required": true
+        }
+      ]
+    }
+  ]
+}</pre><pre data-lang="py" data-slot="code">deciding = run_alone(decide, ticket="T1")
+print(deciding.with_answers("decide", {"decision": "approve"}).resume_sync().outputs)</pre><pre class="out" data-slot="code">{'result': Approve(decision='approve')}</pre></template>
+  <template id="q-8"><pre data-lang="py" data-slot="code">@dataclass
 class Route:
     keep: str = SKIPPED
     drop: str = SKIPPED
@@ -1022,7 +1067,7 @@ refused(lambda: routing.with_answers("route", {"keep": "yes", "drop": "no"}))</p
 invalid_answer ('answers', 'route')
   That isn't a valid answer: 'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node.
   ctx: {'waiting_id': 'route', 'reason': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'errors': [{'type': 'several_branches_given', 'loc': [], 'msg': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'ctx': {'given': ['keep', 'drop']}}]}</pre></template>
-  <template id="q-8"><pre data-lang="py" data-slot="code">@node("ack", asks=True)
+  <template id="q-9"><pre data-lang="py" data-slot="code">@node("ack", asks=True)
 def ack(text: str) -&gt; None:
     raise Ask(f"Seen {text}?")</pre><script type="text/x-python">print(dumps(questions(ack, text="x")))</script><pre data-lang="json" class="out" data-slot="json">[]</pre><pre data-lang="py" data-slot="code">print(run_alone(ack, text="x").with_answers("ack", None).resume_sync().status)</pre><pre class="out" data-slot="code">complete</pre></template>
 </section>
@@ -1558,6 +1603,8 @@ print(waiting.id, waiting.loc, waiting.prompt, waiting.inputs)</pre>
       note: "A question whose type takes None and that has no choices has the default None. With choices, from the type or the Ask, it has no default. In JSON, a default of null means None, and no default key means none at all." },
     { tab: "a dataclass",
       note: "It asks one question per field. A field's own default is proposed. A field whose default is SKIPPED proposes nothing. Left out, it is [a branch not chosen](nodes-and-types.html#outputs). On several outputs, the Ask's choices, suggestions and default go by output name. To save room, this tab also leaves out is_series, type and json_schema." },
+    { tab: "a union of models",
+      note: "A follow-up: a reason is asked for only when the answer is no. one_of describes each model, and its fields what to ask for, each as a question is described. To save room, this tab shows only the name and title of a model, and the name, the title and required of a field." },
     { tab: "branches",
       note: "keep and drop default to SKIPPED, so they are branches. Both questions are not required and have no default. At most one of them is answered, and the other is SKIPPED. An answer that gives neither skips both." },
     { tab: "-> None",
