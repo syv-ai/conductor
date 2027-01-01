@@ -1398,7 +1398,8 @@ def test_make_graph_without_edges_refuses_nodes_it_cannot_chain_and_says_to_pass
     assert refused.value.problems[0].msg == (
         "make_graph can't wire 'hello' after 'count' by itself. That needs exactly one required input on 'hello' "
         "that constants=, defaults= and inputs= don't name (it has none) "
-        "and one output on 'count' (it has result). Pass edges= to make_graph."
+        "and one output on 'count' (it has result). Pass edges= to make_graph. A node that returns a dataclass has "
+        "one output per field, and @host_type on the dataclass makes it one output, 'result'."
     )
 
 

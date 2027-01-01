@@ -4,6 +4,7 @@ A host calls it from one test of its own. Each of its checks should pass for nod
 node that breaks one.
 """
 
+import functools
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -31,7 +32,7 @@ from conductor import (
     subgraph,
 )
 from conductor.testing import REGISTRY_CHECK_PROBLEMS, check_registry
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 
 class Session:
@@ -706,9 +707,45 @@ def edits_folder(folder: Folder) -> int:
     return folder.lines.height
 
 
+class Order(BaseModel):
+    total: int
+
+
+@node("raises_total", title="Raises total", description="For a test.")
+def raises_total(order: Order) -> int:
+    order.total += 1
+    return order.total
+
+
+class Counter(BaseModel):
+    start: int
+    _seen: list[int] = PrivateAttr(default_factory=list)
+
+    @functools.cached_property
+    def after(self) -> int:
+        return self.start + 1
+
+
+@node("counts_seen", title="Counts seen", description="For a test.")
+def counts_seen(counter: Counter) -> int:
+    counter._seen.append(1)  # noqa: SLF001
+    return counter.start
+
+
+def test_a_body_that_reads_a_cached_property_changes_nothing():
+    @node("reads_after", title="Reads after", description="For a test.")
+    def reads_after(counter: Counter) -> int:
+        return counter.after
+
+    examples = {"reads_after": [{"counter": {"start": 1}}]}
+    assert check_registry(registry_of(reads_after), examples=examples) == []
+
+
 @pytest.mark.parametrize(
     ("changes", "example"),
     [
+        (counts_seen, {"counter": {"start": 1}}),
+        (raises_total, {"order": {"total": 1}}),
         (appends, {"items": [1, 2]}),
         (tags, {"items": ["old"]}),
         (sets_key, {"counts": {"old": 1}}),
@@ -722,7 +759,8 @@ def edits_folder(folder: Folder) -> int:
 def test_a_body_that_changes_a_value_it_was_given_is_changed_its_inputs(
     changes: Any, example: dict[str, Any]
 ):
-    """A list, a dict, a frame, and a list or a frame in a field of a frozen model or dataclass, each changed in place."""
+    """A list, a dict, a frame, a model's field or private attribute, and a list or a frame in a field of a frozen model or dataclass, each
+    changed in place."""
     [problem] = check_registry(registry_of(changes), examples={changes.id: [example]})
     [name] = example
     assert (problem.type, problem.loc, problem.ctx["input"]) == (

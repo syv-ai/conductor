@@ -1,22 +1,27 @@
-"""Names for types: conductor's own, and the ones a host declares with ``@host_type``.
+"""Names for types: conductor's own, and those of a host's classes.
 
 Every type on an input or output needs an id, which an editor and a graph record know it by, and a title, which a
 person sees. Conductor names Python's common types, the standard library's classes pydantic checks and pydantic's own
-classes itself (``NAMES``): an ``int`` is ``"int"``, titled "Whole number", and a ``pathlib.Path`` is ``"Path"``. A
-host names a class of its own with ``@host_type``::
+classes itself (``NAMES``): an ``int`` is ``"int"``, titled "Whole number", and a ``pathlib.Path`` is ``"Path"``.
 
-    @host_type("money", title="Money")
-    class Money(BaseModel):
-        model_config = ConfigDict(frozen=True)
-        amount: float
+A host's own pydantic model, dataclass or enum is a type by its name, since it says itself what its values are. Its id
+is the name, and its title the name written out::
 
-A port typed ``Money`` then has the id ``"money"`` in ``describe()``, and an editor shows "Money". The decorator
-checks the declaration right away and stores it on the class, where ``declaration_of`` finds it.
+    class DeliveryAddress(BaseModel):   # "DeliveryAddress", titled "Delivery address"
+        city: str
+
+``@host_type`` gives a class another id or title, and declares any other class, such as a subclass of ``str``::
+
+    @host_type("address", title="Address")
+    class DeliveryAddress(BaseModel):
+        city: str
+
+The decorator checks the declaration right away and stores it on the class. ``declaration_of`` gives the id and title
+of a class either way.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import datetime
 import re
 from collections import deque
@@ -35,6 +40,7 @@ from pathlib import Path
 from re import Pattern
 from typing import Annotated, Any
 from uuid import UUID
+from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -43,7 +49,6 @@ from pydantic import (
     AnyHttpUrl,
     AnyUrl,
     AnyWebsocketUrl,
-    BaseModel,
     ByteSize,
     ClickHouseDsn,
     CockroachDsn,
@@ -65,7 +70,7 @@ from pydantic import (
 )
 from pydantic.dataclasses import dataclass
 from pydantic.errors import PydanticSchemaGenerationError
-from pydantic_core import MultiHostUrl, PydanticCustomError, Url, core_schema
+from pydantic_core import MultiHostUrl, Url, core_schema
 
 from conductor._internal.base import forget_built_hints
 from conductor._internal.problem import (
@@ -76,9 +81,9 @@ from conductor._internal.problem import (
     declaration_problems,
     shape_error,
 )
-from conductor._internal.utils import qualified_name
+from conductor._internal.utils import qualified_name, written_out
 
-from .hint import READ_AS, is_typed_dict
+from .hint import READ_AS, is_typed_dict, says_its_values
 
 #: The id and title of each of Python's own classes that conductor names: the builtins, and the standard library's
 #: classes pydantic checks. Each id is the class's name as a host imports it. Every value of one of these is a value of
@@ -123,8 +128,7 @@ PYTHON_NAMES: Mapping[Any, tuple[str, str]] = {
 #: The id and title of each class conductor names itself: Python's own (``PYTHON_NAMES``) and pydantic's. A value of
 #: one of pydantic's may be made that its own check refuses, like ``ByteSize(-5)``, so it is always checked.
 #: ``Series`` and ``Table`` are named in their own packages, and a class whose values are of another class, such as
-#: pydantic's ``EmailStr``, is read as that class (``READ_AS``). Any other class on a port must be declared with
-#: ``@host_type``.
+#: pydantic's ``EmailStr``, is read as that class (``READ_AS``). Any other class is a host's own.
 NAMES: Mapping[Any, tuple[str, str]] = {
     **PYTHON_NAMES,
     Url: ("Url", "URL"),
@@ -159,11 +163,19 @@ NO_CLASS: tuple[Any, ...] = (Any, type(None))
 #: ``Table`` here when their packages are imported.
 OWN_TYPES: dict[str, Any] = {own_id: named for named, (own_id, _) in NAMES.items()}
 
+#: What conductor itself writes in the ids of types that aren't classes, so no class can have it as its id either.
+_WRITTEN_IN_IDS = frozenset({"row", "Literal"})
+
+#: What each class a node or a type was built with was taken for: the declaration it had, its class's name included, or
+#: ``None`` for a dataclass that listed a node's outputs. Another declaration would hold for the nodes after it alone.
+_TAKEN: WeakKeyDictionary[type, TypeDeclaration | None] = WeakKeyDictionary()
+
 #: The attribute ``@host_type`` stores a class's ``TypeDeclaration`` in, read only by ``_own_declaration``.
 _DECLARATION = "__conductor_type__"
 
-#: The pattern of a type's id: one word of letters, digits, ``_``, ``.`` and ``-``, starting with a letter or ``_``.
-TYPE_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+#: The pattern of a type's id: one word of letters, digits, ``_``, ``.`` and ``-``, starting with a letter or ``_``. A
+#: letter may be of any language, as in the name of a Python class.
+TYPE_ID = re.compile(r"[^\W\d][\w.-]*")
 
 
 def _not_blank(text: str) -> str:
@@ -198,7 +210,7 @@ def _a_type_id(text: str) -> str:
             "type's id is, since it is written inside other ids",
             {"text": text},
         )
-    if text in OWN_TYPES:
+    if text in OWN_TYPES or text in _WRITTEN_IN_IDS:
         raise conductor_error(
             "conductors_own_type_id",
             "'{text}' is the id of one of conductor's own types",
@@ -209,7 +221,7 @@ def _a_type_id(text: str) -> str:
 
 @dataclass(frozen=True, config={"arbitrary_types_allowed": True, "strict": True})
 class TypeDeclaration:
-    """What ``@host_type`` stores on a class, as ``__conductor_type__``.
+    """The id and title of a host's class. ``@host_type`` stores one on the class, as ``__conductor_type__``.
 
     It is only these three values. A type that needs behaviour of its own is a subclass of ``Type`` instead, like
     the ones for ``Series`` and ``Table``.
@@ -231,6 +243,10 @@ def host_type[C: type](
 ) -> Callable[[C], C]:  # noqa: A002  "id" is what describe() calls it
     """Gives a class of your own the id and title conductor shows it by.
 
+    A pydantic model, a dataclass and an enum need none: each is a type by its class's name. Declare one
+    to give it another id or title, to say what else it ``accepts``, or to return a dataclass as one value. Any other
+    class, such as a subclass of ``str``, is always declared.
+
     Write it above the class, and above ``@dataclass`` if there is one. For a class from a library, call it
     directly::
 
@@ -242,8 +258,6 @@ def host_type[C: type](
     A class conductor names itself, such as ``HttpUrl`` or ``EmailStr``, can't be declared, since the declaration is
     stored on the class and would rename it for every registry. Declare a subclass of it instead, which is a type of
     your own.
-
-    A dataclass or a pydantic model is declared frozen; why is in ``python -m conductor.about types``.
 
     A subclass of ``str``, ``int`` or another class conductor names needs nothing more. A value is checked as the
     parent class, then made into the subclass. A subclass doesn't inherit its parent's declaration, so declare it
@@ -265,7 +279,8 @@ def host_type[C: type](
             fault in ``ctx.errors``, if the id isn't one word (``type_id_not_one_word``) or is one of conductor's own
             (``conductors_own_type_id``), the title is blank (``blank_text``), either isn't text, or ``accepts`` has something that isn't a
             class. Then, once the class is given, ``invalid_declaration_argument`` if it is one conductor names
-            itself (``conductors_own_type``) or a dataclass or pydantic model that isn't frozen (``type_not_frozen``),
+            itself (``conductors_own_type``),
+            ``type_declared_too_late`` if a node or a type was built with it under another declaration, or none,
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
             ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
             pydantic can't check its values, and ``type_not_supported`` if a field's type is no type.
@@ -289,13 +304,24 @@ def host_type[C: type](
             raise NodeDeclarationError(
                 declaration_problems.type_declaration_not_on_a_class(id=id, given=repr(cls))
             )
-        fault = _class_fault(cls)
-        if fault is not None:
-            refused = shape_error(fault, ["cls"])
+        # the declaration is stored on the class, so it would rename a class of conductor's own for every registry
+        if cls in NAMES or cls in READ_AS:
+            refused = shape_error(
+                conductor_error(
+                    "conductors_own_type",
+                    "{cls} is one of conductor's own types; declare a subclass of it to give it an id of your own",
+                    {"cls": cls.__qualname__},
+                ),
+                ["cls"],
+            )
             raise NodeDeclarationError(
                 declaration_problems.invalid_declaration_argument(
                     declared_with="@host_type", reason=arguments_reason([refused]), errors=[refused]
                 )
+            )
+        if _TAKEN.get(cls, stored) != stored:
+            raise NodeDeclarationError(
+                declaration_problems.type_declared_too_late(id=id, cls=cls.__qualname__)
             )
         forget_built_hints()  # pydantic builds a field of the class written as text
         try:
@@ -332,48 +358,25 @@ def host_type[C: type](
     return declare
 
 
-def _class_fault(cls: type) -> PydanticCustomError | None:
-    """Returns why ``@host_type`` can't be put on ``cls`` itself, or ``None`` if it can.
-
-    A class conductor names itself is ``conductors_own_type``. The declaration is stored on the class, so it would
-    rename the class for every registry.
-
-    A dataclass that isn't ``frozen=True``, or a pydantic model whose config isn't, is ``type_not_frozen``.
-    """
-    if cls in NAMES or cls in READ_AS:
-        return conductor_error(
-            "conductors_own_type",
-            "{cls} is one of conductor's own types; declare a subclass of it to give it an id of your own",
-            {"cls": cls.__qualname__},
-        )
-    if dataclasses.is_dataclass(cls):
-        # every dataclass has it, and a subclass that isn't a dataclass inherits its parent's
-        frozen: bool = cls.__dataclass_params__.frozen  # type: ignore[attr-defined]
-    elif issubclass(cls, BaseModel):
-        frozen = cls.model_config.get("frozen") is True
-    else:
-        return None
-    if frozen:
-        return None
-    return conductor_error(
-        "type_not_frozen",
-        "{cls} isn't frozen; declare it with @dataclass(frozen=True), or with model_config = ConfigDict(frozen=True) "
-        "on a pydantic model, and make a changed value with dataclasses.replace or model_copy(update=...)",
-        {"cls": cls.__qualname__},
-    )
-
-
 def declaration_of(cls: type) -> TypeDeclaration:
-    """Returns what ``@host_type`` stored on ``cls``.
+    """Returns the id and title of a host's class: those ``@host_type`` gave it, or else those of its name.
 
-    For a ``Money`` declared with ``@host_type("money", title="Money")``, ``declaration_of(Money).id`` is
-    ``"money"``. Only a declaration on ``cls`` itself counts, not one on a parent class.
+    A class goes by its name when it says itself what its values are, a model or a dataclass by its fields and an enum
+    by its members. Conductor can't see that of any other class, so its developer says it is a type with
+    ``@host_type``. A declaration counts for the class it is written on, not for a subclass of it.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` if ``cls`` has no declaration of its own.
+        NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, and ``type_name_not_an_id`` if
+            the class's name can't be an id.
     """
-    declared = _own_declaration(cls)
-    if declared is None:
+    declared = _own_declaration(cls) or _by_its_name(cls)
+    _TAKEN.setdefault(cls, declared)
+    return declared
+
+
+def _by_its_name(cls: type) -> TypeDeclaration:
+    """Returns the declaration of a class that has none of its own, as ``declaration_of`` says, or refuses the class."""
+    if not says_its_values(cls):
         suggested_id, suggested_title = _suggested_declaration(cls)
         raise NodeDeclarationError(
             declaration_problems.type_not_named(
@@ -382,17 +385,32 @@ def declaration_of(cls: type) -> TypeDeclaration:
                 suggested_title=suggested_title,
             )
         )
-    return declared
+    try:
+        return TypeDeclaration(id=cls.__name__, title=written_out(cls.__name__))
+    except ValidationError as error:
+        faults = [shape_error(fault, fault["loc"]) for fault in error.errors()]
+        suggested_id, suggested_title = _suggested_declaration(cls)
+        raise NodeDeclarationError(
+            declaration_problems.type_name_not_an_id(
+                cls=qualified_name(cls),
+                reason=faults[0]["msg"],
+                errors=faults,
+                suggested_id=suggested_id,
+                suggested_title=suggested_title,
+            )
+        ) from None
 
 
 def is_declared(cls: type) -> bool:
-    """Whether ``@host_type`` declared ``cls`` or any parent class of it.
+    """Whether ``@host_type`` declared ``cls`` itself.
 
-    ``@node`` asks it of a returned dataclass: one with no declaration anywhere lists the node's outputs, and any
-    other is one value. So an undeclared subclass of a declared class is a type, and ``declaration_of`` refuses it
-    as ``type_not_named``, on a return as on an input.
+    ``@node`` asks it of a dataclass written as the return type: one with no declaration lists the node's outputs, and
+    a declared one is one value.
     """
-    return any(_own_declaration(base) for base in cls.__mro__)
+    if _own_declaration(cls) is not None:
+        return True
+    _TAKEN[cls] = None
+    return False
 
 
 def _own_declaration(cls: type) -> TypeDeclaration | None:
@@ -402,22 +420,16 @@ def _own_declaration(cls: type) -> TypeDeclaration | None:
 
 
 def _suggested_declaration(cls: type) -> tuple[str, str]:
-    """Returns an id and a title for a class with no ``@host_type``, made from the class's name.
+    """Returns the id and title a refusal suggests for a class, so the developer can paste a declaration that works.
 
-    ``type_not_named`` suggests them, so the developer can paste a declaration that works. The id is the name's
-    words in lower case with ``-`` between them, and the title is the words as a phrase. ``InvoiceLine`` gets
-    ``"invoice-line"`` and "Invoice line", and ``IPAddress`` gets ``"ip-address"`` and "IP address". An id that is
-    one of conductor's own gets ``-type`` after it, so a class ``Date`` gets ``"date-type"``.
+    They are the class's name and the name written out: ``InvoiceNumber`` gets ``"InvoiceNumber"`` and "Invoice number".
+    A name that is one of conductor's own ids gets ``-type`` after it, so a class ``Path`` gets ``"Path-type"``. Of a
+    name that is no word, as a class made at run time may have, the words in it are joined by ``-``.
     """
-    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", cls.__name__) or [cls.__name__]
-    suggested_id = "-".join(word.lower() for word in words)
-    if suggested_id in OWN_TYPES:
-        suggested_id = f"{suggested_id}-type"
-    first, *rest = words
-    title_words = [first[:1].upper() + first[1:]]
-    # An acronym such as "IP" keeps its capitals, and any other word is written in lower case.
-    title_words += [word if word.isupper() else word.lower() for word in rest]
-    return suggested_id, " ".join(title_words)
+    suggested_id = "-".join(TYPE_ID.findall(cls.__name__))
+    if suggested_id in OWN_TYPES or suggested_id in _WRITTEN_IN_IDS or not suggested_id:
+        suggested_id = f"{suggested_id}-type".lstrip("-")
+    return suggested_id, written_out(cls.__name__)
 
 
 def accepted_classes(cls: type) -> tuple[type, ...]:

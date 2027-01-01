@@ -56,8 +56,9 @@ def own_runs(user: Annotated[str, Depends(current_user)]) -> Callable[[dict[str,
 registry = NodeRegistry(context_type=HostContext)  # yours: your nodes
 
 
-@registry.node("approve", title="Approve", description="Asks a person to approve an invoice.", asks=True)
+@registry.node("approve", asks=True)
 def approve(invoice: str) -> bool:
+    """Asks a person to approve an invoice."""
     raise Ask(f"Approve {invoice}?")
 
 
@@ -270,8 +271,9 @@ from contextlib import closing
 from conductor import Context
 
 
-@registry.node("count_runs", title="Count runs", description="Counts how many runs have a given status.")
+@registry.node("count_runs")
 def count_runs(ctx: Context[HostContext], status: str) -> int:
+    """Counts how many runs have a given status."""
     with closing(sqlite3.connect("runs.db")) as connection:
         count: int = connection.execute("SELECT COUNT(*) FROM runs WHERE status = ?", (status,)).fetchone()[0]
         return count
@@ -289,8 +291,9 @@ def reply_chunks(prompt: str) -> Iterator[str]:
     yield from prompt.split()  # yours: a model's reply as it streams
 
 
-@registry.node("reply", title="Reply", description="Writes a reply chunk by chunk, and stops when the run is cancelled.")
+@registry.node("reply")
 def reply(ctx: Context[HostContext], prompt: str) -> str:
+    """Writes a reply chunk by chunk, and stops when the run is cancelled."""
     chunks = []
     for chunk in reply_chunks(prompt):
         if ctx.stop.is_set():
