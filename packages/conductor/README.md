@@ -12,13 +12,15 @@ from conductor import Graph, NodeRegistry, Series, make_graph
 registry = NodeRegistry()
 
 
-@registry.node("lines", title="Lines", description="The lines of a text.")
+@registry.node("lines")
 def lines(text: str) -> Series[str]:
+    """The lines of a text."""
     return text.splitlines()
 
 
-@registry.node("shout", title="Shout", description="Puts a line in capitals.")
+@registry.node("shout")
 def shout(line: str) -> str:
+    """Puts a line in capitals."""
     return line.upper()
 
 

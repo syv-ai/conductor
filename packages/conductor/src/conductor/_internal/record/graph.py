@@ -79,8 +79,8 @@ class GraphInputRecord(_GraphPortRecord):
     Attributes:
         default: The value the graph input has when the caller gives none.
         type: The type a caller's value must have, by its id: one of conductor's own, such as ``int``, ``Decimal`` or
-            ``Table``, or one declared with ``@host_type``. Or ``list[...]`` or ``Series[...]`` of a type, with
-            ``| None`` after one that may be ``None``. Compiling finds the type in the registry. ``None`` for a graph
+            ``Table``, or a class of your own, by its name or by the id its ``@host_type`` gives. Or ``list[...]`` or
+            ``Series[...]`` of a type, with ``| None`` after one that may be ``None``. Compiling finds the type in the registry. ``None`` for a graph
             input that has the type of the inputs it feeds.
         columns: The columns of the ``Table`` that ``type`` names, in order. ``None`` for a table of any columns.
     """

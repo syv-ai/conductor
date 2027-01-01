@@ -374,7 +374,7 @@ def invalid_event(
         column: For a table, the column of the first value refused.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class PageRead:
             page: int
 

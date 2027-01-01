@@ -26,6 +26,7 @@ from typing import Any, TypeVar
 
 from annotated_types import Not, Predicate
 from pydantic import ValidationError
+from pydantic.fields import FieldInfo
 
 from conductor._internal.base import REQUIRED, SKIPPED, Validator
 from conductor._internal.problem import (
@@ -34,7 +35,7 @@ from conductor._internal.problem import (
     compile_problems,
     declaration_problems,
 )
-from conductor._internal.types import Type, hint_parts, read_as_argument
+from conductor._internal.types import Param, Type, hint_parts, read_as_argument
 
 from .type import Port
 
@@ -62,8 +63,9 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
     Raises:
         NodeDeclarationError: The hint is one ``Port`` refuses, its type is one a node may not declare
             (``Type.check_declared``), an input asks for a number that isn't finite
-            (``predicate_refuses_every_number``), or the type refuses the default read as its JSON
-            (``default_invalid``). It names the port.
+            (``predicate_refuses_every_number``), the default is a ``Field`` or a ``Param``
+            (``default_not_a_value``), or the type refuses the default read as its JSON (``default_invalid``). It
+            names the port.
     """
     whole = Port(name, hint, is_output=is_output).whole
     try:
@@ -75,6 +77,9 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
                 )
     except NodeDeclarationError as error:
         raise NodeDeclarationError(error.problems[0], name) from None
+    if isinstance(default, FieldInfo | Param):
+        written = repr(default) if isinstance(default, Param) else "Field(...)"
+        raise NodeDeclarationError(declaration_problems.default_not_a_value(default=written), name)
     try:
         return Port(name, hint, _read_default(whole, default), is_output=is_output)
     except ValidationError as error:

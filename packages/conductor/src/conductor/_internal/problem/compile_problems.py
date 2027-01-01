@@ -548,7 +548,7 @@ def output_default_bound_invalid(
         column: For a table, the column of the first value refused.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class Halves[T]:
             first: T
             second: T = 0  # type: ignore[assignment]
@@ -1169,6 +1169,10 @@ def unknown_output(node_id: str, input: str, /, *, source: str) -> str:
     """An edge's source is an output that its node doesn't have.
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
+
+    A function that returns a dataclass has one output per field, and none called ``result``: ``-> Size`` gives ``w``
+    and ``h``. That goes for a dataclass passed on, too. ``@host_type`` on the dataclass makes it one value, the output
+    ``result``.
 
     To fix it, wire from one of the node's outputs, or remove the edge. ``graph.describe()`` lists them, for the graph
     the edge is in: inside a subgraph, that is the subgraph's own graph.

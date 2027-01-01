@@ -16,15 +16,28 @@ from annotated_types import Ge, MaxLen
 
 # a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
+    checks_named_by,
     checks_only_a_limit,
+    field_checks,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
+    refused_by_pydantic,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
 )
-from pydantic import AfterValidator, AllowInfNan, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    AllowInfNan,
+    BaseModel,
+    FailFast,
+    Field,
+    Strict,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic.json_schema import GenerateJsonSchema
 from pydantic_core import core_schema
 
@@ -140,3 +153,48 @@ def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:
 
     for error in raised.value.errors():
         assert tuple(error.get("ctx", {})) == pydantic_error_keys()[error["type"]]
+
+
+def test_a_fields_checks_are_given_as_a_person_would_write_them_beside_it() -> None:
+    """A ``Field`` keeps a pattern and its other rarer checks in one object of a private class."""
+    field = Field(ge=1, pattern="^a", max_digits=3, strict=True)
+    alone = Field(max_digits=3).metadata
+
+    assert {*map(repr, field_checks(field))} == {
+        *map(repr, [Ge(1), Strict(), StringConstraints(pattern="^a"), *alone])
+    }
+
+
+def test_the_checks_a_piece_of_pydantics_metadata_sets_are_given_by_name() -> None:
+    """Pydantic's markers share a private class that keeps what they set in their ``__dict__``."""
+    assert checks_named_by(Strict()) == {"strict": True}
+    assert checks_named_by(AllowInfNan(False)) == {"allow_inf_nan": False}
+    assert checks_named_by(Field(max_digits=3).metadata[0]) == {"max_digits": 3}
+    assert checks_named_by(StringConstraints(to_lower=True)) == {"to_lower": True}
+    assert checks_named_by(AfterValidator(abs)) == {}
+
+
+def test_a_refusal_of_pydantics_own_is_told_from_an_error_a_hosts_class_raises() -> None:
+    """Pydantic's is a bare ``TypeError`` or ``RuntimeError``, or a ``PydanticUserError`` with a link in its text."""
+
+    class Broken:
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            raise TypeError("a mistake of the host's")
+
+    def reason(hint: Any) -> str | None:
+        with pytest.raises((TypeError, RuntimeError)) as raised:
+            TypeAdapter(hint)
+        return refused_by_pydantic(raised.value)
+
+    class Cat(BaseModel):
+        name: str
+
+    assert reason(Annotated[int, FailFast()]) == (
+        "Unable to apply constraint 'fail_fast' to schema of type 'int'"
+    )
+    assert "'str'" in (reason(Annotated[str, Field(discriminator="kind")]) or "")
+    assert reason(Annotated[Cat | int, Field(discriminator="kind")]) == (
+        "Model 'Cat' needs a discriminator field for key 'kind'"
+    )
+    assert reason(Broken) is None

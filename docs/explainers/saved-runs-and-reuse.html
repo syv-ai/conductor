@@ -431,16 +431,19 @@ def dumps(value, indent=0):
     parts = (pad + json.dumps(key) + ": " + dumps(item, indent + 2) for key, item in value.items())
     return "{\n" + ",\n".join(parts) + "\n" + " " * indent + "}"
 </script>
-    <pre data-lang="py">@registry.node("lines", title="Lines", description="The lines of a text.")
+    <pre data-lang="py">@registry.node("lines")
 def lines(text: str) -> Series[str]:
+    """The lines of a text."""
     return text.splitlines()
 
-@registry.node("shout", title="Shout", description="Shouts a line.")
+@registry.node("shout")
 def shout(line: str, mark: str = "!") -> str:
+    """Shouts a line."""
     return line.upper() + mark
 
-@registry.node("join", title="Join", description="Joins every text it is given.")
+@registry.node("join")
 def join(texts: Series[str], sep: str = "+") -> str:
+    """Joins every text it is given."""
     return sep.join(texts)
 
 record = make_graph(lines, shout, join)
@@ -578,16 +581,19 @@ print(back.status, back.outputs, back.results["shout"]["result"])</pre>
       <p class="muted">A call with no outputs has <code>null</code> in every list. Only a done or a waiting call can have a fingerprint. A waiting call says why under <code>questions</code>, which holds what its <a href="asking-a-person.html#walk"><code>Ask</code></a> said, and keeps it there once a person has answered it. The <a href="asking-a-person.html">page on asking a person</a> shows one. A call not made because an input got <code>None</code> says why under <code>none_inputs</code>. A skipped call has the state <code>"skipped"</code>. A failed call has only the nulls, and <code>ended_early</code> holds the <a href="problems.html">problem</a>. Here <code>strip</code> returned <code>None</code> for the blank second part of <code>"a, ,c"</code>, and <code>up(line: str)</code> doesn't take <code>None</code>, so it wasn't called for it.</p>
     </div>
     <div class="stack">
-      <pre data-lang="py">@registry.node("parts", title="Parts", description="The parts of a text, split at commas.")
+      <pre data-lang="py">@registry.node("parts")
 def parts(text: str) -> Series[str]:
+    """The parts of a text, split at commas."""
     return text.split(",")
 
-@registry.node("strip", title="Strip", description="A part without spaces, or None when it is blank.")
+@registry.node("strip")
 def strip(part: str) -> str | None:
+    """A part without spaces, or None when it is blank."""
     return part.strip() or None
 
-@registry.node("up", title="Up", description="A line in capitals.")
+@registry.node("up")
 def up(line: str) -> str:
+    """A line in capitals."""
     return line.upper()
 
 blanks = Graph.compile(make_graph(parts, strip, up), registry).run({"text": "a, ,c"})
@@ -755,24 +761,28 @@ def took():
 def recording(double):
     nodes = NodeRegistry()
 
-    @nodes.node("lines", title="Lines", description="The lines of a text.")
+    @nodes.node("lines")
     def lines(text: str) -> Series[str]:
+        """The lines of a text."""
         made.append(("lines",))
         return text.splitlines()
 
     if double:
-        @nodes.node("shout", title="Shout", description="Shouts a line.")
+        @nodes.node("shout")
         def shout(line: str, mark: str = "!") -> str:
+            """Shouts a line."""
             made.append(("shout", line))
             return line.upper() + mark + mark
     else:
-        @nodes.node("shout", title="Shout", description="Shouts a line.")
+        @nodes.node("shout")
         def shout(line: str, mark: str = "!") -> str:
+            """Shouts a line."""
             made.append(("shout", line))
             return line.upper() + mark
 
-    @nodes.node("join", title="Join", description="Joins every text it is given.")
+    @nodes.node("join")
     def join(texts: Series[str], sep: str = "+") -> str:
+        """Joins every text it is given."""
         made.append(("join",))
         return sep.join(texts)
 
@@ -872,11 +882,11 @@ print(took(), fourth.outputs)</pre>
     <div class="stack">
       <pre data-lang="py">r = NodeRegistry()
 
-@r.node("names", title="Names", description="Names.")
+@r.node("names")
 def names(text: str) -> Series[str]:
     return text.split(",")
 
-@r.node("approve", title="Approve", description="Asks.", asks=True)
+@r.node("approve", asks=True)
 def approve(name: str) -> bool:
     raise Ask(f"Approve {name}?")
 
@@ -977,15 +987,15 @@ complete ['A!', 'B!', 'C!']
       <pre data-lang="py">calls = []
 registry = NodeRegistry()
 
-@registry.node("files", title="Files", description="The names of the files.",
-               policy=Policy(costs_nothing=True))
+@registry.node("files", policy=Policy(costs_nothing=True))
 def files(names: str) -> Series[str]:
+    """The names of the files."""
     calls.append("files")
     return names.split(",")
 
-@registry.node("rate", title="Rate", description="Today's rate for a file.",
-               policy=Policy(reuse_when_inputs_match=False))
+@registry.node("rate", policy=Policy(reuse_when_inputs_match=False))
 def rate(name: str) -> str:
+    """Today's rate for a file."""
     calls.append(f"rate {name}")
     return name + " rated"
 
