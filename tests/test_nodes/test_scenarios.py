@@ -18,6 +18,7 @@ from conductor import (
     NodeRegistry,
     Run,
     Series,
+    Source,
     Table,
     host_type,
     make_graph,
@@ -261,7 +262,7 @@ def test_scenario_1_per_invoice_approval():
         REGISTRY,
     )
     assert (
-        graph.describe().nodes["approve"].per_item_of == "series-split.result"
+        graph.describe().nodes["approve"].per_item_of == Source("series-split", "result")
         and graph.describe().nodes["approved-total"].per_item_of is None
     )
 
@@ -361,12 +362,12 @@ def test_scenario_3_an_excel_per_document_with_the_documents_name_as_a_column():
     assert {
         n: graph.describe().nodes[n].per_item_of
         for n in ("find-invoices", "table-collect", "excel")
-    } == dict.fromkeys(("find-invoices", "table-collect", "excel"), "upload.result")
+    } == dict.fromkeys(("find-invoices", "table-collect", "excel"), Source("upload", "result"))
     assert [
         c["properties"]["name"]["const"]
         for c in graph.describe()
         .nodes["table-collect"]
-        .outputs[0]
+        .outputs["result"]
         .json_schema["properties"]["columns"]["prefixItems"]
     ] == ["number", "vendor", "amount", "document"]
 
@@ -548,10 +549,9 @@ def test_scenario_8_an_excel_per_document_of_the_approved_invoices():
         ),
         REGISTRY,
     )
-    assert (
-        graph.describe().nodes["control-if"].per_item_of == "find-invoices.result"
-        and graph.describe().nodes["excel"].per_item_of == "upload.result"
-    )
+    assert graph.describe().nodes["control-if"].per_item_of == Source(
+        "find-invoices", "result"
+    ) and graph.describe().nodes["excel"].per_item_of == Source("upload", "result")
 
     only_large = File(name="d.pdf", text="D1,Dune,800")
     run = graph.run_sync({"files": [A_PDF, C_PDF, only_large]})
@@ -655,7 +655,7 @@ def test_scenario_11_a_subgraph_per_item():
         ),
         registry_with(enrich),
     )
-    assert graph.describe().nodes["enrich"].per_item_of == "series-split.result"
+    assert graph.describe().nodes["enrich"].per_item_of == Source("series-split", "result")
     assert graph.run_sync({"file": CONTACTS}).outputs == {
         "result": ["Write a greeting for Ann", "Write a greeting for Bo", "Write a greeting for Cy"]
     }
@@ -735,16 +735,16 @@ def test_scenario_14_each_document_by_three_typed_questions():
         ),
         REGISTRY,
     )
-    assert (
-        graph.describe().nodes["text-list"].per_item_of == "upload.result"
-        and graph.describe().nodes["llm"].per_item_of == "text-list.result"
-    )
+    assert graph.describe().nodes["text-list"].per_item_of == Source(
+        "upload", "result"
+    ) and graph.describe().nodes["llm"].per_item_of == Source("text-list", "result")
     feeds = {
-        i.port.name: (i.source.mode, i.source.series) for i in graph.describe().nodes["llm"].inputs
+        i.port.name: (i.source.mode, i.source.series)
+        for i in graph.describe().nodes["llm"].inputs.values()
     }
     assert feeds == {
-        "prompt": ("item", "text-list.result"),
-        "text": ("outer_value", "upload.result"),
+        "prompt": ("item", Source("text-list", "result")),
+        "text": ("outer_value", Source("upload", "result")),
     }
 
     ASKED.clear()

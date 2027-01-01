@@ -231,7 +231,7 @@ def test_an_input_a_hook_adds_has_the_order_the_hook_gives_it() -> None:
             constants={"adding.number_first": number_first},
         )
         described = Graph.compile(record, registry_of(number, adding)).describe()
-        types.append(described.nodes["adding"].inputs[1].port.type)
+        types.append(described.nodes["adding"].inputs["value"].port.type)
 
     assert types == ["int | str", "str | int"]
 
@@ -380,8 +380,8 @@ def seen(order: int) -> list[Any]:
         graph = Graph.compile(make_graph(given, take, edges=[(source, "take.value")]), registry)
         assert not graph.problems, graph.problems
         ports = graph.describe().nodes
-        described = ports[given.id].outputs[0]
-        found.append([ports["take"].outputs[0].json_schema, described.type, described.json_schema])
+        described = ports[given.id].outputs["result"]
+        found.append([ports["take"].outputs["result"].json_schema, described.type, described.json_schema])
     return found
 
 

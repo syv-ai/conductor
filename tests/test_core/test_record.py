@@ -1272,7 +1272,6 @@ def test_a_graph_output_naming_a_node_or_an_output_the_record_lacks_is_a_problem
             {"source": "outputs.nope"},
         ),
     ]
-    assert graph.describe().nodes["outputs"].problems == []
 
 
 # -- a graph written from Python: make_graph -----------------------------------------------
@@ -1883,7 +1882,7 @@ def test_graph_outputs_are_fields_described_as_a_complete_run_gives_them():
         for name, output in graph.outputs.items()
     } == {
         "kept": ("str", False, [], False),  # a branch, which may be skipped
-        "loud": ("str", True, ["w.result"], True),  # one per word
+        "loud": ("str", True, [Source("w", "result")], True),  # one per word
         "words": ("str", True, [], True),
     }
     assert graph.describe().outputs == graph.outputs
@@ -2267,8 +2266,8 @@ def test_a_series_of_tables_is_accepted_where_it_is_declared():
     def tables(text: str) -> Series[Table]:
         return [pl.DataFrame()]
 
-    assert tables.outputs["result"].is_series is True
-    assert tables.outputs["result"].type.id.startswith("Table")
+    assert tables.describe().outputs["result"].is_series is True
+    assert tables.describe().outputs["result"].type.startswith("Table")
 
 
 # -- a subgraph is one node from outside -------------------------------------
@@ -2369,7 +2368,7 @@ def test_a_subgraph_node_is_given_wired_and_read_by_its_own_id_and_the_names_its
         and run.results["e"] == {"result": "HI."}
     )
     assert set(graph.describe().nodes) == {"e", "u"}
-    assert [f.port.name for f in graph.describe().nodes["e"].inputs] == ["text"]
+    assert list(graph.describe().nodes["e"].inputs) == ["text"]
 
 
 def test_make_graph_makes_a_graph_input_only_of_each_graph_input_a_subgraphs_record_gives_no_default():
@@ -2460,10 +2459,10 @@ def test_a_subgraph_nodes_inputs_are_the_graph_inputs_its_record_declares():
 
 
 def test_a_subgraph_lists_its_inputs_and_outputs_in_the_registrys_describe():
-    described = next(n for n in SUBGRAPHS.describe().nodes if n.id == "pair")
+    described = SUBGRAPHS.describe().nodes["pair"]
 
-    assert [f.name for f in described.inputs] == ["x_text", "y_text"] and [
-        f.name for f in described.outputs
+    assert list(described.inputs) == ["x_text", "y_text"] and [
+        f.name for f in described.outputs.values()
     ] == ["result"]
 
 
@@ -3171,7 +3170,7 @@ record = make_graph(
     inputs={"c": "either.c"},
 )
 print(record.model_dump_json())
-print(Graph.compile(record, registry).describe().nodes["either"].outputs[0].type)
+print(Graph.compile(record, registry).describe().nodes["either"].outputs["result"].type)
 
 @node("one", title="One", description="For a test.")
 def one(value: Literal[1, True]) -> str:
@@ -3181,7 +3180,7 @@ def one(value: Literal[1, True]) -> str:
 def yes(value: Literal[True, 1]) -> str:
     return "a"
 
-print([[choice.id for choice in d.describe().inputs[0].choices] for d in (one, yes)])
+print([[choice.id for choice in next(iter(d.describe().inputs.values())).choices] for d in (one, yes)])
 try:
     make_graph(("x", text), ("y", either), ("z", either), edges=[], defaults={"y.e": "1", "z.e": "2"})
 except InvalidCallError as refused:

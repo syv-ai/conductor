@@ -113,7 +113,7 @@ titled = subgraph("titled", titled_record, description="Writes a text in capital
 registry.add(titled)
 titled_graph = Graph.compile(make_graph(titled), registry)
 
-print(titled_graph.describe().nodes["titled"].inputs[0].port.title)  # Text to shout
+print(titled_graph.describe().nodes["titled"].inputs["text"].port.title)  # Text to shout
 print(titled_graph.outputs["loud"].title)  # Shouted text
 ```
 
@@ -147,10 +147,11 @@ graph = Graph.compile(
     registry,
 )
 print(graph.run_sync({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
-print(graph.describe().nodes["beside"].per_item_of)  # per-word/split.result
+print(graph.describe().model_dump()["nodes"]["beside"]["per_item_of"])
+# {'node': 'per-word', 'inside': {'node': 'split', 'output': 'result'}}
 ```
 
-The loop is named after the list inside the subgraph: `per-word/split.result` is the output `result` of the node `split`, inside `per-word`.
+The loop is named after the list inside the subgraph: the output `result` of the node `split`, inside `per-word`. In Python it's a `SubgraphSource`, with the `node` of this graph and the list `inside` it, as the subgraph's own graph names it.
 
 The two outputs line up item by item because they come from the same loop. Two outputs from different loops inside don't line up. A node that takes one item of each is refused with `series_not_nested`, just as it would be in one graph. To see which outputs share a loop, look at each output's `loops` in `describe()`.
 
@@ -183,14 +184,16 @@ run = graph.run_sync({"text": "a,b;c"})
 
 print(run.results["per-line"]["result"])  # [['A', 'B'], ['C']]
 print(run.results["join"]["result"])  # ['A B', 'C']
-print(graph.describe().nodes["join"].per_item_of)  # per-line/documents.result
-print(graph.describe().nodes["per-line"].outputs[0].type)  # str
-print(graph.describe().nodes["per-line"].outputs[0].loops)  # ['documents.result', 'lines.result']
+print(graph.describe().model_dump()["nodes"]["join"]["per_item_of"])
+# {'node': 'per-line', 'inside': {'node': 'documents', 'output': 'result'}}
+print(graph.describe().nodes["per-line"].outputs["result"].type)  # str
+print([str(loop) for loop in graph.describe().nodes["per-line"].outputs["result"].loops])
+# ['documents.result', 'lines.result']
 ```
 
 `join` takes a `Series[str]`, so it collects the inner loop. It's called once per document, with that document's lines. A node that takes one `str` would be called once per line instead. Again, that's what the same nodes do when drawn in one graph.
 
-In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, and each entry is one level of list. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
+In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, each as the subgraph's own graph names it (`{"node": "documents", "output": "result"}`), and each entry is one level of list. `json_schema` is the schema of the whole value, so here an array of arrays of text. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
 
 ### Branches
 
@@ -279,8 +282,9 @@ For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | N
 The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
 
 ```python
-print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
-print(graph.describe().nodes["shout"].outputs[0].json_schema)  # {'type': 'string'}
+print(graph.outputs["result"].json_schema)
+# {'items': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'type': 'array'}
+print(graph.describe().nodes["shout"].outputs["result"].json_schema)  # {'type': 'string'}
 ```
 
 The node's own output says what the subgraph gives by itself, and nothing inside `shout` returns `None`. An output of a subgraph that may be `None` because of a node inside it says so on the node too.
@@ -340,9 +344,9 @@ typed = subgraph(
 )
 registry.add(untyped, typed)
 
-palette = {described.id: described for described in registry.describe().nodes}
-print(palette["shout-names"].inputs[0].type)  # Table | list
-print(palette["shout-contacts"].inputs[0].type)  # Table[name: str]
+palette = registry.describe().nodes
+print(palette["shout-names"].inputs["value"].type)  # Table | list
+print(palette["shout-contacts"].inputs["contacts"].type)  # Table[name: str]
 ```
 
 `shout-names` takes any table. So nothing checks the edge `each.result.name` until a run, and a misspelled field would still compile.
@@ -407,7 +411,7 @@ Everything that happens inside on a run is reported with a `loc`. The `loc` star
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
 - The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.
 
-In `registry.describe()`, the list of nodes an editor offers, a subgraph's entry shows its inputs and outputs. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
+In `registry.describe().nodes`, the nodes an editor offers, a subgraph's entry shows its inputs and outputs, as any node's does. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
 
 All the rules for subgraphs are in the reference: `python -m conductor.about the-graph-record`.
 

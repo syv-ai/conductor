@@ -259,6 +259,47 @@ def test_outputs_schema_takes_what_a_complete_run_writes():
         assert not _takes(schema, {**written, name: wrong}), name
 
 
+def test_the_schema_of_a_port_is_of_its_whole_value_and_the_same_wherever_it_is_read():
+    """A port's own ``default`` passes its own schema, and so does what a run gives."""
+
+    def lines(text: str) -> Series[str]:
+        return text.split("/")
+
+    def words(line: str, drop: Series[Literal["a", "b"]] = ["a"]) -> Series[str]:  # noqa: B006
+        return [word for word in line.split() if word not in drop]
+
+    def size(word: str) -> int | None:
+        return len(word) if word != "b" else None
+
+    graph = _graph_of(
+        *(lines, words, size),
+        edges=[("lines.result", "words.line"), ("words.result", "size.word")],
+        inputs={"drop": "words.drop"},
+        outputs={"lines": "lines.result", "words": "words.result", "sizes": "size.result"},
+    )
+    drop = graph.inputs["drop"]
+    assert (drop.type, drop.default) == ("str", ["a"])
+    assert drop.json_schema == {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+    assert _takes(drop.json_schema, drop.default)
+    assert not _takes(drop.json_schema, "a")
+
+    written = json.loads(graph.run_sync({"text": "a b cc/b"}).outputs_to_json())
+    assert written["sizes"] == [[None, 2], [None]]
+    for name, port in graph.outputs.items():
+        assert _takes(port.json_schema, written[name])
+        assert not _takes(port.json_schema, [None]), name
+    for ports, whole in (
+        (graph.inputs, graph.schemas.inputs_schema()),
+        (graph.outputs, graph.schemas.outputs_schema()),
+    ):
+        beside = {"title", "description", "default"}
+        for name, port in ports.items():
+            said = whole["properties"][name]
+            assert {key: said[key] for key in said if key not in beside} == port.json_schema
+    (declared,) = graph.describe().nodes["lines"].outputs.values()
+    assert declared.json_schema == graph.outputs["lines"].json_schema
+
+
 def test_a_graph_with_problems_has_the_schemas_of_the_ports_it_has():
     registry: NodeRegistry[None] = NodeRegistry()
 

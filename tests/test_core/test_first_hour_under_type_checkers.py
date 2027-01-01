@@ -270,7 +270,7 @@ assert answered.results["approve"]["result"] == [True, True]
 answered.again_sync({"csv": "name,amount\\n"})
 answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["approve"])
 
-for port in registry.describe().nodes[0].inputs:
+for port in next(iter(registry.describe().nodes.values())).inputs.values():
     assert port.json_schema and port.widget is None
 for node_id, definition in registry.items():
     assert registry[node_id] is definition
