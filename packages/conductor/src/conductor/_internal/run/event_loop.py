@@ -17,7 +17,7 @@ import contextlib
 from asyncio import AbstractEventLoop, Runner, Task, TimerHandle
 from asyncio import Event as AsyncioEvent
 from collections.abc import Callable, Coroutine
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from contextvars import Context, copy_context
 from queue import Empty, Queue
 from threading import Thread
@@ -175,15 +175,16 @@ def run_on_own_loop[T](main: Callable[[], Coroutine[Any, Any, T]]) -> T:
         except BaseException as error:  # noqa: BLE001  such as a loop that can't be made
             over.put((None, error))
 
-    Thread(target=copy_context().run, args=(run_loop,), name="conductor-loop", daemon=True).start()
+    thread = Thread(target=copy_context().run, args=(run_loop,), name="conductor-loop", daemon=True)
     ended = None
     try:
+        thread.start()  # the loop may be running before this returns, so an interrupt in it cancels too
         # a thread that waits without an end can't always be interrupted: on Windows, or when another gets the signal
         while ended is None:
             with contextlib.suppress(Empty):
                 ended = over.get(timeout=1.0)
     except BaseException:
-        if wait([started], SECONDS_TO_CLEAN_UP).done:
+        if not started.cancel():  # once cancelled, a task that hasn't started never does
             task = started.result()
             with contextlib.suppress(RuntimeError, Empty):  # the loop has closed, or takes too long
                 task.get_loop().call_soon_threadsafe(task.cancel)

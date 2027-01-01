@@ -786,13 +786,13 @@ class AnyCell(TypedDict):
 
 
 def refused_columns(run: Run, node_id: str) -> list[tuple[Any, ...]]:
-    """Returns the code and the place of each fault in the node's return, which must be why the run failed."""
+    """Returns the type and the column of each fault in the node's return, which must be why the run failed."""
     assert run.cause is not None and (run.cause.type, run.cause.loc) == (
         "invalid_output",
         (node_id,),
     )
     assert "Give the column a type a table keeps" in run.cause.msg
-    return [(fault["type"], *fault["loc"]) for fault in run.cause.ctx["errors"]]
+    return [(fault["type"], fault["ctx"]["column"]) for fault in run.cause.ctx["errors"]]
 
 
 @pytest.mark.parametrize("cells", NOT_KEPT.values(), ids=NOT_KEPT)
