@@ -3506,6 +3506,50 @@ async def test_a_resume_call_that_raised_outside_a_node_fails_the_run_with_a_cau
         )
 
 
+@pytest.mark.parametrize("function", ["nodes_for", "context"])
+async def test_a_failure_of_another_run_that_the_hosts_function_read_is_never_this_runs_cause(
+    function: str,
+) -> None:
+    """The host's ``context`` or ``nodes_for`` reads the outputs of a run of its own, which failed. Its problem is not
+    about this run, and may hold what the reader of this one mustn't see."""
+    registry, graph = _shout()
+    others = NodeRegistry()
+
+    @others.node("lookup", title="Look up", description="For a test.")
+    def lookup() -> str:
+        raise NodeError("Customer 4711 is blocked.", code="blocked", ctx={"customer": 4711})
+
+    looked_up = Graph.compile(make_graph(lookup), others)
+    created = False
+
+    def nodes_for(metadata: Any) -> NodeRegistry[Any]:
+        if function == "nodes_for" and created:
+            looked_up.run().outputs
+        return registry
+
+    def context(run_id: str, metadata: object, stop: ThreadEvent) -> None:
+        if function == "context":
+            looked_up.run().outputs
+
+    store = MemoryStore()
+    worker: Worker[Any, Any] = Worker(store, nodes_for=nodes_for, context=context)
+    write = worker.writes.create(graph, {"text": "a"}, {}, run_id="r1")
+    created = True
+    await store.create(write)
+    async with worker.serving():
+        await worker.resume("r1", allows=EVERY_RUN)
+        failed = await store.ended("r1")
+
+    assert failed.cause is not None
+    assert (failed.status, failed.cause.type, failed.cause.loc, failed.cause.ctx) == (
+        "failed",
+        "raised_outside_a_node",
+        (),
+        {"error": "RunError"},
+    )
+    assert "4711" not in json.dumps(await store.stored_events("r1"))
+
+
 async def test_a_runs_run_end_says_when_the_run_ended_however_long_its_write_takes() -> None:
     """Another writer moves the row on just before the run's end is written, so the write is worked out twice. Both
     have the time the call ended, not the time of the write."""

@@ -900,24 +900,26 @@ print(danish.words(problem))</pre>
   </div>
   <figure>
     <div class="diagram">
-      <svg viewBox="0 0 880 300" role="img" aria-label="compile_problems.py, call_problems.py and run_problems.py each hold a catalogue, and the three are joined into PROBLEMS. declaration_problems.py holds DECLARATION_PROBLEMS and testing/problems.py holds REGISTRY_CHECK_PROBLEMS, each kept apart. REGISTRY_CHECK_PROBLEMS is reached from conductor.testing.">
+      <svg viewBox="0 0 880 350" role="img" aria-label="compile_problems.py, call_problems.py, run_problems.py and reading_problems.py each hold a catalogue, and the four are joined into PROBLEMS. declaration_problems.py holds DECLARATION_PROBLEMS and testing/problems.py holds REGISTRY_CHECK_PROBLEMS, each kept apart. REGISTRY_CHECK_PROBLEMS is reached from conductor.testing.">
         <defs><marker id="c-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" class="d-arrow"/></marker></defs>
         <text class="d-title" x="20" y="22">module and its catalogue</text>
         <text class="d-title" x="520" y="22">the name the catalogue is reached at</text>
         <rect class="d-box int" x="20" y="36" width="330" height="40" rx="8"/><text class="d-label" x="34" y="54">compile_problems.py</text><text class="d-sub" x="34" y="69">"Compiling a graph"</text>
         <rect class="d-box int" x="20" y="86" width="330" height="40" rx="8"/><text class="d-label" x="34" y="104">call_problems.py</text><text class="d-sub" x="34" y="119">"Refused calls"</text>
         <rect class="d-box int" x="20" y="136" width="330" height="40" rx="8"/><text class="d-label" x="34" y="154">run_problems.py</text><text class="d-sub" x="34" y="169">"Why a run stopped"</text>
-        <path class="d-line" d="M350 56 C 430 56, 430 106, 514 106" marker-end="url(#c-arrow)"/>
-        <path class="d-line" d="M350 106 L 514 106" marker-end="url(#c-arrow)"/>
-        <path class="d-line" d="M350 156 C 430 156, 430 106, 514 106" marker-end="url(#c-arrow)"/>
-        <text class="d-sub" x="432" y="96" text-anchor="middle">joined</text>
-        <rect class="d-box acc" x="520" y="76" width="340" height="60" rx="8"/><text class="d-label" x="536" y="100">conductor.PROBLEMS</text><text class="d-sub" x="536" y="120">the codes a graph, a call or a run reports</text>
-        <rect class="d-box int" x="20" y="196" width="330" height="40" rx="8"/><text class="d-label" x="34" y="214">declaration_problems.py</text><text class="d-sub" x="34" y="229">"Declaring a node"</text>
-        <path class="d-line" d="M350 216 L 514 216" marker-end="url(#c-arrow)"/>
-        <rect class="d-box" x="520" y="196" width="340" height="40" rx="8"/><text class="d-label" x="536" y="214">conductor.DECLARATION_PROBLEMS</text><text class="d-sub" x="536" y="229">the codes of faults in code that declares nodes</text>
-        <rect class="d-box int" x="20" y="250" width="330" height="40" rx="8"/><text class="d-label" x="34" y="268">testing/problems.py</text><text class="d-sub" x="34" y="283">no title</text>
-        <path class="d-line" d="M350 270 L 514 270" marker-end="url(#c-arrow)"/>
-        <rect class="d-box" x="520" y="250" width="340" height="40" rx="8"/><text class="d-label" x="536" y="268">conductor.testing.REGISTRY_CHECK_PROBLEMS</text><text class="d-sub" x="536" y="283">the codes from a test of a registry</text>
+        <rect class="d-box int" x="20" y="186" width="330" height="40" rx="8"/><text class="d-label" x="34" y="204">reading_problems.py</text><text class="d-sub" x="34" y="219">"Reading a run"</text>
+        <path class="d-line" d="M350 56 C 430 56, 430 131, 514 131" marker-end="url(#c-arrow)"/>
+        <path class="d-line" d="M350 106 C 430 106, 430 131, 514 131" marker-end="url(#c-arrow)"/>
+        <path class="d-line" d="M350 156 C 430 156, 430 131, 514 131" marker-end="url(#c-arrow)"/>
+        <path class="d-line" d="M350 206 C 430 206, 430 131, 514 131" marker-end="url(#c-arrow)"/>
+        <text class="d-sub" x="440" y="74" text-anchor="middle">joined</text>
+        <rect class="d-box acc" x="520" y="101" width="340" height="60" rx="8"/><text class="d-label" x="536" y="125">conductor.PROBLEMS</text><text class="d-sub" x="536" y="145">the codes a graph, a call or a run reports</text>
+        <rect class="d-box int" x="20" y="246" width="330" height="40" rx="8"/><text class="d-label" x="34" y="264">declaration_problems.py</text><text class="d-sub" x="34" y="279">"Declaring a node"</text>
+        <path class="d-line" d="M350 266 L 514 266" marker-end="url(#c-arrow)"/>
+        <rect class="d-box" x="520" y="246" width="340" height="40" rx="8"/><text class="d-label" x="536" y="264">conductor.DECLARATION_PROBLEMS</text><text class="d-sub" x="536" y="279">the codes of faults in code that declares nodes</text>
+        <rect class="d-box int" x="20" y="300" width="330" height="40" rx="8"/><text class="d-label" x="34" y="318">testing/problems.py</text><text class="d-sub" x="34" y="333">no title</text>
+        <path class="d-line" d="M350 320 L 514 320" marker-end="url(#c-arrow)"/>
+        <rect class="d-box" x="520" y="300" width="340" height="40" rx="8"/><text class="d-label" x="536" y="318">conductor.testing.REGISTRY_CHECK_PROBLEMS</text><text class="d-sub" x="536" y="333">the codes from a test of a registry</text>
       </svg>
     </div>
     <p class="d-key-line"><span><i></i>public: in an <code>__all__</code></span><span><i class="int"></i>internal</span></p>
@@ -1030,7 +1032,7 @@ def divide(n: int) -&gt; float:
 
 
 run = Graph.compile(make_graph(divide), registry).run({"n": 0})
-print(run.status, repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed Problem(type='execution_failed', loc=('divide',), msg="The node raised ZeroDivisionError, which isn't retried: only an ExternalError, or a class in Policy(retry_on=), is. Its developer can find the details in the conductor log.", ctx={'error': 'ZeroDivisionError'})</pre></div></div><div class="panel" data-i="4" hidden><script type="text/x-python">
+print(run.status, repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed Problem(type='execution_failed', loc=('divide',), msg="The node raised ZeroDivisionError. Its developer can find the details in the conductor log. It isn't retried: only an ExternalError, or a class in Policy(retry_on=), is.", ctx={'error': 'ZeroDivisionError'})</pre></div></div><div class="panel" data-i="4" hidden><script type="text/x-python">
 registry = NodeRegistry()
 </script><pre data-lang="py">def ask_if_sure() -&gt; bool:
     raise Ask("Sure?")
@@ -1105,7 +1107,7 @@ print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).r
   </figure>
   </div>
   <div class="prose wide-prose">
-    <p class="muted">The examples use four helpers from the page's setup, one for each moment. <code>declaration_refused(lambda: ...)</code> catches a <a href="nodes-and-types.html#faults"><code>NodeDeclarationError</code></a>, <code>problems(record)</code> compiles a <a href="graph-record-and-compiling.html#record">graph record</a>, <code>refused(lambda: ...)</code> catches an <code>InvalidCallError</code>, and <code>why_it_stopped(run)</code> returns <a href="running-and-streaming.html#status"><code>run.cause</code></a>. In the four core sections, an example's last line calls its section's helper, so the problem turns up where the section's text says a host finds it.</p>
+    <p class="muted">The examples use five helpers from the page's setup, one for each moment and one for reading a run. <code>declaration_refused(lambda: ...)</code> catches a <a href="nodes-and-types.html#faults"><code>NodeDeclarationError</code></a>, <code>problems(record)</code> compiles a <a href="graph-record-and-compiling.html#record">graph record</a>, <code>refused(lambda: ...)</code> catches an <code>InvalidCallError</code>, <code>why_it_stopped(run)</code> returns <a href="running-and-streaming.html#status"><code>run.cause</code></a>, and <code>unreadable(lambda: ...)</code> catches a <code>RunError</code>. In the five core sections, an example's last line calls its section's helper, so the problem turns up where the section's text says a host finds it.</p>
   </div>
 </section>
 
@@ -1271,7 +1273,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     <article class="choice">
       <h3>The problems page is written from the code. <span class="lvl int">Internal</span></h3>
       <p>Each kind's docstring is its entry, and a test runs its example and checks the problem it makes. So the page can't keep a code that is gone, or an example that makes something else.</p>
-      <p class="cost"><b>The cost</b> is that a kind's docstring has a fixed form. It has its text, an <code>Args</code> line for each <code>ctx</code> key, an optional one for <code>loc</code>, and an <code>Example</code>. In the four core sections, the example's last line calls the section's helper.</p>
+      <p class="cost"><b>The cost</b> is that a kind's docstring has a fixed form. It has its text, an <code>Args</code> line for each <code>ctx</code> key, an optional one for <code>loc</code>, and an <code>Example</code>. In the five core sections, the example's last line calls the section's helper.</p>
     </article>
     <article class="choice">
       <h3><code>check_registry</code>'s codes stay out of <code>PROBLEMS</code>.</h3>
@@ -1359,7 +1361,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
       ] },
     { short: "running", title: "A run keeps why it stopped",
       cap: [
-        "A run that ends early doesn't raise. [run.resume()](running-and-streaming.html#start) returns the run, its status says how it ended, and [run.cause](running-and-streaming.html#status) is the problem it stopped on. Resuming goes on from where it stopped, unless the host [cancelled](running-and-streaming.html#stream) it, which ends it for good.",
+        "A run that ends early doesn't raise. [run.resume()](running-and-streaming.html#start) returns the run, its status says how it ended, and [run.cause](running-and-streaming.html#status) is the problem it stopped on. Resuming goes on from where it stopped, unless the host [cancelled](running-and-streaming.html#stream) it, which ends it for good. Only reading what the run can't give raises: RunError. For the outputs of a run that ended early, it has that problem.",
         "For a call that failed, loc is the node's id and the call's [item indexes](series-and-tables.html#indexes), one for each [loop](series-and-tables.html#loop) the node is inside. This node is in no loop, so its loc is the id alone. A run that stopped as a whole, on a [timeout](running-and-streaming.html#limits) or a [cancel](running-and-streaming.html#stream), has an empty loc.",
         "A stream sends the same problem as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed.",
         "A host that declines a question with [run.with_decline](asking-a-person.html#answering) ends the run for good: the new run it returns is declined, and its cause is [answer_declined](asking-a-person.html#answering).",
@@ -1465,6 +1467,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { id: "compile", name: "Compiling a graph", where: "It is listed in [graph.problems](graph-record-and-compiling.html#walls). [Compiling](graph-record-and-compiling.html#compiling) doesn't raise for it." },
     { id: "call", name: "Refused calls", where: "It is raised as InvalidCallError, in error.problems." },
     { id: "run", name: "Why a run stopped", where: "It is the run's [run.cause](running-and-streaming.html#status). A run that stops while it runs also has it as the cause of [run_end](running-and-streaming.html#stream), and a failed call's is also on node_failed. [answer_declined](asking-a-person.html#answering) is set by [run.with_decline](asking-a-person.html#answering) on the run it returns, with no stream and no event. A [worker](serving-runs.html#pieces) serving runs writes it on a run_end that comes alone." },
+    { id: "read", name: "Reading a run", where: "It is raised as RunError, in error.problems, when the run is read." },
     { id: "declare", name: "Declaring a node", where: "It is raised as [NodeDeclarationError](nodes-and-types.html#faults) where the node, type or registry is declared, usually at import." },
     { id: "check", name: "check_registry", where: "It is returned by conductor.testing.check_registry, in a test." },
   ];

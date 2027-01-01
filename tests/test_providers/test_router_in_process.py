@@ -35,7 +35,9 @@ from conductor import (  # noqa: E402
 )
 from conductor_providers import RunView, StoredRun, Worker  # noqa: E402
 from conductor_providers.fastapi import RefusalRoute, run_router  # noqa: E402
-from fastapi import APIRouter, Depends, FastAPI, Header  # noqa: E402
+from fastapi import APIRouter, Depends, FastAPI, Header, Request  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.routing import APIRoute  # noqa: E402
 from pydantic import BaseModel, Field, ValidationError  # noqa: E402
 
 from tests.test_providers.in_memory import (  # noqa: E402
@@ -839,6 +841,80 @@ async def test_an_invalid_call_error_from_a_guard_given_to_include_router_is_ans
 
     assert refused.status_code == 422
     assert [problem["type"] for problem in refused.json()["detail"]] == ["not_an_author"]
+
+
+@pytest.mark.parametrize("route_class", [APIRoute, RefusalRoute])
+async def test_what_a_run_cant_give_in_a_hosts_own_route_is_a_500_and_a_wrong_input_a_422(
+    route_class: type[APIRoute],
+) -> None:
+    """The host answers pydantic's ``ValidationError`` with a 422, as many do. A node that raises, or returns what JSON
+    can't write, isn't one, and nothing of its exception reaches the client."""
+    registry = NodeRegistry()
+
+    @registry.node("double", title="Double", description="For a test.")
+    def double(n: int) -> Any:
+        if n == 13:
+            raise ValueError("private")
+        return object() if n == 14 else 2 * n
+
+    graph = Graph.compile(make_graph(double), registry)
+    routes = APIRouter(route_class=route_class)
+
+    @routes.post("/double")
+    async def run_double(inputs: dict[str, Any]) -> Any:
+        return json.loads(graph.run(inputs).outputs_to_json())
+
+    app = FastAPI()
+    app.include_router(routes)
+
+    @app.exception_handler(ValidationError)
+    async def refused(request: Request, error: ValidationError) -> JSONResponse:
+        return JSONResponse({"detail": error.errors()}, status_code=422)
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        doubled = await client.post("/double", json={"n": 2})
+        wrong = await client.post("/double", json={"n": "x"})
+        failed = [await client.post("/double", json={"n": n}) for n in (13, 14)]
+
+    assert doubled.json() == {"result": 4}
+    assert wrong.status_code == 422
+    assert [error["type"] for error in wrong.json()["detail"]] == ["invalid_input"]
+    assert [(answer.status_code, answer.text) for answer in failed] == [
+        (500, "Internal Server Error")
+    ] * 2
+
+
+@pytest.mark.parametrize("fault", ["raises", "returns what JSON can't write"])
+async def test_a_run_that_failed_is_read_with_its_cause_and_nothing_of_the_nodes_exception(
+    fault: str,
+) -> None:
+    """The router's routes answer with the failed run, not with an error: its ``cause`` says why, and it has no
+    outputs. A run that can't be written fails the same way."""
+    registry, store = NodeRegistry(), MemoryStore()
+
+    @registry.node("fail", title="Fail", description="For a test.")
+    def fail(text: str) -> Any:
+        if fault == "raises":
+            raise ValueError("private")
+        return object()
+
+    graph = make_graph(fail).model_dump(mode="json")
+    async with _serving(_app(store=store, registry=lambda _: registry)) as client:
+        started = await client.post("/runs", json={"graph": graph, "inputs": {"text": "a"}})
+        run_id = started.json()["id"]
+        await store.ended(run_id)
+        read = await client.get(f"/runs/{run_id}")
+        events = await client.get(f"/runs/{run_id}/events")
+
+    assert started.status_code == 202 and read.status_code == 200
+    run = read.json()
+    assert (run["status"], run["outputs"], run["cause"]["type"], run["cause"]["loc"]) == (
+        ("failed", None, "execution_failed", ["fail"])
+        if fault == "raises"
+        else ("failed", None, "run_unwritable", ["saved_run", "fail.result"])
+    )
+    assert "private" not in read.text + events.text and "run_end" in events.text
 
 
 @pytest.mark.parametrize("dependencies", ["read a header", "read nothing"])

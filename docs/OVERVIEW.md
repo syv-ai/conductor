@@ -245,7 +245,8 @@ Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A hos
 - Compiling puts its problems in `graph.problems`.
 - A node that fails puts its problem on its `node_failed` event, and as the run's `cause`. If the run was cancelled by then, it ends `cancelled` instead.
 - A node with `Policy(on_failure="skip")` leaves a failed call out instead, and the run goes on. Read `run.failed_calls` after such a run: it can be `complete` though calls failed ([writing nodes](writing-nodes.md#when-one-item-may-fail)).
-- A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed.
+- A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed. It is also pydantic's `ValidationError`, so a web host that answers those with a 422 answers it so too.
+- What a run can't give is a `RunError`. Reading `run.outputs` of a run that isn't complete raises it, with the run's `cause` as its problem, and so does writing a run as JSON when a node left a value in it that JSON can't write. A run that failed in the same process raises it from the node's own traceback, so you see where the node failed. It isn't a `ValidationError`: a bug in a node is a 500, not a caller's fault.
 
 Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.
 
@@ -307,7 +308,7 @@ In a problem about an input, `{name}` or `{input}` is the input's name in the gr
 
 The errors a `{reason}` can be, conductor's and pydantic's, are listed with their keys in the reference: `python -m conductor.about problem-and-error-codes`.
 
-Each code belongs to one of three groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph". What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
+Each code belongs to one of four groups, `kind.section`, as on the [problems page](problems.md). Whoever only uses a finished graph never meets "Compiling a graph", and "Reading a run" is for whoever writes the host. What they do meet is a refused input (`missing_input`, `invalid_input`), a refused answer (`invalid_answer`, `missing_answer`, `answer_stale`, `not_waiting`), and why their run stopped (`run.cause`), with the codes of your own nodes among those. So word these first.
 
 A code or a `{key}` that conductor doesn't have is refused as soon as you give it. What you haven't worded is one line of a test away, with the codes you leave in English on purpose:
 
