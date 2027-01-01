@@ -2011,7 +2011,7 @@ def test_an_answer_to_a_call_whose_item_moved_is_answer_stale_naming_the_questio
     moved_to = moved.waiting[2].id  # bo's question waits at a@2
     assert (problem.type, problem.loc, problem.ctx) == (
         "answer_stale",
-        ("a", 1),
+        ("answers", bo.id),
         {"waiting_id": bo.id, "current": current, "moved_to": moved_to},
     )
     assert moved.with_answers("a@1", True).results["a"]["result"] == [
@@ -3140,7 +3140,7 @@ def test_forget_is_not_started_survives_json_and_refuses_a_node_the_graph_lacks(
     with pytest.raises(InvalidCallError) as refused:
         run.with_inputs(forget=["nope"])
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("node_not_in_graph", ("forget", "nope"))
+        ("node_not_in_graph", ("forget", 0))
     ]
 
 

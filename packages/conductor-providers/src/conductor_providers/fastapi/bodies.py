@@ -92,7 +92,7 @@ class StartRun(BaseModel):
             The body, with its graph left as plain data for ``Graph.compile``.
 
         Raises:
-            InvalidCallError: The text isn't JSON, or writes a key twice (``invalid_record``).
+            InvalidCallError: The text isn't JSON, or writes a key twice (``json_invalid``, ``repeated_key``).
             RequestValidationError: The body isn't an object of this shape, such as inputs that aren't an object.
                 FastAPI answers it as it answers any body it refuses.
         """

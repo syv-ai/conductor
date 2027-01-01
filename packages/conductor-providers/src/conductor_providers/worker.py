@@ -43,7 +43,7 @@ from conductor_providers.held_run import (
 from conductor_providers.log import log
 from conductor_providers.problems import (
     new_item_limit_not_taken,
-    no_such_run,
+    unknown_run,
 )
 from conductor_providers.state import RunState, RunView
 from conductor_providers.store import (
@@ -75,7 +75,7 @@ class Worker(Generic[M, X]):
 
     Each method that acts on a run also takes ``allows``, the request's run filter: a test of a run's metadata. The
     row is read once, its metadata goes to ``allows``, and the call acts on the same row. A run the filter turns away
-    is refused as ``no_such_run``, as one that isn't there. Pass ``lambda metadata: True`` to let every run through.
+    is refused as ``unknown_run``, as one that isn't there. Pass ``lambda metadata: True`` to let every run through.
 
     How a run takes answers and declines, while it runs and after, is in the reference:
     ``python -m conductor.about answers-and-declines``.
@@ -243,7 +243,7 @@ class Worker(Generic[M, X]):
             The run's view, as of when the run last stopped, or its last checkpoint while it runs.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``).
+            InvalidCallError: No run has the id (``unknown_run``).
             StoreFailedError: A method of the host's store raised.
         """
         return RunView.of_row((await self._row(run_id, allows)).stored)
@@ -271,8 +271,8 @@ class Worker(Generic[M, X]):
             as ``read`` says.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the run can't be loaded on its metadata's nodes,
-                with the problems of its graph or the ones ``Run.from_json`` gives.
+            InvalidCallError: No run has the id (``unknown_run``), or the run can't be loaded on its metadata's nodes,
+                with the problems of its graph or the ones ``Run.from_json`` gives, at ``("run_id", ...)``.
             StoreFailedError: A method of the host's store raised.
         """
         row = await self._row(run_id, allows)
@@ -302,7 +302,7 @@ class Worker(Generic[M, X]):
                 received there is not made again. It is loaded on ``metadata``'s nodes. The new run starts at this
                 worker's ``max_items``, not at a ceiling ``previous`` was resumed with; ``again`` keeps that one.
             allows: The run filter of the request, which ``previous`` must pass: a run it turns away is refused as
-                ``no_such_run``. It is required, as on every other method, so a host's own route can't leave the
+                ``unknown_run``. It is required, as on every other method, so a host's own route can't leave the
                 access check out by accident; ``lambda metadata: True`` lets every run through.
             run_id: The new run's id, such as the id of a row of the host's own; ``None`` for a new random one.
 
@@ -312,9 +312,10 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: The graph can't run on ``metadata``'s nodes, or refuses the inputs, each with
-                conductor's problems. Else no run has the id ``previous`` (``no_such_run``, at ``loc`` ``("previous",)``). Or the previous run
-                can't be loaded on those nodes, with the problems ``Run.from_json`` gives for its saved run, such as
-                ``saved_run_unreadable``. Start without ``previous`` then.
+                conductor's problems, those of the graph at ``("graph", ...)``. Else no run has the id ``previous``
+                (``unknown_run``, at ``("previous",)``). Or the previous run can't be loaded on those nodes, with the
+                problems ``Run.from_json`` gives for its saved run, such as ``saved_run_unreadable``, at
+                ``("previous", ...)``. Start without ``previous`` then.
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: The store failed to read ``previous`` or to store the run. It may have stored the run
                 before it raised, so a host that tries again gives a ``run_id`` of its own to tell.
@@ -394,8 +395,9 @@ class Worker(Generic[M, X]):
             The new run, as ``create`` returns one.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the graph can't run on ``metadata``'s nodes,
-                or refuses the inputs, or has no node by an id in ``forget`` (``node_not_in_graph``).
+            InvalidCallError: No run has the id (``unknown_run``), or the graph can't run on ``metadata``'s nodes,
+                at ``("run_id", ...)``, or refuses the inputs, or has no node by an id in ``forget``
+                (``node_not_in_graph``).
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: A method of the host's store raised.
         """
@@ -431,10 +433,10 @@ class Worker(Generic[M, X]):
             ``hold_runs``, a run that wasn't running is held; one that was goes on as it was, held or admitted.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or an answer is refused, and nothing is written.
+            InvalidCallError: No run has the id (``unknown_run``), or an answer is refused, and nothing is written.
                 An answer is read by the row's graph, running or not, so ``SKIPPED`` on an output that isn't a branch
                 is refused, with ``skipped_not_a_branch`` in ``ctx.errors``, and so is every answer when the row's graph
-                no longer compiles on its metadata's nodes, with the problems it has.
+                no longer compiles on its metadata's nodes, with the problems it has, at ``("run_id", ...)``.
             RuntimeError: The answers would resume the run, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -471,9 +473,9 @@ class Worker(Generic[M, X]):
             sweep took the run first.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), ``reason`` isn't ``None`` or text JSON
+            InvalidCallError: No run has the id (``unknown_run``), ``reason`` isn't ``None`` or text JSON
                 can write (``invalid_argument`` at ``("reason",)``, naming ``decline`` and the waiting id), a run that isn't running refuses the decline (``not_waiting``,
-                ``answer_stale``), or it can't be loaded on its metadata's nodes. Nothing is written then. A decline
+                ``answer_stale``), or it can't be loaded on its metadata's nodes, at ``("run_id", ...)``. Nothing is written then. A decline
                 to a running run is queued without its graph, so it is refused only for its reason, or
                 as ``not_waiting`` while a cancel is pending, since the cancel came first.
             RuntimeError: The run is running, free for any worker, with replies queued, so the decline would resume
@@ -531,8 +533,8 @@ class Worker(Generic[M, X]):
             The run: ``running``, held, or as it is when it waits or has ended for good.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``). With ``max_items``, also when the run didn't end
-                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling.
+            InvalidCallError: No run has the id (``unknown_run``). With ``max_items``, also when the run didn't end
+                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling, at ``("run_id", ...)``.
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -541,7 +543,9 @@ class Worker(Generic[M, X]):
             state = row.state
             if state.status not in RUN_ENDED_EARLY:
                 if max_items is not MISSING:
-                    raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
+                    raise InvalidCallError(
+                        [new_item_limit_not_taken("max_items", status=state.status)]
+                    )
                 return await self._taken(row) if state.is_running else row
             changed = None
             if max_items is not MISSING:
@@ -596,7 +600,7 @@ class Worker(Generic[M, X]):
             another worker left it, when its sweep took the run first. A run that had already ended for good, as it is.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can
+            InvalidCallError: No run has the id (``unknown_run``), or ``reason`` isn't ``None`` or text JSON can
                 write (``invalid_argument`` at ``("reason",)``, naming ``cancel``, as ``writes.cancel`` refuses it).
             RuntimeError: The run is running, free for any worker, with replies queued, so the cancel would resume
                 it, and the worker has never served.
@@ -619,7 +623,7 @@ class Worker(Generic[M, X]):
             The run: ``running``, or as another worker left it, when its sweep took the admitted run first.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``).
+            InvalidCallError: No run has the id (``unknown_run``).
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -642,7 +646,7 @@ class Worker(Generic[M, X]):
             Each event numbered above ``after``, in order, as ``(number, body)``.
 
         Raises:
-            InvalidCallError: No run has the id, or ``allows`` turns it away (``no_such_run``).
+            InvalidCallError: No run has the id, or ``allows`` turns it away (``unknown_run``).
             StoreFailedError: A method of the host's store raised.
         """
         row = await self._row(run_id, allows)
@@ -803,28 +807,31 @@ class Worker(Generic[M, X]):
         """The row of the run ``create`` and ``estimate`` lend the work of, if the request may see it.
 
         Raises:
-            InvalidCallError: No run has the id, or ``allows`` turns it away (``no_such_run``, at ``loc``
+            InvalidCallError: No run has the id, or ``allows`` turns it away (``unknown_run``, at ``loc``
                 ``("previous",)``).
         """
         return None if run_id is None else (await self._row(run_id, allows, "previous")).stored
 
     async def _row(
-        self, run_id: str, allows: Callable[[M], bool] | None = None, *loc: str
+        self,
+        run_id: str,
+        allows: Callable[[M], bool] | None = None,
+        argument: str = "run_id",
     ) -> RunRow[M]:
         """A run's row, as the store has it, if ``allows`` lets it through.
 
         Args:
             run_id: The run's id.
             allows: The request's run filter, or ``None`` for the worker's own reads.
-            loc: Where the id was given, for the problem: ``"previous"``, or nothing for the route's own run.
+            argument: The argument the id was given in, for the problem.
 
         Raises:
-            InvalidCallError: No run has the id, or ``allows`` turns its metadata away (``no_such_run``). The two
+            InvalidCallError: No run has the id, or ``allows`` turns its metadata away (``unknown_run``). The two
                 read the same, so a request learns nothing about a run it may not see.
         """
         row = await self._store.get(run_id)
         if row is None or (allows is not None and not allows(row.metadata)):
-            raise InvalidCallError([no_such_run(*loc)])
+            raise InvalidCallError([unknown_run(argument)])
         return row
 
     async def _started(self, stored: StoredRun) -> RunView:
@@ -860,7 +867,7 @@ class Worker(Generic[M, X]):
             The run as the call leaves it.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the write refuses the call.
+            InvalidCallError: No run has the id (``unknown_run``), or the write refuses the call.
             RuntimeError: The write makes the run one a worker takes, and this one has never served. Nothing is
                 written then.
         """

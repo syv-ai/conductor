@@ -579,7 +579,7 @@ body { margin: 0; }
   </div>
   <div class="anatomy" id="anatomy" aria-label="The four fields of a Problem">
     <div class="field"><span class="k">type</span><span class="v">"type_mismatch"</span><span class="w">It says which kind of problem it is. It stays the same between versions, so a host translates by it.</span></div>
-    <div class="field"><span class="k">loc</span><span class="v">("u", "text")</span><span class="w">It says where the problem is. Here it is the node <code>u</code> and its input <code>text</code>.</span></div>
+    <div class="field"><span class="k">loc</span><span class="v">("nodes", "u", "inputs", "text")</span><span class="w">It says where the problem is. Here it is the path in the graph record: the node <code>u</code> and its input <code>text</code>.</span></div>
     <div class="field"><span class="k">msg</span><span class="v">"'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between."</span><span class="w">It is the message for a person, in English. Most say what is wrong, then how to fix it. Show it, but don't parse it.</span></div>
     <div class="field"><span class="k">ctx</span><span class="v json">{
   "node_id": "u",
@@ -732,9 +732,9 @@ try:
     graph.run_sync({"n": 1})
 except InvalidCallError as error:
     print("InvalidCallError:", error)</pre><div class="said"><p class="out-label">prints</p><pre class="out">False
-Problem(type='type_mismatch', loc=('u', 'text'), msg="'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between.", ctx={'node_id': 'u', 'input': 'text', 'source': 'c.result', 'got': 'int', 'expected': 'str'})
+Problem(type='type_mismatch', loc=('nodes', 'u', 'inputs', 'text'), msg="'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between.", ctx={'node_id': 'u', 'input': 'text', 'source': 'c.result', 'got': 'int', 'expected': 'str'})
 InvalidCallError: 1 problem(s):
-  u.text — type_mismatch: 'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between.</pre></div></div><div class="panel" data-i="2" hidden><pre data-lang="py">counting = Graph.compile(make_graph(count), registry)
+  nodes.u.inputs.text — type_mismatch: 'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between.</pre></div></div><div class="panel" data-i="2" hidden><pre data-lang="py">counting = Graph.compile(make_graph(count), registry)
 try:
     counting.run_sync({"n": "many", "m": 2})
 except InvalidCallError as error:
@@ -743,10 +743,10 @@ except InvalidCallError as error:
     for p in error.problems:
         print(repr(p))</pre><div class="said"><p class="out-label">prints</p><pre class="out">True True
 2 problem(s):
-  inputs.m — unknown_graph_input: The graph has no input 'm'. Use the name of one of its inputs, or remove 'm'.
+  inputs.m — unknown_graph_input: The graph has no input 'm'. Use the name of one of its inputs, or declare 'm' under the graph's inputs.
   inputs.n — invalid_input: The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.
-Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use the name of one of its inputs, or remove 'm'.", ctx={'name': 'm'})
-Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'name': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
+Problem(type='unknown_graph_input', loc=('inputs', 'm'), msg="The graph has no input 'm'. Use the name of one of its inputs, or declare 'm' under the graph's inputs.", ctx={'graph_input': 'm'})
+Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' isn't valid: Input should be a valid integer. Give a value of the input's type.", ctx={'graph_input': 'n', 'reason': 'Input should be a valid integer', 'errors': [{'type': 'int_type', 'loc': [], 'msg': 'Input should be a valid integer'}]})</pre></div></div><div class="panel" data-i="3" hidden><pre data-lang="py">@registry.node("read_pdf", title="Read PDF", description="Reads a PDF, and fails.")
 def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", type="unreadable", ctx={"pages": 0})
 
@@ -1142,12 +1142,13 @@ and `run.stream(context=...)`.
 refused(lambda: Graph.compile(make_graph(who), registry).run_sync())
 ```
 
-&gt; The node takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run.
+&gt; The node '{node_id}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run.
 
-`loc`: The node's path, then its `Context` parameter.
+`loc`: `"context"`.
 
 | `ctx` | type | given | meaning |
 |---|---|---|---|
+| `node_id` | `str` | always | The node, as its path in text. For one inside a subgraph, the subgraph node comes first: `"loud/who"`. |
 | `parameter` | `str` | always | The node's `Context` parameter, which is its first. |
 | `needs` | `str` | always | The name of the class inside `Context[...]`. |</pre>
   </div>
@@ -1252,7 +1253,7 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
       <h3 id="no-quoted-values">A problem never quotes a value a graph carries.</h3>
       <p>A host may send problems to a browser, and a value can be private. So a problem never quotes a <a href="graph-record-and-compiling.html#record">graph input</a> or its default, a constant, an output, an answer or a value in a <a href="saved-runs-and-reuse.html#saved">saved run</a>. A fault inside such a value is placed by list indexes and declared fields, never by the value's own dict keys. A refused value says why in <code>ctx.errors</code>, one error per fault, each with a stable <code>type</code> a host translates by, and none quoting the value. Its pydantic errors lose the value with <code class="int" title="Internal">value_free_errors</code>.</p>
       <p>A problem never quotes the text of an exception other than a <code>NodeError</code>, since it might quote a value. The text and its traceback go to the <a href="running-and-streaming.html#log"><code>conductor</code> logger</a>, and <code>ctx.error</code> has the class name. That holds for a node, a hook (<code>compute_hook_raised</code>), an input a question can't write as JSON (<a href="asking-a-person.html#host"><code>question_unwritable</code></a>) and an <a href="nodes-and-types.html#versions"><code>Upgrade</code></a>'s rewrite (<code>cannot_move_to_version_raised</code>).</p>
-      <p class="note">A problem may name what a developer or a host wrote: ids, input and output names (a hook's too), field names, places, <a href="asking-a-person.html#ids">waiting ids</a>, a type's limits, a host's decline reason and where a JSON text stops being JSON, which is the position text <a href="graph-record-and-compiling.html#walls"><code>invalid_record</code></a> gives for text that isn't JSON. A <code>NodeError</code> keeps its message and its <code>ctx</code>, since its developer wrote them for people.</p>
+      <p class="note">A problem may name what a developer or a host wrote: ids, input and output names (a hook's too), field names, places, <a href="asking-a-person.html#ids">waiting ids</a>, a type's limits, a host's decline reason and where a JSON text stops being JSON, which is the position text <a href="graph-record-and-compiling.html#walls"><code>json_invalid</code></a> gives for text that isn't JSON. A <code>NodeError</code> keeps its message and its <code>ctx</code>, since its developer wrote them for people.</p>
       <p class="cost"><b>The cost</b> is that the details of an exception are in the log, not in the problem.</p>
     </article>
   </div>
@@ -1345,20 +1346,20 @@ Problem(type='example_run_failed', loc=('divide', 1), msg="The example's run end
     { short: "declaring", title: "Declaring a node raises, usually at import",
       cap: [
         "[NodeDeclarationError](nodes-and-types.html#faults) raises where the node, type or registry is declared, usually at import. Here the node is an async def, which a node can't be, so @node raises as the module is imported.",
-        "The error is also a TypeError. It carries one problem, whose type says which mistake it is. Its loc says where the fault is, as a graph problem's does: the node's id, then an input or output when the fault is in one, and empty for a fault that is about no one node. The error's text writes the loc as a place, with the node's version after the id, then the message. The id is the node definition's, as [@node](nodes-and-types.html#signature) or [subgraph](subgraphs.html#open) declares it, where a graph problem's is a node's id in the graph record.",
+        "The error is also a TypeError. It carries one problem, whose type says which mistake it is. Its loc says where the fault is: the node's id, then an input or output when the fault is in one, and empty for a fault that is about no one node. The error's text writes the loc as a place, with the node's version after the id, then the message. The id is the node definition's, as [@node](nodes-and-types.html#signature) or [subgraph](subgraphs.html#open) declares it.",
         "@node, subgraph, Param, [@host_type](nodes-and-types.html#types) and [NodeRegistry](nodes-and-types.html#registry) raise it, and so does pydantic building a schema with a wrong [Param](nodes-and-types.html#hint), [Context[...]](nodes-and-types.html#context) or [Table[R]](series-and-tables.html#table), even in a host's own model. NodeRegistry raises on add or include, which may be at run time. A hook's fault is found at compile, as [compute_hook_failed](graph-record-and-compiling.html#hooks) or compute_hook_raised. Its kinds of problem are in DECLARATION_PROBLEMS.",
       ] },
     { short: "compiling", title: "Compiling lists the faults instead of raising",
       cap: [
         "[Graph.compile](graph-record-and-compiling.html#compiling) never raises for a fault in the graph. It lists each one in [graph.problems](graph-record-and-compiling.html#walls), so an editor can mark it on the node while the graph is still being drawn. A graph with problems has is_runnable false.",
-        "The [loc](subgraphs.html#places) is the node, then the input when the problem is about one. A problem inside a subgraph is in the subgraph's own graph, and the node that uses it has subgraph_has_problems. A problem with the graph's declared outputs has an empty loc.",
-        "Running a graph that has problems raises InvalidCallError, listing them, unless up_to= names nodes that have none. Compiling itself raises for JSON that isn't shaped like a graph record at all, with [invalid_record](graph-record-and-compiling.html#walls).",
+        "The loc is the path in the [graph record](graph-record-and-compiling.html#record): (\"nodes\", \"u\", \"inputs\", \"text\") for a node's input, (\"inputs\", name) for a graph input and (\"outputs\", name) for a graph output. A problem inside a subgraph is in the subgraph's own graph, and the node that uses it has subgraph_has_problems.",
+        "Running a graph that has problems raises InvalidCallError, listing them, unless up_to= names nodes that have none. Compiling itself raises for JSON that isn't shaped like a graph record at all, with [one problem per fault](graph-record-and-compiling.html#walls), such as extra_forbidden for a key a record doesn't have.",
       ] },
     { short: "a call", title: "A call is refused before anything runs",
       cap: [
         "A call such as [graph.run](running-and-streaming.html#start) or [run.with_answers](asking-a-person.html#answering) checks what it is given before it does anything. It checks in stages, and the first stage that fails raises InvalidCallError with every fault of that stage. Nothing changes. The run the caller has stays as it was. So [max_items](series-and-tables.html#limit)=0 with a bad input gives only [invalid_limit](running-and-streaming.html#limits).",
         "InvalidCallError is pydantic's ValidationError, and so a ValueError. Its errors() gives one of pydantic's errors per problem, with the problem's type, loc and msg. A refused value says why in ctx.errors, with a type for each fault that stays the same between versions. Here the caller makes two mistakes in the inputs, which are checked together, and gets both.",
-        "The loc says what in the call is wrong: an argument, a name inside one like (\"inputs\", \"n\"), the node a fault is at, or the steps to a fault in a graph record. For a [saved run](saved-runs-and-reuse.html#saved), the place is in ctx.where.",
+        "The loc starts with the argument that is wrong, and then goes inside it, as in (\"inputs\", \"n\"). A fault in a graph record given to Graph.compile is at its path in the record. For a [saved run](saved-runs-and-reuse.html#saved), the place is in ctx.where.",
       ] },
     { short: "running", title: "A run keeps why it stopped",
       cap: [

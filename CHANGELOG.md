@@ -61,8 +61,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **A graph record can declare the type of a graph input (additive, provisional).** `{"count": {"type": "int"}}`, `{"names": {"type": "Series[str]"}}`, and a table with its columns: `{"sales": {"type": "Table", "columns": [{"name": "region", "type": "str"}]}}`. A type is written by its id, with `list[...]`, `Series[...]` and `| None` around it: any of conductor's own, or a host's by the id of its `@host_type`, as in `{"type": "Series[document]"}`. A generic model's id has its arguments: `"box[int]"`.
   - The graph input is then an output of that type. It fills in type variables, and a node that doesn't take it has the problem an edge gives.
   - It is one of `graph.inputs` also when nothing takes it. `graph_input_not_used` is for a graph input with no type, and is reworded.
-  - `GraphInputRecord` has `type` and `columns`, and `ColumnRecord` is a new public class. A type that isn't written as one is `invalid_record`, with `not_a_type`, `columns_without_a_table` or `repeated_column` in `ctx.errors`.
-  - What an id names is found when the graph is compiled, among conductor's own types and `registry.types`. An id that names none is the new problem `unknown_type`, and a type `@node` refuses is `graph_input_type_invalid`. Both are of the graph, with `loc` `()`.
+  - `GraphInputRecord` has `type` and `columns`, and `ColumnRecord` is a new public class. A type that isn't written as one is refused as the record is read, as `not_a_type`, `columns_without_a_table` or `repeated_column`.
+  - What an id names is found when the graph is compiled, among conductor's own types and `registry.types`. An id that names none is the new problem `unknown_type`, and a type `@node` refuses is `graph_input_type_invalid`. Both are at the type in the record, such as `("inputs", "sales", "columns", 1, "type")`.
   - The type is in the graph's fingerprint. A record that declares none keeps its own.
   - `invalid_edge_value` is reworded, with the same `ctx`, since the value may be a caller's.
 - **A type whose package isn't installed is `type_not_supported` (fix).** `@node` raised an `ImportError` for a `NameEmail` or an `EmailStr` where `email-validator` is missing. `ctx.reason` names the package.
@@ -121,6 +121,36 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 - **`asked.questions` is what a person was asked, and `Question` is gone (breaking).** An `Asked` has `loc`, `node`, `version`, `prompt`, `questions` and `inputs` itself, as a `Waiting` has them, beside `answer` and `reason`. They were on `asked.question`.
   - `questions` of a `Waiting` and of an `Asked` is a dict by output name, where it was a list: `run.waiting[0].questions["result"]`. An answer to several questions is a dict by the same names.
   - Runs saved by 4.x are read as before. So are the outcomes and events a worker of 4.x stored, whose questions are lists.
+- **A problem's `loc` is the path in what you sent (breaking).** A problem of a graph is at its path in the graph record: `("nodes", "shout", "inputs", "mark")`, `("inputs", "mark")` or `("outputs", "p")`, as `GraphRecord.model_validate` gives it. It was `("shout", "mark")`, or `()` for one of a graph input or a graph output, so an editor had no place to mark. A problem of a node's own output, or of its `Context` parameter, is at the node, with the name in `ctx`.
+  - **A call's refusal starts with the argument**, as pydantic's `validate_call` does: `("inputs", "text")` as before, `("answers", waiting_id)` for an answer, with the question's name after it, `("waiting_id",)` for a decline, `("forget", 0)`, `("context",)`, and `("graph", "nodes", ...)` and `("previous", ...)` from `Worker.create`. A fault in the shape of a graph record has no `"record"` in front.
+  - **Over HTTP, `body` is in front**, as in FastAPI's own errors: `["body", "graph", "nodes", "shout"]`. A run a route's path names, that isn't there, is at `["path", "run_id"]`. `RefusalRoute` does it, by where the request has the argument's name: its path, else its query, else its body. So a host's own routes on it have it too, where each parameter has the name of the argument it is handed to.
+  - **A refused default of a graph input is one new `graph_input_default_invalid` at the graph input**, where it was an `invalid_value` at the first node input that takes it.
+  - **Each column of a declared table type that can't be used has a problem of its own**, at the column's `type`.
+  - `cycle`, `unknown_node`, `unknown_version` and the other problems of a whole node have `ctx.node_id` too. `unknown_output`, `unknown_source_node` and `unknown_graph_input` don't have it, since a graph output or a call may have the same problem.
+  - `graph.values_of(cls)` gives paths in the record too: `("nodes", "read", "inputs", "document")`.
+  - In a host's own `ProblemCatalogue`, `Annotated[str, "nodes"]` on a positional-only parameter puts `"nodes"` in front of that part of `loc`.
+  - **A stored run that no longer loads is refused at the id that names it**, and then the place in the run: `("run_id", "nodes", "shout")` from `answer`, `decline`, `again`, `resume` and `load` of a `Worker`, and `["path", "run_id", "nodes", "shout"]` over HTTP.
+  - The problem of a call a run made still names the call, `("shout", 1)`: in `run.cause`, `run.failed_calls`, events and `Waiting`. `run.cause` of a run that couldn't go on at all has the place a refused call has: `("context",)`, `("run_id", "nodes", "shout")`, or `("nodes", "shout", "inputs", "texts")` for a constant list over the item limit.
+  - **What a host changes:** read `loc[1]` where it read `loc[0]` for a graph's problem. `docs/upgrading-to-5.0.md` has a table of every old `loc` and its new one.
+- **A fault in the shape of a graph record is a problem of its own type, and `invalid_record` is gone (breaking).** A key a record doesn't have is `extra_forbidden` at `("nodes", "shout", "foo")`, with pydantic's own message, where it was `invalid_record` with the error inside `ctx.errors`. So it reads as `GraphRecord.model_validate` and FastAPI say it, without the value sent. `Graph.compile`, `read_json`, `subgraph`, `registry.upgrade` and the routes give it, one problem for each fault.
+  - `with_sentences(errors={"extra_forbidden": ...})` words such a problem. A message a node wrote itself under the same type stays as it is.
+  - **What a host changes:** read `problem.type` for `problem.ctx["errors"][0]["type"]`, and take `invalid_record` out of its own sentences.
+- **One mistake has one problem type, whoever makes it (breaking).** Its `loc` says where it is, so the type needn't.
+
+  | 4.7 | now | `ctx` |
+  |---|---|---|
+  | `unknown_output`, `graph_output_not_found` | `unknown_output` | `source` |
+  | `edge_names_missing_node`, `graph_output_names_missing_node` | `unknown_source_node` | `source`, `missing` |
+  | `unknown_graph_input`, `graph_input_not_declared` | `unknown_graph_input`, in the section "Compiling a graph" | `graph_input` |
+  | `no_such_run`, in `syv-conductor-providers` | `unknown_run` | none |
+
+  - Each has one sentence, so `unknown_output` and `unknown_graph_input` have new ones. `unknown_graph_input` says that a graph input can be declared, which a call that gives one `make_graph` left out needs to know.
+  - **What a host changes:** rename the types in its own sentences, which `with_sentences` refuses otherwise, and where it reads `type`.
+- **`node_id`, `node`, `input`, `output`, `graph_input` and `graph_output` each mean one thing in the `ctx` of every problem (breaking).** `node_id` is a node of the graph and `node` the id of a node definition. `input` and `output` are a node's, and `graph_input` and `graph_output` the graph's.
+  - `ctx.graph_input` was `ctx.name` in `invalid_input`, `invalid_input_list_for_one_value`, `missing_input`, `unknown_graph_input`, `graph_inputs_share_a_name` and `graph_input_given_two_defaults`. `ctx.graph_output` was `ctx.name` in `graph_outputs_share_a_name`.
+  - `context_missing` has the node in `ctx.node_id`, and its sentence names it.
+  - `name=` of `ProblemCatalogue.words` stands in place of `{graph_input}` or `{input}`, where it was `{name}` or `{input}`. So the sentence of `graph_input_used_two_ways` names the node's input alone.
+  - **What a host changes:** `{name}` is `{graph_input}` in its own sentences for these, which `with_sentences` refuses otherwise.
 - **A node may be an `async def` (additive).** `async def translate(ctx: Context[Services], page: str) -> str` awaits an async client, where a node had to hand a coroutine to the event loop itself. Its `Policy`, `emit`, `SKIPPED` and `raise Ask(...)` mean what they do for a `def`, a graph may have both kinds, and one call at a time is the default for both.
   - Awaited or iterated, it is called on your event loop, so it may use a client your app made there. Called plainly, with `run_sync`, the run is awaited on a loop conductor makes for that call. What the context holds can't be tied to another loop then.
   - A cancel, an `attempt_timeout`, a stream that is closed and a task that no longer awaits the run cancel the call, and wait up to 5 seconds for it to clean up. A call of a `def` still runs to its end. A `hand_back` and the run's own `timeout` wait for both.

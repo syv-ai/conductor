@@ -1264,8 +1264,8 @@ GET /runs/{id}, four of its keys:
   "refused": {}
 }
 waiting ids: ['approve~60a01e27']
-GET as bo 404 [('no_such_run', {})]
-GET unknown id 404 [('no_such_run', {})]
+GET as bo 404 [('unknown_run', {})]
+GET unknown id 404 [('unknown_run', {})]
 POST resume, new limit 409 [('new_item_limit_not_taken', {'status': 'waiting'})]
 POST answers, wrong type 422 [('invalid_answer', {'waiting_id': 'approve~60a01e27', 'reason': 'Input should be a valid boolean', 'errors': [{'type': 'bool_type', 'loc': [], 'msg': 'Input should be a valid boolean'}]})]
 POST declines, stale id 422 [('answer_stale', {'waiting_id': 'approve~00000000', 'current': 'approve~60a01e27'})]
@@ -1275,8 +1275,8 @@ GET after the decline declined answer_declined {'reason': 'Over budget'} waiting
 event types: ['run_start', 'node_start', 'node_waiting', 'run_end', 'run_end']
 responses of /runs/{run_id} ['200', '404', '422']
 responses of /runs/{run_id}/resume ['202', '404', '409', '422']
-SERVING_PROBLEMS: ['no_such_run', 'new_item_limit_not_taken', 'raised_outside_a_node']
-STATUS: {'no_such_run': 404, 'new_item_limit_not_taken': 409}</pre>
+SERVING_PROBLEMS: ['unknown_run', 'new_item_limit_not_taken', 'raised_outside_a_node']
+STATUS: {'unknown_run': 404, 'new_item_limit_not_taken': 409}</pre>
     </div>
   </div>
 </section>
@@ -1342,7 +1342,7 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
     </article>
     <article class="choice">
       <h3>A body with a graph is read once, as text.</h3>
-      <p><code>POST /runs</code>, <code>/estimate</code> and <code>/compile</code> read their body with conductor's <a href="graph-record-and-compiling.html#read-json"><code>read_json</code></a>, so a key written twice, such as two nodes with one id, is a 422 <a href="graph-record-and-compiling.html#walls"><code>invalid_record</code></a> rather than a node quietly dropped.</p>
+      <p><code>POST /runs</code>, <code>/estimate</code> and <code>/compile</code> read their body with conductor's <a href="graph-record-and-compiling.html#read-json"><code>read_json</code></a>, so a key written twice, such as two nodes with one id, is a 422 <a href="graph-record-and-compiling.html#walls"><code>repeated_key</code></a> rather than a node quietly dropped.</p>
       <p class="cost"><b>Cost:</b> FastAPI doesn't parse these bodies, so it can't derive their schema. <code>bodies.py</code>'s <code class="int" title="Internal">declared()</code> builds it from the model and inlines every <code>$ref</code>, and it goes in through <code>openapi_extra</code>. Your OpenAPI page shows the schema all the same.</p>
     </article>
   </div>

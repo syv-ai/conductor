@@ -129,27 +129,34 @@ class ContextParameter:
             context_type: The registry's ``context_type``, or ``None`` when it names none.
 
         Returns:
-            ``None`` when it fits. Otherwise a ``context_does_not_fit`` problem at ``(node_id, name)``, which says
+            ``None`` when it fits. Otherwise a ``context_does_not_fit`` problem at the node, which says
             why: the class isn't ``cls`` or a subclass of it, it lacks members of the Protocol ``cls``
             (``context_does_not_fit_missing_member``), or the registry names no class (``context_does_not_fit_no_context_type``).
         """
         needs = self.cls.__name__
         if context_type is None:
             return compile_problems.context_does_not_fit_no_context_type(
-                node_id, self.name, needs=needs
+                node_id, parameter=self.name, needs=needs
             )
         if not is_protocol(self.cls):
             return (
                 None
                 if issubclass(context_type, self.cls)
                 else compile_problems.context_does_not_fit(
-                    node_id, self.name, needs=needs, context_type=context_type.__name__
+                    node_id,
+                    parameter=self.name,
+                    needs=needs,
+                    context_type=context_type.__name__,
                 )
             )
         lacks = _lacks(context_type, self.cls)
         return (
             compile_problems.context_does_not_fit_missing_member(
-                node_id, self.name, needs=needs, context_type=context_type.__name__, lacks=lacks
+                node_id,
+                parameter=self.name,
+                needs=needs,
+                context_type=context_type.__name__,
+                lacks=lacks,
             )
             if lacks
             else None

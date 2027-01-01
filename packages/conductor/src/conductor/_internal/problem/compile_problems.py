@@ -8,24 +8,37 @@ Code that reports one imports this module and calls the kind, like ``compile_pro
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from conductor._internal.utils import comma_separated
 
 from .type import ProblemCatalogue
 
+#: The id of a node of the graph, as the first part of a problem's ``loc``. Its path in the record is
+#: ``("nodes", node_id)``.
+NodeId = Annotated[str, "nodes"]
+
+#: The name of an input, after its node's id: ``("nodes", node_id, "inputs", input)``.
+InputName = Annotated[str, "inputs"]
+
+#: The name of a graph input, as the first part of a problem's ``loc``: ``("inputs", graph_input)``.
+GraphInputName = Annotated[str, "inputs"]
+
 #: This module's section of the problems page, with its kinds.
 COMPILE_PROBLEMS = ProblemCatalogue(
     "Compiling a graph",
     "These are listed in `graph.problems`. Compiling never raises for them, but a graph with any of them runs "
-    "only up to the nodes that have none (`up_to=`). `loc` is `(node_id,)` or `(node_id, input)`, or `()` for a problem with the graph's declared inputs or outputs. A "
+    'only up to the nodes that have none (`up_to=`). `loc` is the path in the graph record: `("nodes", node_id)`, '
+    '`("nodes", node_id, "inputs", input)`, `("inputs", name)` for a graph input or `("outputs", name)` for a graph output. A '
     "problem inside a subgraph is listed in the subgraph's own graph, and each node that uses the subgraph has "
     "`subgraph_has_problems`.",
 )
 
 
 @COMPILE_PROBLEMS.problem
-def branches_from_different_loops(node_id: str, input: str, /, *, series: list[str]) -> str:
+def branches_from_different_loops(
+    node_id: NodeId, input: InputName, /, *, series: list[str]
+) -> str:
     """Edges into one input come from branches whose values aren't inside the same loops.
 
     A call of a node inside a loop is for one item of that loop. So it can only take values from the same loop. In the
@@ -60,7 +73,7 @@ def branches_from_different_loops(node_id: str, input: str, /, *, series: list[s
 
 @COMPILE_PROBLEMS.problem
 def compute_hook_failed(
-    *loc: str | int, reason: str, error: str, error_ctx: dict[str, Any] | None = None
+    node_id: NodeId, /, *, reason: str, error: str, error_ctx: dict[str, Any] | None = None
 ) -> str:
     """A node's ``compute_...`` hook raised a ``NodeError``.
 
@@ -72,7 +85,7 @@ def compute_hook_failed(
     ``NodeError`` for an empty text.
 
     Args:
-        loc: The node.
+        node_id: The node.
         reason: The ``NodeError``'s message.
         error: The ``NodeError``'s ``type``.
         error_ctx: The ``NodeError``'s ``ctx``, if it has one.
@@ -98,14 +111,14 @@ def compute_hook_failed(
 
 @COMPILE_PROBLEMS.problem
 def compute_hook_returned_invalid(
-    *loc: str | int, reason: str, errors: list[dict[str, Any]]
+    node_id: NodeId, /, *, reason: str, errors: list[dict[str, Any]]
 ) -> str:
     """A node's ``compute_...`` hook returned something compiling can't use.
 
     ``ctx.errors`` has one error, with ``loc`` ``[]``, whose ``type`` says what:
 
     - ``dict_type``: the hook didn't return a mapping of each port's name to its type.
-    - ``not_a_name``: the hook gave a port a name it can't have. Then the problem is at that name. A name must not be
+    - ``not_a_name``: the hook gave a port a name it can't have. A name must not be
       empty, and must not contain ``.``, ``/``, ``@`` or ``~``, since those are used to write sources, node paths and
       waiting ids.
     - ``added_input_exists``: ``compute_added_inputs`` added an input the node already declares.
@@ -115,7 +128,7 @@ def compute_hook_returned_invalid(
     an output's name from the text, and ``a.b`` holds a ``.``.
 
     Args:
-        loc: The node. If the hook gave a port a name it can't have, that name comes next.
+        node_id: The node.
         reason: Why compiling can't use what the hook returned.
         errors: What is wrong with it, as one error whose ``type`` is one of the types above.
 
@@ -137,7 +150,7 @@ def compute_hook_returned_invalid(
 
 
 @COMPILE_PROBLEMS.problem
-def compute_hook_raised(*loc: str | int, error: str) -> str:
+def compute_hook_raised(node_id: NodeId, /, *, error: str) -> str:
     """A node's ``compute_...`` hook raised an exception that isn't a ``NodeError``.
 
     A problem may be shown to anyone, and the exception's text might quote a value. So the text and the traceback go
@@ -147,7 +160,7 @@ def compute_hook_raised(*loc: str | int, error: str) -> str:
     ``ValueError`` for an empty text.
 
     Args:
-        loc: The node.
+        node_id: The node.
         error: The exception's class name.
 
     Example:
@@ -162,7 +175,9 @@ def compute_hook_raised(*loc: str | int, error: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def context_does_not_fit(node_id: str, parameter: str, /, *, needs: str, context_type: str) -> str:
+def context_does_not_fit(
+    node_id: NodeId, /, *, parameter: str, needs: str, context_type: str
+) -> str:
     """A node takes the run's context as a class that the registry's ``context_type`` isn't.
 
     The registry names the class of the context a host passes to each run, with ``NodeRegistry(context_type=...)``. A
@@ -192,7 +207,7 @@ def context_does_not_fit(node_id: str, parameter: str, /, *, needs: str, context
 
 @COMPILE_PROBLEMS.problem
 def context_does_not_fit_missing_member(
-    node_id: str, parameter: str, /, *, needs: str, context_type: str, lacks: list[str]
+    node_id: NodeId, /, *, parameter: str, needs: str, context_type: str, lacks: list[str]
 ) -> str:
     """A node takes the run's context as a ``Protocol``, and the registry's ``context_type`` lacks some of its members.
 
@@ -226,7 +241,7 @@ def context_does_not_fit_missing_member(
 
 
 @COMPILE_PROBLEMS.problem
-def context_does_not_fit_no_context_type(node_id: str, parameter: str, /, *, needs: str) -> str:
+def context_does_not_fit_no_context_type(node_id: NodeId, /, *, parameter: str, needs: str) -> str:
     """A node takes the run's context, and the registry doesn't name a ``context_type``.
 
     To fix it, name the class of the context your runs get, like ``NodeRegistry(context_type=HostContext)``.
@@ -248,7 +263,7 @@ def context_does_not_fit_no_context_type(node_id: str, parameter: str, /, *, nee
 
 
 @COMPILE_PROBLEMS.problem
-def cycle(*loc: str | int) -> str:
+def cycle(node_id: NodeId, /) -> str:
     """A node is on a cycle of edges.
 
     A graph calls each node after the nodes upstream of it, so no node on a cycle can be called, nor any node after
@@ -257,7 +272,7 @@ def cycle(*loc: str | int) -> str:
     To fix it, remove one of the edges that close the cycle.
 
     Args:
-        loc: The node.
+        node_id: The node.
 
     Example:
         problems({"nodes": {
@@ -269,76 +284,27 @@ def cycle(*loc: str | int) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def graph_output_not_found(*, output: str, source: str) -> str:
-    """A graph output names an output its node doesn't have.
+def unknown_source_node(*loc: str | int, source: str, missing: str) -> str:
+    """An edge, or a graph output, reads an output of a node the graph record doesn't have.
 
-    The problem belongs to the graph, not to a node. So its ``loc`` is empty, and ``ctx.output`` names the graph output.
-    A graph output that names a node the record doesn't have is ``graph_output_names_missing_node``.
-
-    To fix it, name one of the node's outputs, which ``graph.describe()`` lists, or remove the graph output.
+    To fix it, add the node, or read an output of a node the graph has. Or remove the edge or the graph output.
 
     Args:
-        output: The graph output's name.
-        source: The output it names, as ``node.output``.
-
-    Example:
-        problems({"inputs": {"text": {}}, "nodes": {
-            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
-        }, "outputs": {"result": {"node": "u", "output": "shout"}}})
-    """
-    return (
-        f"The graph output '{output}' reads '{source}', but that node has no such output. Name one of the node's "
-        "outputs, which its graph's describe() lists, or remove the graph output."
-    )
-
-
-@COMPILE_PROBLEMS.problem
-def graph_output_names_missing_node(*, output: str, source: str, missing: str) -> str:
-    """A graph output names a node the graph record doesn't have.
-
-    The problem belongs to the graph, not to a node. So its ``loc`` is empty, and ``ctx.output`` names the graph output.
-    It is the graph output's ``edge_names_missing_node``.
-
-    To fix it, name an output of a node the graph has, or remove the graph output.
-
-    Args:
-        output: The graph output's name.
-        source: The output it names, as ``node.output``.
+        loc: The path to what reads it: ``"nodes"``, the node, ``"inputs"`` and the input for an edge, or ``"outputs"``
+            and the name for a graph output.
+        source: The output it reads, as text, like ``"a.result"``.
         missing: The id of the node that isn't in the graph record.
-
-    Example:
-        problems({"inputs": {"text": {}}, "nodes": {
-            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
-        }, "outputs": {"result": {"node": "gone", "output": "result"}}})
-    """
-    return f"The graph output '{output}' reads '{source}', but '{missing}' isn't a node in the graph. Name an output of a node in the graph, or remove the graph output."
-
-
-@COMPILE_PROBLEMS.problem
-def edge_names_missing_node(
-    node_id: str, input: str, /, *, missing: str, source: str, target: str
-) -> str:
-    """An edge comes from a node the graph record doesn't have.
-
-    To fix it, add the node, or remove the edge.
-
-    Args:
-        node_id: The node the edge leads into.
-        input: The input it leads into.
-        missing: The id of the node that isn't in the graph record.
-        source: The edge's source, as text, like ``"a.result"``.
-        target: The input the edge leads into, as ``node.input``.
 
     Example:
         problems({"nodes": {
             "a": {"node": "upper", "inputs": {"text": {"sources": [{"node": "ghost", "output": "result"}]}}}
-        }})
+        }, "outputs": {"result": {"node": "gone", "output": "result"}}})
     """
-    return f"The edge from '{source}' to '{target}' comes from '{missing}', which isn't a node in the graph. Add that node, or remove the edge."
+    return f"'{source}' is an output of '{missing}', which isn't a node in the graph. Add that node, or read an output of a node the graph has."
 
 
 @COMPILE_PROBLEMS.problem
-def subgraph_contains_itself(*loc: str | int, node: str, version: int, through: str) -> str:
+def subgraph_contains_itself(node_id: NodeId, /, *, node: str, version: int, through: str) -> str:
     """A node uses a subgraph that contains itself, directly or through another subgraph.
 
     Itself is the same id and version. A subgraph's new version may use the version it replaces.
@@ -350,7 +316,7 @@ def subgraph_contains_itself(*loc: str | int, node: str, version: int, through: 
     it is the first by id, and once that one is removed, compiling names the next.
 
     Args:
-        loc: The node that uses the subgraph.
+        node_id: The node that uses the subgraph.
         node: The id of the subgraph.
         version: The subgraph's version.
         through: The node inside the subgraph that uses it again, or uses another subgraph that contains it.
@@ -372,7 +338,9 @@ def subgraph_contains_itself(*loc: str | int, node: str, version: int, through: 
 
 
 @COMPILE_PROBLEMS.problem
-def subgraph_has_problems(*loc: str | int, node: str, version: int, count: int, graph: str) -> str:
+def subgraph_has_problems(
+    node_id: NodeId, /, *, node: str, version: int, count: int, graph: str
+) -> str:
     """A node uses a subgraph whose own graph doesn't compile.
 
     The subgraph's problems aren't in this graph. They are the same wherever it is used, so they are listed once, in the
@@ -386,7 +354,7 @@ def subgraph_has_problems(*loc: str | int, node: str, version: int, count: int, 
     ``check_registry`` finds them in a test, before any graph uses the subgraph (``subgraph_broken``).
 
     Args:
-        loc: The node that uses the subgraph.
+        node_id: The node that uses the subgraph.
         node: The id of the subgraph.
         version: The subgraph's version.
         count: How many problems the subgraph's own graph has.
@@ -409,7 +377,7 @@ def subgraph_has_problems(*loc: str | int, node: str, version: int, count: int, 
 
 
 @COMPILE_PROBLEMS.problem
-def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
+def subgraphs_nested_too_deep(node_id: NodeId, /, *, node: str, limit: int) -> str:
     """More subgraphs are inside one another than a graph may have.
 
     A subgraph that uses a subgraph that uses a third is three inside one another. Compiling, describing and running a
@@ -446,19 +414,19 @@ def subgraphs_nested_too_deep(node_id: str, /, *, node: str, limit: int) -> str:
 
 @COMPILE_PROBLEMS.problem
 def invalid_value(
-    node_id: str,
-    input: str,
+    node_id: NodeId,
+    input: InputName,
     /,
     *,
     reason: str,
     errors: list[dict[str, Any]],
     column: str | None = None,
 ) -> str:
-    """A constant in the graph record, or a graph input's default, isn't a value of its input's type.
+    """A constant in the graph record isn't a value of its input's type.
 
     The value is read strictly from its JSON form, as a caller's graph input is, so ``"3"`` is no ``int``. For an
     input typed by a type variable, it is read by the type the variable is bound to (``python -m conductor.about
-    a-node-for-any-type``). A value ``make_graph`` or an upgrade's rewrite can't write as JSON is this problem too, at the
+    a-node-for-any-type``). A graph input's default the type refuses is ``graph_input_default_invalid``. A value ``make_graph`` or an upgrade's rewrite can't write as JSON is this problem too, at the
     call, with ``no_json_form`` or ``set_has_no_order`` in ``ctx.errors``.
 
     A problem may be shown to anyone, so it never quotes the value. ``ctx.reason`` says what the type refused.
@@ -485,8 +453,8 @@ def invalid_value(
 
 @COMPILE_PROBLEMS.problem
 def invalid_value_bound_default(
-    node_id: str,
-    input: str,
+    node_id: NodeId,
+    input: InputName,
     /,
     *,
     type: str,
@@ -528,10 +496,10 @@ def invalid_value_bound_default(
 
 @COMPILE_PROBLEMS.problem
 def output_default_bound_invalid(
-    node_id: str,
-    output: str,
+    node_id: NodeId,
     /,
     *,
+    output: str,
     type: str,
     reason: str,
     errors: list[dict[str, Any]],
@@ -574,7 +542,7 @@ def output_default_bound_invalid(
 
 
 @COMPILE_PROBLEMS.problem
-def series_from_different_branches(node_id: str, /, *, inputs: list[str]) -> str:
+def series_from_different_branches(node_id: NodeId, /, *, inputs: list[str]) -> str:
     """A node has two ``Series`` inputs, and they read branches that never both have a value for the same item.
 
     A node with two ``Series`` inputs leaves out an item when one of them has no value for it. In the example, each word
@@ -606,7 +574,7 @@ def series_from_different_branches(node_id: str, /, *, inputs: list[str]) -> str
 
 
 @COMPILE_PROBLEMS.problem
-def series_not_nested(node_id: str, /, *, series: list[str], inputs: list[str]) -> str:
+def series_not_nested(node_id: NodeId, /, *, series: list[str], inputs: list[str]) -> str:
     """A node reads one item from each of two series, and nothing says which items go together.
 
     A node that reads an item of a series is called once for each item. With two series, that only works when one is
@@ -637,7 +605,7 @@ def series_not_nested(node_id: str, /, *, series: list[str], inputs: list[str]) 
 
 @COMPILE_PROBLEMS.problem
 def series_not_nested_inside_subgraph(
-    node_id: str, /, *, series: list[str], inputs: list[str], subgraphs: list[str]
+    node_id: NodeId, /, *, series: list[str], inputs: list[str], subgraphs: list[str]
 ) -> str:
     """The same as ``series_not_nested``, but one of the two series is returned inside a subgraph.
 
@@ -670,7 +638,9 @@ def series_not_nested_inside_subgraph(
 
 
 @COMPILE_PROBLEMS.problem
-def several_edges_into_one_input(node_id: str, input: str, /, *, sources: list[str]) -> str:
+def several_edges_into_one_input(
+    node_id: NodeId, input: InputName, /, *, sources: list[str]
+) -> str:
     """More than one edge into an input can give it a value on the same call.
 
     An input can take several edges only if at most one of them has a value on each call. That is the case when they
@@ -701,7 +671,9 @@ def several_edges_into_one_input(node_id: str, input: str, /, *, sources: list[s
 
 
 @COMPILE_PROBLEMS.problem
-def type_mismatch(node_id: str, input: str, /, *, source: str, got: str, expected: str) -> str:
+def type_mismatch(
+    node_id: NodeId, input: InputName, /, *, source: str, got: str, expected: str
+) -> str:
     """An edge's source gives a type that its input doesn't take.
 
     To fix it, wire an output of the type the input takes. Or put a node in between that converts one type into the
@@ -731,8 +703,8 @@ def type_mismatch(node_id: str, input: str, /, *, source: str, got: str, expecte
 
 @COMPILE_PROBLEMS.problem
 def type_mismatch_whole_table_or_list(
-    node_id: str,
-    input: str,
+    node_id: NodeId,
+    input: InputName,
     /,
     *,
     source: str,
@@ -768,8 +740,8 @@ def type_mismatch_whole_table_or_list(
 
 @COMPILE_PROBLEMS.problem
 def type_mismatch_missing_column(
-    node_id: str,
-    input: str,
+    node_id: NodeId,
+    input: InputName,
     /,
     *,
     source: str,
@@ -816,7 +788,7 @@ def type_mismatch_missing_column(
 
 @COMPILE_PROBLEMS.problem
 def type_mismatch_series_into_list(
-    node_id: str, input: str, /, *, source: str, got: str, expected: str, item: str
+    node_id: NodeId, input: InputName, /, *, source: str, got: str, expected: str, item: str
 ) -> str:
     """A ``Series`` output is wired into an input that takes a ``list``.
 
@@ -850,7 +822,7 @@ def type_mismatch_series_into_list(
 
 @COMPILE_PROBLEMS.problem
 def type_mismatch_series_given_one_value(
-    node_id: str, input: str, /, *, source: str, got: str, expected: str, item: str
+    node_id: NodeId, input: InputName, /, *, source: str, got: str, expected: str, item: str
 ) -> str:
     """A ``Series`` or ``Table`` input is wired to an output that gives each call of its node one value.
 
@@ -902,7 +874,7 @@ def type_mismatch_series_given_one_value(
 
 
 @COMPILE_PROBLEMS.problem
-def input_has_no_value(node_id: str, input: str, /) -> str:
+def input_has_no_value(node_id: NodeId, input: InputName, /) -> str:
     """An input with no default gets no value from the graph record: no edge, no constant and no graph input.
 
     To fix it, wire an edge into it, or give it a constant. Or make it a graph input, like
@@ -919,7 +891,7 @@ def input_has_no_value(node_id: str, input: str, /) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def input_has_no_value_constant_only(node_id: str, input: str, /) -> str:
+def input_has_no_value_constant_only(node_id: NodeId, input: InputName, /) -> str:
     """An input that only takes a constant has no default, and the graph record gives it no constant.
 
     An input whose description says ``constant_only`` gets its value from the graph record when the graph is compiled.
@@ -941,7 +913,7 @@ def input_has_no_value_constant_only(node_id: str, input: str, /) -> str:
 
 @COMPILE_PROBLEMS.problem
 def input_takes_only_a_constant(
-    node_id: str, input: str, /, *, given: Literal["sources", "graph_input"]
+    node_id: NodeId, input: InputName, /, *, given: Literal["sources", "graph_input"]
 ) -> str:
     """The graph record wires an edge or a graph input into an input that only takes a constant.
 
@@ -965,7 +937,7 @@ def input_takes_only_a_constant(
 
 
 @COMPILE_PROBLEMS.problem
-def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) -> str:
+def graph_input_used_two_ways(node_id: NodeId, input: InputName, /, *, graph_input: str) -> str:
     """An input takes a graph input, and its type doesn't fit that of another input of the same graph input.
 
     Each input a graph input feeds reads the caller's value by its own type. So the graph input has the type of one of
@@ -997,37 +969,39 @@ def graph_input_used_two_ways(node_id: str, input: str, /, *, graph_input: str) 
             "c": {"node": "count", "inputs": {"n": {"graph_input": "x"}}},
         }})
     """
-    return f"The graph input '{graph_input}' feeds '{input}' and an input of another type, and neither type is known to suit both. Give each input a graph input of its own, or say the graph input's type in the graph record."
+    return f"'{input}' takes a graph input that also feeds an input of another type, and neither type is known to suit both. Give each input a graph input of its own, or say the graph input's type in the graph record."
 
 
 @COMPILE_PROBLEMS.problem
-def graph_input_not_declared(node_id: str, input: str, /, *, graph_input: str) -> str:
-    """An input takes a graph input the graph record doesn't declare.
+def unknown_graph_input(*loc: str | int, graph_input: str) -> str:
+    """A call gives a value for a graph input the graph doesn't have, or a node's input takes one the graph record
+    doesn't declare.
 
     A record declares each graph input once, under ``inputs``, with its default if it has one, as in
-    ``{"inputs": {"text": {}}}``. An entry like ``{"graph_input": "text"}`` then names it.
+    ``{"inputs": {"text": {}}}``. An entry like ``{"graph_input": "text"}`` on a node's input then names it.
 
-    To fix it, declare the graph input under ``inputs``, or name one the record declares there.
+    To fix it, use the name of one of the graph's inputs, which ``graph.inputs`` has, or declare this one. In Python,
+    ``make_graph`` declares a graph input for each input that has to be given a value. One whose node has a default is
+    left out, so name it: ``make_graph(cut, inputs={"n": "cut.n"})``.
 
     Args:
-        node_id: The node.
-        input: The input.
-        graph_input: The name the input gives, which the record doesn't declare.
+        loc: The path to the name in the call, ``"inputs"`` and the name, or in the graph record, to the node's input.
+        graph_input: The name the graph has no input of.
 
     Example:
         problems({"nodes": {
-            "u": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}}
+            "u": {"node": "upper", "inputs": {"text": {"graph_input": "letter"}}}
         }})
     """
-    return f"'{input}' takes the graph input '{graph_input}', which the graph doesn't declare. Declare it under the graph's inputs."
+    return f"The graph has no input '{graph_input}'. Use the name of one of its inputs, or declare '{graph_input}' under the graph's inputs."
 
 
 @COMPILE_PROBLEMS.problem
-def graph_input_not_used(*, graph_input: str) -> str:
+def graph_input_not_used(graph_input: GraphInputName, /) -> str:
     """The graph record declares a graph input with no type, and no input takes it.
 
     Without a ``type`` in the record, a graph input has the type of the inputs it feeds. One that feeds none has no
-    type, so a value given for it can't be checked. The problem belongs to the graph, not to a node, so its ``loc`` is empty.
+    type, so a value given for it can't be checked.
 
     To fix it, name it on an input, as in ``{"graph_input": "text"}``, or remove it from ``inputs``. Or give it a type, as in ``{"spare": {"type": "str"}}``.
 
@@ -1043,22 +1017,60 @@ def graph_input_not_used(*, graph_input: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
+def graph_input_default_invalid(
+    graph_input: GraphInputName,
+    /,
+    *,
+    reason: str,
+    errors: list[dict[str, Any]],
+    column: str | None = None,
+) -> str:
+    """The default the graph record declares for a graph input isn't a value of its type.
+
+    The default is read strictly from its JSON form, as the value a caller gives is, so ``"3"`` is no ``int``. Without a
+    ``type`` in the record, the type is that of an input the graph input feeds.
+
+    ``ctx.reason`` and ``ctx.errors`` say what was refused, just as they do for ``invalid_value``.
+
+    To fix it, give a default of that type, or leave it out, so that every caller gives a value.
+
+    Args:
+        graph_input: The graph input's name.
+        reason: Why the default is refused, without quoting it.
+        errors: pydantic's list of what it refused, without the value.
+        column: For a table, the column of the first value refused.
+
+    Example:
+        problems({"inputs": {"n": {"default": "many"}}, "nodes": {
+            "c": {"node": "count", "inputs": {"n": {"graph_input": "n"}}}
+        }})
+    """
+    return f"The default of the graph input '{graph_input}' isn't valid: {reason.rstrip('.')}. Give it a default of the graph input's type."
+
+
+@COMPILE_PROBLEMS.problem
 def graph_input_type_invalid(
-    *, graph_input: str, type: str, reason: str, errors: list[dict[str, Any]]
+    graph_input: GraphInputName,
+    /,
+    *loc: str | int,
+    type: str,
+    reason: str,
+    errors: list[dict[str, Any]],
 ) -> str:
     """The graph record declares a type for a graph input that no input of a node can have.
 
     A graph input's type is held to the rules of ``@node``. So a ``Series`` of ``Series`` is refused, and so is a table
     with a column a table doesn't keep. An id that names no type is ``unknown_type``.
 
-    The problem belongs to the graph, not to a node, so its ``loc`` is empty. The nodes that take the graph input can't be
-    called.
+    A table's column is held to them one by one, so each column with a fault has a problem of its own. The nodes that
+    take the graph input can't be called.
 
     To fix it, change what ``reason`` names in the graph input's ``type`` or ``columns``.
 
     Args:
         graph_input: The graph input's name.
-        type: The type the record declares, such as ``"Series[Series[int]]"``.
+        loc: ``"type"``, or for a table's column ``"columns"``, its index and ``"type"``.
+        type: The type the record declares there, such as ``"Series[Series[int]]"``.
         reason: Why ``@node`` refuses it, and what to write in its place.
         errors: What is wrong with it, as one error whose ``type`` is that of ``@node``'s refusal, such as
             ``nested_series`` or ``table_cell_not_kept``.
@@ -1071,7 +1083,7 @@ def graph_input_type_invalid(
 
 @COMPILE_PROBLEMS.problem
 def union_members_alike_bound(
-    node_id: str, /, *, variable: str, type: str, member: str, alike: str
+    node_id: NodeId, /, *, variable: str, type: str, member: str, alike: str
 ) -> str:
     """A type variable of a node becomes a union with two members JSON can't tell apart.
 
@@ -1120,7 +1132,7 @@ def union_members_alike_bound(
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_input(node_id: str, input: str, /, *, version: int) -> str:
+def unknown_input(node_id: NodeId, input: InputName, /, *, version: int) -> str:
     """A constant or an edge is for an input the node doesn't have.
 
     ``registry.describe()`` has the inputs the node's newest version declares. ``graph.describe()`` has those of the
@@ -1152,14 +1164,14 @@ def unknown_input(node_id: str, input: str, /, *, version: int) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_node(*loc: str | int, node: str) -> str:
+def unknown_node(node_id: NodeId, /, *, node: str) -> str:
     """A node in the graph record names a node definition the registry doesn't have.
 
     To fix it, use one the registry has, which ``registry.describe()`` lists. Or add the missing one to the registry the
     graph is compiled with.
 
     Args:
-        loc: The node.
+        node_id: The node.
         node: The id of the node definition it names.
 
     Example:
@@ -1171,8 +1183,8 @@ def unknown_node(*loc: str | int, node: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output(node_id: str, input: str, /, *, source: str) -> str:
-    """An edge's source is an output that its node doesn't have.
+def unknown_output(*loc: str | int, source: str) -> str:
+    """An edge, or a graph output, reads an output that its node doesn't have.
 
     An edge that names a field the output's value doesn't have is ``unknown_output_field``.
 
@@ -1180,25 +1192,25 @@ def unknown_output(node_id: str, input: str, /, *, source: str) -> str:
     and ``h``. That goes for a dataclass passed on, too. ``@host_type`` on the dataclass makes it one value, the output
     ``result``.
 
-    To fix it, wire from one of the node's outputs, or remove the edge. ``graph.describe()`` lists them, for the graph
-    the edge is in: inside a subgraph, that is the subgraph's own graph.
+    To fix it, name one of the node's outputs, or remove the edge or the graph output. ``graph.describe()`` lists them,
+    for the graph it is in: inside a subgraph, that is the subgraph's own graph.
 
     Args:
-        node_id: The node the edge leads into.
-        input: The input it leads into.
-        source: The edge's source, as text, like ``"a.result"``.
+        loc: The path to what reads it: ``"nodes"``, the node, ``"inputs"`` and the input for an edge, or ``"outputs"``
+            and the name for a graph output.
+        source: The output it reads, as text, like ``"a.result"``.
 
     Example:
         problems({"inputs": {"text": {}}, "nodes": {
             "a": {"node": "upper", "inputs": {"text": {"graph_input": "text"}}},
-            "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "text"}]}}}
-        }, "outputs": {"result": {"node": "b", "output": "result"}}})
+            "b": {"node": "upper", "inputs": {"text": {"sources": [{"node": "a", "output": "loud"}]}}}
+        }, "outputs": {"result": {"node": "b", "output": "loud"}}})
     """
-    return f"'{source}' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge."
+    return f"'{source}' isn't an output of its node. Name one of the node's outputs, which its graph's describe() lists, or remove what reads '{source}'."
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_output_field(node_id: str, input: str, /, *, source: str, field: str) -> str:
+def unknown_output_field(node_id: NodeId, input: InputName, /, *, source: str, field: str) -> str:
     """An edge reads one field of an output's value, and the value has no field by that name.
 
     An edge may name one field of the value an output gives, like ``node.output.field``. The fields are those the
@@ -1228,8 +1240,8 @@ def unknown_output_field(node_id: str, input: str, /, *, source: str, field: str
 
 @COMPILE_PROBLEMS.problem
 def unknown_output_field_of_whole_table_or_list(
-    node_id: str,
-    input: str,
+    node_id: NodeId,
+    input: InputName,
     /,
     *,
     source: str,
@@ -1262,20 +1274,20 @@ def unknown_output_field_of_whole_table_or_list(
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_type(*, graph_input: str, type: str) -> str:
+def unknown_type(graph_input: GraphInputName, /, *loc: str | int, type: str) -> str:
     """The type the graph record declares for a graph input, or for a column of it, has an id that names no type.
 
     Conductor's own types, such as ``int`` and ``Table``, are always there. A host's are those of the registry: each one
     a node of it uses, and each one it names (``NodeRegistry(types=[...])``).
 
-    The problem belongs to the graph, not to a node, so its ``loc`` is empty. The nodes that take the graph input can't be
-    called.
+    The nodes that take the graph input can't be called.
 
     To fix it, write the id as ``registry.describe()`` lists it. Or add the type to the registry the graph is compiled
     with.
 
     Args:
         graph_input: The graph input's name.
+        loc: ``"type"``, or for a table's column ``"columns"``, its index and ``"type"``.
         type: The id that names no type.
 
     Example:
@@ -1285,14 +1297,14 @@ def unknown_type(*, graph_input: str, type: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
-def unknown_version(*loc: str | int, node: str, version: int, newest: int) -> str:
+def unknown_version(node_id: NodeId, /, *, node: str, version: int, newest: int) -> str:
     """A node in the graph record names a version its node definition doesn't have.
 
     To fix it, use a version the node definition has. ``registry.upgrade(record, node_id)`` moves a saved node to the
     newest version.
 
     Args:
-        loc: The node.
+        node_id: The node.
         node: The id of its node definition.
         version: The version the graph record names.
         newest: The newest version of the node definition.
