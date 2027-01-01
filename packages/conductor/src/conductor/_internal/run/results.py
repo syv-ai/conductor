@@ -13,11 +13,11 @@ from collections.abc import Iterator
 from typing import Any
 
 from conductor._internal.base import SKIPPED, ItemIndexes, NodePath, place_text
-from conductor._internal.graph import CollectingInput, Edge, Graph
+from conductor._internal.graph import Edge, Graph
 from conductor._internal.series import StoredSeries
 from conductor._internal.types import UnreadableFieldError
 
-from .blueprint import BlueprintFunctionNode, RunBlueprint, UncallableNode
+from .blueprint import BlueprintInput, RunBlueprint, UncallableNode
 from .outcome import NotReady
 from .outcomes import MAY_HAVE_VALUE, RunOutcomes
 
@@ -86,7 +86,7 @@ class DisplayReader(RunOutcomes):
 
     def read_output(
         self,
-        node: BlueprintFunctionNode,
+        path: NodePath,
         output: str,
         item_indexes: ItemIndexes,
         field: str | None,
@@ -102,19 +102,19 @@ class DisplayReader(RunOutcomes):
         """
         try:
             value = RunOutcomes.read_output(
-                self, node, output, item_indexes, field, one_item=one_item
+                self, path, output, item_indexes, field, one_item=one_item
             )
         except UnreadableFieldError:
             return None
         return value.as_list() if isinstance(value, StoredSeries) else value
 
-    def collect(self, node_input: CollectingInput, item_indexes: ItemIndexes) -> Any:
+    def collect(self, blueprint_input: BlueprintInput, item_indexes: ItemIndexes) -> Any:
         """Returns the list a collecting input would get for the call at ``item_indexes``.
 
         It is ``None`` when the edge names a field that an item of the list doesn't have, or that is ``SKIPPED``.
         """
         try:
-            return RunOutcomes.collect(self, node_input, item_indexes)
+            return RunOutcomes.collect(self, blueprint_input, item_indexes)
         except UnreadableFieldError:
             return None
 
@@ -141,11 +141,11 @@ class DisplayReader(RunOutcomes):
         """
         node, depth = self.blueprint.function_nodes[node_path], len(item_indexes)
         if depth == len(node.loops):  # one call, so show what it returned
-            value = self.read_output(node, output, item_indexes, None, one_item=False)
+            value = self.read_output(node_path, output, item_indexes, None, one_item=False)
             return None if value is SKIPPED or value is NotReady.NOT_READY else value
         loop = node.loops[depth]
         for_any_item = self._for_any_item_of(loop, [node], item_indexes).read_output(
-            node, output, item_indexes, None, one_item=False
+            node_path, output, item_indexes, None, one_item=False
         )
         # Not known yet, as while a question upstream waits: the list made so far is shown, one None per item.
         if for_any_item is NotReady.NOT_READY:

@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from conductor._internal.base import NodePath, place_text
 from conductor._internal.problem import Problem, compile_problems
 
-from .input import CollectingInput, Edge, GraphInput, Input, inside_a_subgraph_node
+from .input import GRAPH, CollectingInput, Edge, Input, inside_a_subgraph_node
 from .node import CompiledFunctionNode, CompiledNode, RequiredBranch, RequiredGraphInput
 
 
@@ -56,7 +56,7 @@ def conflicting_edges(
         if any(_taken_together([_drawn_here(_branches(s, nodes)) for s in sources])):
             problems.append(
                 compile_problems.several_edges_into_one_input(
-                    node_id, name, sources=[str(s.wired_to) for s in sources]
+                    node_id, name, sources=[s.text for s in sources]
                 )
             )
             refused.add(name)
@@ -96,7 +96,7 @@ def conflicting_edges(
 
 
 def required_by_input(
-    node_input: Input, nodes: Mapping[str, CompiledNode], *, in_subgraph: bool
+    node_input: Input, nodes: Mapping[str, CompiledNode]
 ) -> frozenset[RequiredBranch | RequiredGraphInput]:
     """Returns what must be taken, or have a value, for ``node_input`` to have a value.
 
@@ -106,10 +106,7 @@ def required_by_input(
     Args:
         node_input: The compiled input.
         nodes: The nodes compiled so far, by id: every node an edge into ``node_input`` comes from.
-        in_subgraph: Whether the graph being compiled is a subgraph's, whose graph inputs may get no value.
     """
-    if isinstance(node_input, GraphInput) and in_subgraph:
-        return frozenset([RequiredGraphInput(node_input.name)])
     if not node_input.sources:
         return frozenset()
     each = [required_for(edge.node, edge.output, nodes) for edge in node_input.sources]
@@ -135,10 +132,12 @@ def required_for(
     ``name`` needs.
 
     Args:
-        path: The node's path from this graph.
+        path: The node's path from this graph. ``GRAPH`` for a graph input, which needs itself.
         output: The output's name.
         nodes: The nodes of this graph compiled so far, by id.
     """
+    if path == GRAPH:
+        return frozenset([RequiredGraphInput(output)])
     node = nodes[path[0]]
     if isinstance(node, CompiledFunctionNode):
         if not node.outputs[output].is_branch:

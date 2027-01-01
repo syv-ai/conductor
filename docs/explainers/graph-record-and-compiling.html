@@ -665,7 +665,7 @@ print(dumps(data))
       <p>Each input's entry, an <code>InputEntry</code>, is one of three kinds, and the one key it has says which (the full shape is in <code>python -m conductor.about the-graph-record</code>):</p>
       <ul class="muted" style="display:grid;gap:.4rem;padding-left:1.1rem">
         <li><code>{"constant": "?"}</code>: the same value on every call of every run.</li>
-        <li><code>{"graph_input": "text"}</code>: the caller gives it when a run starts, as <a href="running-and-streaming.html#start"><code>graph.run({"text": ...})</code></a>. The name is one the record declares in <code>inputs</code>, with the default for when the caller gives none. Several inputs may name one graph input and share its value and its one default.</li>
+        <li><code>{"graph_input": "text"}</code>: the caller gives it when a run starts, as <a href="running-and-streaming.html#start"><code>graph.run({"text": ...})</code></a>. The name is one the record declares in <code>inputs</code>, with the default for when the caller gives none. Several inputs may name one graph input and share its value and its one default. The record may also declare its type, as <code>{"text": {"type": "str"}}</code>. Without one, it has the type of the inputs it feeds.</li>
         <li><code>{"sources": [...]}</code>: the outputs whose edges lead into this input. Several sources are alternatives, from different <a href="nodes-and-types.html#outputs">branches</a> of one node.</li>
       </ul>
     </div>
@@ -887,9 +887,8 @@ type_mismatch_series_given_one_value ('j', 'texts') 's.result' gives each call o
   </div>
   <div class="kinds five">
     <div class="kind"><b><code class="int" title="Internal">ConstantInput</code></b><span class="mode">mode: constant</span><p>It is the record's constant, checked by the input's type when compiling, or else the node's own default, as for <code>shout.mark</code>.</p></div>
-    <div class="kind"><b><code class="int" title="Internal">GraphInput</code></b><span class="mode">mode: graph_input</span><p>The caller gives it, by the graph input's name, as for <code>lines.text</code>.</p></div>
-    <div class="kind"><b><code class="int" title="Internal">EdgeInput</code></b><span class="mode">mode: item, one_value or outer_value</span><p>It gets one value per call through its edges. <code>shout.line</code> gets one item of <code>lines.result</code> per call. One value is never a list of one: a <a href="series-and-tables.html#loop"><code>Series</code></a> input wired to one value per call is <code>type_mismatch_series_given_one_value</code>.</p></div>
-    <div class="kind"><b><code class="int" title="Internal">CollectingInput</code></b><span class="mode">mode: collected</span><p>It is a <code>Series</code> input that gets one value per item of a loop, as a list, as <code>join.texts</code> does.</p></div>
+    <div class="kind"><b><code class="int" title="Internal">EdgeInput</code></b><span class="mode">mode: graph_input, item, one_value or outer_value</span><p>It gets one value per call through its edges. <code>shout.line</code> gets one item of <code>lines.result</code> per call. <code>lines.text</code> gets the caller's value, through an edge from the graph input <code>text</code>. One value is never a list of one: a <a href="series-and-tables.html#loop"><code>Series</code></a> input wired to one value per call is <code>type_mismatch_series_given_one_value</code>.</p></div>
+    <div class="kind"><b><code class="int" title="Internal">CollectingInput</code></b><span class="mode">mode: collected or graph_input</span><p>It is a <code>Series</code> input that gets one value per item of a loop, as a list, as <code>join.texts</code> does, or the whole list a caller gives.</p></div>
     <div class="kind missing"><b><code class="int" title="Internal">MissingInput</code></b><span class="mode">mode: missing</span><p>It has no value, because the graph has a problem there. The node is kept, so an editor can draw this input as unset.</p></div>
   </div>
 </section>

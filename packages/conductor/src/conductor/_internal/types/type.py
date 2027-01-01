@@ -881,7 +881,7 @@ class Type:
             raise PydanticSerializationError(str(error)) from None
         return plain_json(data)
 
-    def fits(self, source: Type, *, none_arrives: bool = False) -> dict[TypeVar, Any] | None:
+    def fits(self, source: Type) -> dict[TypeVar, Any] | None:
         """Says whether an edge may pass a value of ``source`` to this type, and what that binds its type variables
         to.
 
@@ -890,27 +890,28 @@ class Type:
         both ``value: T`` and ``value: T | None`` bind ``T`` to ``str``. Fed ``list[str | None]``, ``values: list[T]``
         binds ``T`` to ``str | None``, since a ``None`` inside the list does reach the node.
 
-        ``none_arrives`` says that the whole value's ``None`` reaches the node too, as a caller's does. Given a graph
-        input of ``str | None``, ``value: T`` then binds ``T`` to ``str | None``.
-
         Returns:
             What each type variable binds to, or ``{}`` for a type without any. ``None`` if the value may not be
             passed. When a variable appears in two places, it binds to the union of both. A source outside a
             variable's bound doesn't fit.
         """
         bound: dict[TypeVar, Any] = {}
-        return (
-            bound
-            if fit(self.hint, source.closed, bound, False, none_arrives=none_arrives)
-            else None
-        )
+        return bound if fit(self.hint, source.closed, bound, "may") else None
 
-    def holds(self, source: Type, *, none_arrives: bool = False) -> bool:
+    def always_takes(self, source: Type) -> bool:
+        """Says whether this type takes every value of ``source``, converting it where it has to.
+
+        ``float`` takes every ``int``, and makes a ``float`` of it. ``Annotated[int, Param(ge=0)]`` doesn't, though
+        ``fits`` lets an edge try. A ``None`` that is the whole value doesn't count, as for ``fits``.
+        """
+        return fit(self.closed, source.closed, {}, "always")
+
+    def holds(self, source: Type) -> bool:
         """Says whether every value of ``source`` is already a value of this type, so it needs no check per call.
 
-        A ``None`` that is the whole value counts only when ``none_arrives``, as for ``fits``.
+        A ``None`` that is the whole value doesn't count, as for ``fits``.
         """
-        return fit(self.closed, source.closed, {}, True, none_arrives=none_arrives)
+        return fit(self.closed, source.closed, {}, "as_it_is")
 
     def bind(self, bound: Mapping[TypeVar, Any]) -> Type:
         """Returns this type with its type variables replaced by what ``bound`` binds them to."""

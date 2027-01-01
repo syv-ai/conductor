@@ -188,10 +188,11 @@ def place_text(loc: Loc, name: str | None = None, field: str | None = None) -> s
 
     ``place_text(("loud", "shout"))`` returns ``"loud/shout"``, ``place_text(("lines",), "result")`` returns
     ``"lines.result"``, ``place_text(("read",), "result", "email")`` returns ``"read.result.email"``, and
-    ``place_text(("review", 0, "approve", 1))`` returns ``"review@0/approve@1"``.
+    ``place_text(("review", 0, "approve", 1))`` returns ``"review@0/approve@1"``. ``place_text((), "text")`` is an input
+    of the graph itself, ``"text"``.
 
     Args:
-        loc: The node's path, or the loc of one call of it.
+        loc: The node's path, or the loc of one call of it. Empty for the graph itself.
         name: The name of an input or an output of the node; ``None`` for the node itself.
         field: The field of the value the output returns; ``None`` for the whole output.
     """
@@ -200,7 +201,7 @@ def place_text(loc: Loc, name: str | None = None, field: str | None = None) -> s
         for part in loc
     )[len(NODE_SEPARATOR) :]
     if name is not None:
-        text = f"{text}{FIELD_SEPARATOR}{name}"
+        text = f"{text}{FIELD_SEPARATOR}{name}" if text else name
     return text if field is None else f"{text}{FIELD_SEPARATOR}{field}"
 
 

@@ -405,7 +405,7 @@ def _read_signature(
     if computed_outputs:
         # Asked by the rule an edge is checked by: may a mapping of outputs pass where the return type is declared?
         # It calls fit itself, since Type(Mapping) is refused: Mapping has no @host_type.
-        if not fit(returns, dict[str, Any], {}, False):
+        if not fit(returns, dict[str, Any], {}, "may"):
             raise NodeDeclarationError(
                 declaration_problems.outputs_not_a_mapping(returns=Type(returns).text)
             )
