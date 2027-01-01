@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from functools import cache
 from typing import TYPE_CHECKING, Any, TypeAliasType, get_args, get_origin
 
 from pydantic import MISSING
@@ -134,12 +135,18 @@ def _with_ids_alone(hint: Any) -> Any:
 
     def inside(member: Any) -> Any:
         if is_alias(member):
-            return TypeAliasType(f"{member.__name__}_ids", _with_ids_alone(aliased(member)))
+            return _alias_with_ids_alone(member)
         if get_origin(member) in (list, Series):
             return with_arguments(get_origin(member), tuple(map(_with_ids_alone, get_args(member))))
         return member
 
     return annotated(union_of(map(inside, union_members(bare))), *others, param)
+
+
+@cache
+def _alias_with_ids_alone(alias: Any) -> Any:
+    """Returns the alias ``Kind_ids`` for ``Kind``: one for good, since what is read of an alias is kept for good."""
+    return TypeAliasType(f"{alias.__name__}_ids", _with_ids_alone(aliased(alias)))
 
 
 def type_written(port: Port, may_be_none: Sequence[bool]) -> Type:
