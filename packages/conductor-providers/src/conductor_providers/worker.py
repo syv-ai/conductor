@@ -535,7 +535,8 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: No run has the id (``unknown_run``). With ``max_items``, also when the run didn't end
-                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling, at ``("run_id", ...)``.
+                early (``new_item_limit_not_taken``), or can't be loaded to take it, at
+                ``("run_id", ...)``, and when it is no limit a run takes (``invalid_limit``).
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -550,10 +551,9 @@ class Worker(Generic[M, X]):
                 return await self._taken(row) if state.is_running else row
             changed = None
             if max_items is not MISSING:
-                run = await self._settings.load(row, row.metadata)
-                changed = await asyncio.to_thread(
-                    lambda: Run.from_json(run.to_json(), run.graph, max_items=max_items).to_json()
-                )
+                check_limits(max_items=max_items)
+                run = await self._settings.load(row, row.metadata, max_items=max_items)
+                changed = await asyncio.to_thread(run.to_json)
             if self._hold_runs:
                 return await self._store.update(row, lease=HELD, state=state.running(), run=changed)
             return await self._claim(row, state.running(), changed=changed)
@@ -946,7 +946,7 @@ class Worker(Generic[M, X]):
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
-            changed: The run as the call changed it, as JSON (its ceiling raised); the row's ``run`` then. Left
+            changed: The run as the call changed it, as JSON (its new item limit); the row's ``run`` then. Left
                 out, the row keeps the run it has.
 
         Returns:
