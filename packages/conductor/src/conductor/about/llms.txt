@@ -1503,7 +1503,7 @@ A palette is the nodes an editor offers: `registry.describe()`, a `RegistryDescr
 **What has an id or a name is found by it.** In every description, nodes and types are a mapping by id, and inputs and outputs one by name: `registry.describe().nodes["loud"].inputs["text"]`, and `graph.describe().nodes["shout"].inputs["mark"].port`. In JSON each is an object. An entry has its `id` or `name` in it too.
 
 - The order of the keys means something: nodes come in the order they were added, or in a graph the order they run in, and a node's inputs and outputs as it declares them. JSON text keeps it, and a store may not: a Postgres `jsonb` column sorts the keys of an object. So a description isn't to be stored. Make it again from the registry or the graph's record.
-- JavaScript puts the keys of an object that are whole numbers first, in the order of the numbers: `JSON.parse` of `{"b": 1, "10": 2, "2": 3}` gives `2`, `10`, `b`. So an editor in JavaScript loses the order of nodes or ports with such names. Start each name with a letter where the order is to show.
+- JavaScript puts the keys of an object that are whole numbers first, in the order of the numbers: `{"b": 1, "10": 2, "2": 3}` is read as 2, 10 and then b. So an editor in JavaScript loses the order of nodes or ports with such names. Start each name with a letter where the order is to show.
 - `questions` of a waiting call is a list, since a host stores those. A list keeps its order anywhere.
 
 - A `NodeDescription` has the fields `id`, `version`, `versions`, `title`, `description`, `category`, `tags`, `extra`, `docs`, `deprecated`, `inputs`, `outputs`, `asks` (whether a call may wait for a person), `takes_added_inputs` and `computes_outputs`.
