@@ -15,6 +15,7 @@ The files, roughly in the order a run uses them:
   them.
 - ``scheduler.py``: calls every node that is ready, for ``run.resume_sync()`` and ``run.stream()``.
 - ``event_loop.py``: the event loop the calls of ``async def`` nodes run on.
+- ``flags.py``: wakes a run once its host has set ``cancel`` or ``hand_back``, or its event loop has closed.
 - ``call.py``: one call of a node's function.
 - ``emitted.py``: ``emit``, which hands the host a value while a node's call runs, and the scope that says where it
   goes.
