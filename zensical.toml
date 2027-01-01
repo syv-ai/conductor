@@ -15,6 +15,11 @@ nav = [
     { "Getting started" = "getting-started.md" },
     { "Work with an agent" = "work-with-an-agent.md" },
   ] },
+  { "Examples" = [
+    { "Approve invoices over HTTP" = "example-invoices.md" },
+    { "A table from documents" = "example-documents.md" },
+    { "A support agent" = "example-support-agent.md" },
+  ] },
   { "Writing nodes" = [
     { "Your first node" = "writing-nodes.md" },
     { "Inputs a person fills in" = "nodes-inputs.md" },

@@ -99,6 +99,16 @@ print(graph.run_sync({"text": "a\nb\nc"}).outputs)  # {'result': 'A!+B!+C!'}
 
 <div class="home-more" markdown>
 
+## See a whole one
+
+- **[Approve invoices over HTTP](example-invoices.md).** A web API where a manager says yes or no, a week later if need be.
+- **[A table from a pile of documents](example-documents.md).** A model reads each receipt once, four at a time.
+- **[A support agent that asks before it refunds](example-support-agent.md).** It pays the small ones, and a manager decides on the large ones.
+
+</div>
+
+<div class="home-more" markdown>
+
 ## What comes with it
 
 - **[A node can ask a person](getting-started.md#nodes-that-ask-a-person).** The run waits for the answer, for days if it has to. What is done isn't done again.

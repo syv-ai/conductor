@@ -233,7 +233,7 @@ Where did `phone` go? `Contact` doesn't have it, so it was dropped. A `Table[Con
 - A missing column is refused.
 - A column may have empty cells only if its type says `| None`, like `email`.
 - To pass on columns you don't know, use `Table` with no columns named.
-- You can also return a list of rows, such as `[{"name": "Ida", "email": None}]`.
+- You can also return a list of rows, such as `[{"name": "Ida", "email": None}]`. To keep your type checker happy, return `pl.DataFrame(rows)`.
 
 !!! note
     A column has one type. So `1` next to `2.5` becomes `1.0`, and `1` next to `"x"` is refused. Inside one cell, lists and objects can be at most 20 deep.

@@ -150,6 +150,7 @@ Add `--claude` for Claude Code. See [Work with an agent](https://github.com/syv-
 ## Learn more
 
 - [Getting started](https://github.com/syv-ai/conductor/blob/main/docs/getting-started.md): start here.
+- Three whole examples: [approve invoices over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/example-invoices.md), [a table from a pile of documents](https://github.com/syv-ai/conductor/blob/main/docs/example-documents.md), and [a support agent that asks before it refunds](https://github.com/syv-ai/conductor/blob/main/docs/example-support-agent.md).
 - [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md): types, controls, branches, questions, errors and tests.
 - [How it works](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md): how loops, branches and pauses run, on one page.
 - [A graph inside a graph](https://github.com/syv-ai/conductor/blob/main/docs/subgraphs.md): use a whole graph as one node of another.

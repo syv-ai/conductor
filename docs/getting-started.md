@@ -494,6 +494,7 @@ What is `RefusalRoute` for? A caller may send something wrong, such as a number 
 
 ## Where to go next
 
+* Three whole examples: [approve invoices over HTTP](example-invoices.md), [a table from a pile of documents](example-documents.md), and [a support agent that asks before it refunds](example-support-agent.md).
 * [Writing nodes for others](writing-nodes.md): types, controls, branches, questions, errors, versions, and one test for a whole registry.
 * [How it works](OVERVIEW.md): how loops, branches and pauses run, on one page.
 * [A graph inside a graph](subgraphs.md): use a whole graph as one node of another.
