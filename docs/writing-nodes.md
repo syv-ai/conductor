@@ -917,6 +917,8 @@ The question's `one_of` describes each model, and its `fields` what to ask for, 
 
 An input whose type is a model has `fields` the same way. The same `Param` titles a field and gives it a widget, choices or suggestions. A model in `one_of` has the title of its type, its class's name written out, and `@host_type("reject", title="Turn it down")` above the class gives it another.
 
+The `name` of a model in `one_of` tells it from the others there. It may change when another class of the same name joins the type, so store the answer, which says `decision`, and not the `name`.
+
 When each answer leads to nodes of its own, give each an output that defaults to `SKIPPED` instead. Those are [branches](#several-outputs-and-branches): the person answers one, and the graph goes that way.
 
 ### A file

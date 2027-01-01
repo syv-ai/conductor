@@ -51,7 +51,7 @@ from .json import (
     without_root,
     writable_text,
 )
-from .json_schema import JsonSchemaOfParts, part_of, with_keys, without_aliases
+from .json_schema import JsonSchemaOfParts, part_of, with_keys
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
@@ -79,6 +79,7 @@ from .pydantic_private import (
     checks_only_a_limit,
     class_without_a_schema,
     field_checks,
+    fields_of_model,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
@@ -158,10 +159,10 @@ __all__ = [
     "with_schemas_in",
     "pydantic_error_keys",
     "class_without_a_schema",
+    "fields_of_model",
     "refused_by_pydantic",
     "schema_as_read",
     "with_described_classes",
     "with_keys",
-    "without_aliases",
     "without_guessed_key",
 ]

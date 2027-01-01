@@ -293,6 +293,45 @@ def test_an_alias_is_read_as_what_it_stands_for(hint):
     assert [one.name for one in _input(hint).one_of or ()] == ["Approve", "Reject"]
 
 
+class Unless(BaseModel):
+    op: Literal["unless"]
+    of: "Rule"
+
+
+class Within(BaseModel):
+    op: Literal["within"]
+    days: int
+
+
+type Rule = Annotated[Unless | Within, Field(discriminator="op")]
+
+
+def test_describing_a_type_changes_nothing_for_a_node_declared_later():
+    """A description only reads a host's classes. Completing one would change how pydantic builds the next type.
+
+    No other test may use ``Rule``, since pydantic completes a class once.
+    """
+    assert _input(Rule).one_of
+    for hint in (Rule | None, list[Rule], Series[Rule], dict[str, Rule]):
+        written = _input(hint).json_schema["$defs"]
+        assert written.keys() == {"Rule", "Unless", "Within"}
+        assert written["Rule"]["discriminator"]["mapping"] == {
+            "unless": "#/$defs/Unless",
+            "within": "#/$defs/Within",
+        }
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [Comment, Comment | None, list[Comment], Person, Person | None, Filter, Series[Filter]],
+)
+def test_every_definition_of_a_json_schema_is_a_type_of_the_hosts(hint):
+    """Each says what a type is. One that only led to another would give a type two names."""
+    definitions = _input(hint).json_schema["$defs"]
+    assert "Fields" not in definitions
+    assert all(definition.keys() != {"$ref"} for definition in definitions.values())
+
+
 class Labels(BaseModel):
     words: Series[Literal["new", "old"]]
     lines: Series[Line] | None = None

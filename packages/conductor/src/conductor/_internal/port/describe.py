@@ -106,7 +106,8 @@ class PortDescription(ConductorModel):
             picked whole, for a field whose type leads back to the type it is in, and for a type with a field that
             couldn't be an input. ``json_schema`` says what a value is in every case.
         one_of: The members of the port's type, when it is a union of such types: a description of each, with the title
-            of its type. Its ``name`` is the one ``json_schema`` has it by in its ``$defs``, so no two are alike. A value
+            of its type. Its ``name`` is the one ``json_schema`` has it by in its ``$defs``, so no two are alike. It may
+            change when another class of the same name joins the type, so it isn't one to store. A value
             is one of them, or ``null`` where ``json_schema`` takes that. A member's own ``fields`` may be ``None``, as
             a port's may. ``None`` for any other type, as for ``fields``.
         widget: The control a person edits the port with, as JSON.
