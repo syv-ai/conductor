@@ -877,8 +877,7 @@ def switch[T](value: T, case: str,
         <pre data-lang="py">for cases in ([{"name": "invoice"}, {"name": "else"}], [{"name": "a"}, {"name": "a"}],
               [{"name": "3.5"}], [{"name": "a"}, {"name": "b", "equals": "a"}]):
     graph = Graph.compile(make_graph(control.switch,
-        constants={"control-switch.cases": cases},
-        outputs={"result": "control-switch.else"}), conductor_nodes.registry)
+        constants={"control-switch.cases": cases}), conductor_nodes.registry)
     print([(p.type, p.ctx["error"]) for p in graph.problems])</pre>
         <pre class="out">[('compute_hook_failed', 'case_name_taken')]
 [('compute_hook_failed', 'case_given_twice')]
@@ -1018,16 +1017,14 @@ not_text</pre>
       </div>
       <div class="sample">
         <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.if_,
-    edges=[("text-length.result", "control-if.value")], inputs={"holds": "control-if.then"},
-    outputs={"then": "control-if.then"}), conductor_nodes.registry)
+    edges=[("text-length.result", "control-if.value")]), conductor_nodes.registry)
 print([(f.name, f.type, f.required)
        for f in graph.describe().nodes["control-if"].outputs])</pre>
         <pre class="out">[('then', 'int', False), ('else', 'int', False)]</pre>
         <p class="cap">Wire <code>then</code> also into <code>text-uppercase.text</code>, and the graph has one <a href="problems.html">problem</a>. Below are its type, its place, and the <code>got</code> and <code>expected</code> of its <code>ctx</code>.</p>
         <pre data-lang="py">graph = Graph.compile(make_graph(text.length, control.if_, text.uppercase,
     edges=[("text-length.result", "control-if.value"),
-           ("control-if.then", "text-uppercase.text")],
-    inputs={"holds": "control-if.then"}), conductor_nodes.registry)
+           ("control-if.then", "text-uppercase.text")]), conductor_nodes.registry)
 print([(p.type, p.loc, p.ctx["got"], p.ctx["expected"]) for p in graph.problems])</pre>
         <pre class="out">[('type_mismatch', ('text-uppercase', 'text'), 'int', 'str')]</pre>
       </div>
@@ -1106,7 +1103,6 @@ print(greeted.to_dicts())</pre>
     <div class="stack">
       <p class="muted"><code>greet</code> takes one name, so it runs once per contact (<a href="series-and-tables.html#loop"><code>per_item_of</code></a>). <code>table-collect</code> runs once, with every row.</p>
       <p class="muted">Each name in <code>columns</code> becomes an input of <code>table-collect</code>, here <code>greeting</code>. Its hook <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a> adds it when the graph is compiled. <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a> then works out the table's type. Here the rows are a bare <a href="series-and-tables.html#table"><code>Table</code></a>, of columns not known in advance, so the result is a bare <code>Table</code> too. With rows typed by a <code>TypedDict</code>, the result's columns are typed.</p>
-      <p class="muted">Its output is worked out when the graph is compiled, so <a href="graph-record-and-compiling.html#make"><code>make_graph</code></a> is told the graph returns it, with <code>outputs=</code>.</p>
       <p class="small"><code>series-collect</code> is the plain way back. It gives a list of each item's value. <code>series-stack</code> stacks one table per item into one table. The tables have the same columns in the same order, or the call fails with <code>columns_differ</code>.</p>
       <p class="small">Both <code>table-collect</code> and <code>series-stack</code> keep each cell's value. A column a table can't keep, such as <code>[1, "x"]</code>, fails the call with <code>invalid_output</code>.</p>
       <p class="muted">Wire the whole table into <code>greet.name</code> instead, and <a href="graph-record-and-compiling.html#compiling">compiling</a> reports a <a href="problems.html">problem</a>.</p>

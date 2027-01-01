@@ -1,4 +1,4 @@
-"""A node's hook: a function that works out some of the node's inputs or outputs when a graph is compiled.
+"""A node's hook: a function that works out some of the node's inputs or outputs from its constants.
 
 A node has at most two hooks, given to ``@node`` as ``compute_added_inputs=`` and ``compute_outputs=``. Say a node
 takes a list of column names as a constant, and needs one input per column::
@@ -11,8 +11,8 @@ takes a list of column names as a constant, and needs one input per column::
 
 ``@node`` reads the hook's parameters once, into a ``Hook``. ``names`` names an input, so the hook gets that input's
 constant, and the input takes only a constant. A parameter annotated ``type`` gets the type arriving on the input
-of its name instead, by an edge or as a graph input. When a graph is compiled, the compiler calls ``hook.call(...)``, which gives each parameter its
-value, calls the function and checks what it returns.
+of its name instead, by an edge or as a graph input. When a graph is compiled, or written by ``make_graph``, the
+compiler calls ``hook.call(...)``. That gives each parameter its value, calls the function and checks what it returns.
 
 The rules are in the reference: ``python -m conductor.about hooks``.
 """
@@ -154,6 +154,11 @@ class Hook:
         return cls(
             name, function, frozenset(value_inputs), frozenset(types_of), types_of_added, taken
         )
+
+    @property
+    def reads_types(self) -> bool:
+        """Whether the hook gets the type arriving on any input, so what it gives may go by that type."""
+        return bool(self._types_of) or self._types_of_added
 
     def may_give(self, name: str) -> bool:
         """Whether the hook may give a port called ``name``: any but one the node declares itself."""

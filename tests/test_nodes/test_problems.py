@@ -76,27 +76,22 @@ COMPILE_FAILURES: dict[str, GraphRecord] = {
     "a case named else": make_graph(
         control.switch,
         constants={"control-switch.cases": [{"name": "invoice"}, {"name": "else"}]},
-        outputs={"a": "control-switch.invoice"},
     ),
     "a case with a name no port can have": make_graph(
         control.switch,
         constants={"control-switch.cases": [{"name": "3.5"}]},
-        outputs={"a": "control-switch.else"},
     ),
     "a case given twice": make_graph(
         control.switch,
         constants={"control-switch.cases": [{"name": "a"}, {"name": "b"}, {"name": "a"}]},
-        outputs={"a": "control-switch.a"},
     ),
     "two cases that match one text": make_graph(
         control.switch,
         constants={"control-switch.cases": [{"name": "a"}, {"name": "b", "equals": "a"}]},
-        outputs={"a": "control-switch.a"},
     ),
     "a column named twice": make_graph(
         tables.collect,
         constants={"table-collect.columns": ["t"], "table-collect.constant_columns": ["t"]},
-        outputs={"result": "table-collect.result"},
     ),
 }
 

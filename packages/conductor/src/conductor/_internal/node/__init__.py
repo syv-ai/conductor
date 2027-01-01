@@ -50,6 +50,7 @@ from .type import (
     required_inputs,
     retitled,
     shared_running_calls,
+    with_added_inputs,
     with_defaults,
 )
 from .validator import (
@@ -92,5 +93,6 @@ __all__ = [
     "retitled",
     "shared_running_calls",
     "subgraph",
+    "with_added_inputs",
     "with_defaults",
 ]
