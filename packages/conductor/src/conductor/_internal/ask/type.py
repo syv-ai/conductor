@@ -53,6 +53,9 @@ class Ask(BaseException):
             title and a description. For a node with one output, pass a list. For a node with several, pass a mapping from
             output name to list, naming only the outputs you want to limit. On a ``Series`` output, the person may
             pick several.
+        suggestions: Values to propose, beside any other value the output's type takes, as ``choices`` are given: a
+            list, or a mapping by output name. A host shows them with a box for an answer of the person's own. Each
+            is a value the person could answer with, so beside ``choices`` each is one of them.
         default: A proposed answer. It has the answer's shape: a value for a node with one output, or a mapping by
             output name for several, naming only the outputs it proposes for. On a node with several outputs, a
             question with a default may be left out of the answer. A node with one output is still answered with a
@@ -62,11 +65,13 @@ class Ask(BaseException):
     Attributes:
         prompt: The text the person reads.
         choices: The choices as given, or ``None`` when none were.
+        suggestions: The suggestions as given, or ``None`` when none were.
         default: The proposed answer as given, or ``REQUIRED`` when none was.
     """
 
     prompt: str
     choices: Sequence[object] | Mapping[str, Sequence[object]] | None
+    suggestions: Sequence[object] | Mapping[str, Sequence[object]] | None
     default: object
 
     def __init__(
@@ -74,9 +79,11 @@ class Ask(BaseException):
         prompt: str,
         *,
         choices: Sequence[object] | Mapping[str, Sequence[object]] | None = None,
+        suggestions: Sequence[object] | Mapping[str, Sequence[object]] | None = None,
         default: object = REQUIRED,
     ) -> None:
         super().__init__(prompt)
         self.prompt = prompt
         self.choices = choices
+        self.suggestions = suggestions
         self.default = default

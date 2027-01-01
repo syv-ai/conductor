@@ -228,6 +228,36 @@ def choices_invalid_changed_by_a_check(
 
 
 @DECLARATION_PROBLEMS.problem
+def suggestions_invalid(*, type: str, reason: str, errors: list[dict[str, Any]]) -> str:
+    """A ``Param``'s suggestions can't be used: one isn't a value of the type, can't be written as JSON or is given
+    twice, or there are none.
+
+    A suggestion is a value a person may pick, so it has to be one the type takes, by its limits and choices too. They
+    are read as a ``Param``'s choices are (``choices_invalid``), and ``ctx.errors`` has the same faults at the same
+    places.
+
+    To fix it, give at least one suggestion, and each once, as a value of the type that can be written as JSON. Leave
+    ``suggestions=`` out when there are none.
+
+    Args:
+        type: The type the ``Param`` is on, as for ``choices_invalid``.
+        reason: The first fault.
+        errors: Every fault, each with its ``type``, ``loc``, ``msg`` and maybe ``ctx``.
+
+    Example:
+        def set_port(port: Annotated[int, Param(suggestions=["http", "https"])]) -> int:
+            return port
+
+
+        declaration_refused(lambda: node("set-port", title="Set port", description="Hands back the port.")(set_port))
+    """
+    return (
+        f"the suggestions in {type} can't be used: {reason.rstrip('.')}. "
+        f"Give at least one suggestion, and each once, as a value of {type} that can be written as JSON."
+    )
+
+
+@DECLARATION_PROBLEMS.problem
 def choices_on_a_literal(*, type: str) -> str:
     """A ``Param`` gives choices for a ``Literal``.
 

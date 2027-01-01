@@ -367,12 +367,12 @@ class SavedRun(BaseModel):
 def question_disagreement(question: Unanswered, outputs: Iterable[str]) -> str | None:
     """Returns why a saved question isn't one an ``Ask`` of a node with these outputs gives, or ``None`` if it is.
 
-    An ``Ask`` gives choices and defaults only for the node's outputs. A saved question is a record of what a person
+    An ``Ask`` gives choices, suggestions and defaults only for the node's outputs. A saved question is a record of what a person
     was shown, so its values are kept as they were saved, and never read again by the output's type: a deploy may
     have changed the type, and the person was shown them all the same. The codec checks the rest of its shape: a
-    prompt and titles as text, choices and defaults by output name, at least one choice and none twice
+    prompt and titles as text, the three by output name, at least one choice or suggestion and none twice
     (``Choices``), values as JSON. An output the node doesn't have is what no deploy explains.
     """
-    if not {*question.choices, *question.defaults} <= set(outputs):
+    if not {*question.choices, *question.suggestions, *question.defaults} <= set(outputs):
         return "a question names an output the node does not have"
     return None

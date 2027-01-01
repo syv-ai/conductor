@@ -25,7 +25,7 @@ class PortTitles(TypedDict, total=False):
     Attributes:
         title: The port's title.
         description: The port's help text.
-        choices: The title and description of each choice, by the choice's id. A text id is its own key. Any other id
+        choices: The title and description of each choice and each suggestion, by its id. A text id is its own key. Any other id
             is keyed by its JSON text, as a JSON object writes a key: ``"1"`` for the choice ``1``, and ``"true"`` for
             ``True``.
     """
@@ -95,6 +95,9 @@ class PortDescription(ConductorModel):
         choices: The values the port takes, when it names them. They come from a ``Literal``, from
             ``Param(choices=)`` or, on a question, from the ``Ask``. Each is a ``Choice`` with every keyword a host
             gave it, and the registry's own title and description for it, where ``registry.with_titles`` gives them.
+        suggestions: Values to propose, from ``Param(suggestions=)`` or, on a question, from the ``Ask``, each a
+            ``Choice`` as in ``choices``. They limit nothing: an editor shows them beside a box for any other value
+            the type takes. ``None`` when there are none, and then left out of the JSON.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least
@@ -128,6 +131,9 @@ class PortDescription(ConductorModel):
     required: bool
     default: JsonValue | MISSING = MISSING
     choices: tuple[Choice, ...] | None = None
+    suggestions: tuple[Choice, ...] | None = Field(
+        default=None, exclude_if=lambda suggestions: suggestions is None
+    )
     widget: dict[str, object] | None = None
     constant_only: bool = False
     takes_any: bool = False

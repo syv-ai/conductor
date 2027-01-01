@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Annotated, Any, get_args, get_origin
@@ -23,6 +23,9 @@ from conductor._internal.types import (
     Choice,
     Param,
     Type,
+    as_written,
+    choice_texts,
+    declared_choices,
     read_as_output,
     retitled_choices,
     split_hint,
@@ -156,6 +159,48 @@ class Port:
         return dataclasses.replace(self, titles=merged_titles(self.titles, titles))
 
     @functools.cached_property
+    def suggestions(self) -> tuple[Choice, ...] | None:
+        """The values the port proposes (``Param(suggestions=)``), each id in its JSON form, or ``None`` for none.
+
+        They are no part of the port's type, as its title is none: they limit no value. Each is a value of the type, as
+        ``check_suggestions`` holds a node's port to. A type a graph gave a type variable may refuse some, and
+        those are left out. A bare one that is one of the type's choices is that choice, title and all.
+        """
+        fitting = [
+            each
+            for each in self.param.suggestions or ()
+            if self.takes(each.id if isinstance(each, Choice) else each, item=True)
+        ]
+        return self._read_suggestions(fitting) if fitting else None
+
+    def check_suggestions(self) -> None:
+        """Refuses a ``Param``'s suggestions that aren't each a value of the port's type, given once.
+
+        Raises:
+            NodeDeclarationError: ``suggestions_invalid``, with the fault of each by its index.
+        """
+        if self.param.suggestions is not None:
+            self._read_suggestions(self.param.suggestions)
+
+    def _read_suggestions(self, given: Sequence[object]) -> tuple[Choice, ...]:
+        return declared_choices(
+            given,
+            self.type.argument_validator,
+            self.type.to_json,
+            where=as_written(self.type.bare),
+            known=self.type.choices or (),
+            refused=declaration_problems.suggestions_invalid,
+        )
+
+    @property
+    def named_values(self) -> tuple[Choice, ...]:
+        """Every value the port has words for: its suggestions, then the choices its type names.
+
+        A value in both is there twice, and the choice's words, which come last, are the ones it goes by.
+        """
+        return (*(self.suggestions or ()), *(self.type.choices or ()))
+
+    @functools.cached_property
     def description(self) -> PortDescription:
         """The port as JSON for an editor, with the choices its own type names.
 
@@ -165,7 +210,11 @@ class Port:
         return self._described(None, "serialization" if self.is_output else "validation")
 
     def as_question(
-        self, asked: tuple[Choice, ...] | None, *, as_asked: bool = False
+        self,
+        asked: tuple[Choice, ...] | None,
+        suggested: tuple[Choice, ...] | None,
+        *,
+        as_asked: bool = False,
     ) -> PortDescription:
         """The output as the question a person answers, with its values limited to ``asked`` when an ``Ask`` limits them.
 
@@ -175,24 +224,32 @@ class Port:
         A question saved before a deploy keeps the choices it offered, and the port's type may refuse some of them
         now, as when ``-> str`` became ``-> Annotated[str, Param(max_length=3)]``. Only the choices the type takes
         now limit it, so the form a person answers offers only those, or the type's own choices when it takes none.
-        With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked``, the ones the type refuses
-        now included.
+        The suggestions are held to the same: only those the type takes now, among the choices, are proposed.
+        With ``as_asked``, for a record of what was asked, ``choices`` are all of ``asked`` and ``suggestions`` all of
+        ``suggested``, the ones the type refuses now included.
 
         Args:
             asked: The choices an ``Ask`` offers for the port, or ``None`` for the type's own.
-            as_asked: Show ``asked`` as they are, though the type refuses some of them now.
+            suggested: The values an ``Ask`` suggests for the port, or ``None`` for the port's own.
+            as_asked: Show both as they are, though the type refuses some of them now.
         """
-        question = self._described(self.taken(asked), "validation")
-        if not as_asked or asked is None:
+        question = self._described(self.taken(asked), "validation", suggested)
+        if not as_asked:
             return question
-        return question.model_copy(update={"choices": self._retitled(asked)})
+        given = {"choices": asked, "suggestions": suggested}
+        return question.model_copy(
+            update={name: self._retitled(each) for name, each in given.items() if each is not None}
+        )
 
     def _retitled(self, choices: tuple[Choice, ...]) -> tuple[Choice, ...]:
-        """Returns ``choices`` with the registry's titles in place of those the port's type gives them."""
-        return retitled_choices(choices, self.titles.get("choices", {}), self.type.choices or ())
+        """Returns ``choices`` with the registry's words in place of those the port gives them."""
+        return retitled_choices(choices, self.titles.get("choices", {}), self.named_values)
 
     def _described(
-        self, limited_to: tuple[Choice, ...] | None, mode: JsonSchemaMode
+        self,
+        limited_to: tuple[Choice, ...] | None,
+        mode: JsonSchemaMode,
+        suggested: tuple[Choice, ...] | None = None,
     ) -> PortDescription:
         """The port as JSON for an editor, with its values limited to ``limited_to`` when it is given.
 
@@ -216,12 +273,17 @@ class Port:
 
         Args:
             limited_to: Some of the values the type takes, as an ``Ask`` offers them, or ``None`` for all of them.
+            suggested: The values to suggest in place of the port's own, or ``None`` for those.
             mode: Whether the JSON schema is of a value someone gives, or of one conductor writes (``Type.json_schema``).
         """
         value_type, whole = self.type, self.whole
         if limited_to is not None:
             value_type, whole = value_type.narrowed(limited_to), whole.narrowed(limited_to)
         choices = None if value_type.choices is None else self._retitled(value_type.choices)
+        suggestions = self.taken(self.suggestions if suggested is None else suggested)
+        if suggestions is not None and limited_to is not None:
+            offered = choice_texts(limited_to)
+            suggestions = tuple(each for each in suggestions if choice_texts([each]) <= offered)
         branch = self.is_branch
         default: JsonValue | MISSING
         if self.default is not REQUIRED:
@@ -248,6 +310,7 @@ class Port:
             required=default is MISSING and not branch,
             default=default,
             choices=choices,
+            suggestions=self._retitled(suggestions) if suggestions else None,
             widget=None if widget is None else widget.model_dump(mode="json"),
             constant_only=self.param.constant_only is True,
             takes_any=self.whole.takes_any,
@@ -255,7 +318,8 @@ class Port:
         )
 
     def taken(self, asked: tuple[Choice, ...] | None) -> tuple[Choice, ...] | None:
-        """Returns the choices of ``asked`` the port's type takes now, or ``None`` when it takes none of them.
+        """Returns the choices of ``asked``, or the suggestions, the port's type takes now, or ``None`` when it takes
+        none of them.
 
         An ``Ask``'s choices fit the type when it asked. A question saved before a deploy that changed the type may
         offer some the type refuses now, and a person is offered, and may answer, only the others.
@@ -285,8 +349,8 @@ class Port:
 def _port_parts(hint: Any) -> tuple[Param, Type, Type]:
     """Splits a port's hint into its ``Param``, the type of its whole value and the type of one value.
 
-    The types keep only what limits a value: its limits, its choices and any other metadata. A title or a widget is
-    left out of them, so two ports that differ only in what a person reads get the same type.
+    The types keep only what limits a value: its limits, its choices and any other metadata. A title, a widget or a
+    suggestion is left out of them, so two ports that differ only in what a person reads get the same type.
 
     A ``Series``' type reads its own ``Annotated`` as its items' (``SeriesType``), so the port's ``Param`` is its
     item's, with what the Series sets winning.

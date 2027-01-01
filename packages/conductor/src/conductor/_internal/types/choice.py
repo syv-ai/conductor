@@ -5,7 +5,10 @@ can offer choices too. Each one is a ``Choice``, an id with a title, and a descr
 
     Annotated[str, Param(choices=[Choice("ida", "Ida B."), Choice("bo", "Bo K.", "Away until Monday")])]
 
-Two steps use them. First, the choices are checked against the type and converted to JSON (``choices_schema``,
+``Param(suggestions=...)`` and an ``Ask``'s ``suggestions`` are lists of ``Choice`` too, read by the same rules. They
+limit nothing: a person may give any other value the type takes.
+
+Two steps use choices. First, the choices are checked against the type and converted to JSON (``choices_schema``,
 which ``read_choices`` checks by). A list of choices offers at least one and none twice (``choice_list``), and a
 question a saved run keeps declares its choices as ``Choices``, held to that rule too.
 Later, each value is checked against the choices. That second step compares JSON texts: ``choice_texts`` gives
@@ -43,6 +46,7 @@ from conductor._internal.base import (
 from conductor._internal.problem import (
     ConstantMessage,
     NodeDeclarationError,
+    Problem,
     conductor_error,
     declaration_problems,
     no_json_form,
@@ -259,7 +263,9 @@ def declared_choices(
     write: Callable[[Any], JsonValue],
     *,
     where: str,
+    known: Iterable[Choice] = (),
     changed: Callable[[Choice], bool] = lambda _choice: False,
+    refused: Callable[..., Problem] = declaration_problems.choices_invalid,
 ) -> tuple[Choice, ...]:
     """Reads the choices a type declares, as ``read_choices`` does, and refuses them as a fault in the declaration.
 
@@ -273,8 +279,10 @@ def declared_choices(
         reader: The validator of the type the choices are values of.
         write: Converts a value ``reader`` gave back to JSON.
         where: Where the choices are, which the problem names: a field of a class, as ``Order.size``, or a type.
+        known: As ``choices_schema`` takes it.
         changed: Whether a check on the hint reads a choice as another value. ``Param`` reads its choices by no such
             check, so there none does.
+        refused: The problem for choices that can't be read, ``suggestions_invalid`` for a ``Param``'s suggestions.
 
     A choice is read from its JSON form, as an answer is (``read_entering_value``). So ``inf`` and ``nan`` are
     refused, a dict's key included: no one could pick them. A choice with a set in it is refused too
@@ -282,7 +290,7 @@ def declared_choices(
     schema, as its default is.
 
     Raises:
-        NodeDeclarationError: ``choices_invalid``, with the fault of each choice that doesn't read in
+        NodeDeclarationError: ``refused``, with the fault of each choice that doesn't read in
             ``ctx.errors``, or the fault of the whole list once every choice reads. When the first choice refused is
             one a check on the hint changes, it is ``choices_invalid_changed_by_a_check``.
     """
@@ -294,18 +302,18 @@ def declared_choices(
         return read_entering_value(reader, value, title="choice")
 
     try:
-        return read_choices(given, read, write)
-    except ValidationError as refused:
+        return read_choices(given, read, write, known)
+    except ValidationError as error:
         # an error of one choice has its index first in its loc; one of the whole list has none
         errors = [
             {**free, "loc": list(raw["loc"][:1])}
-            for raw, free in zip(refused.errors(), value_free_errors(refused.errors()), strict=True)
+            for raw, free in zip(error.errors(), value_free_errors(error.errors()), strict=True)
         ]
     # a check on the hint that changes a value moves a choice off itself, so the fix is the check, not the choice
     kind = (
         declaration_problems.choices_invalid_changed_by_a_check
         if errors[0]["type"] == "not_a_choice" and changed(given[errors[0]["loc"][0]])
-        else declaration_problems.choices_invalid
+        else refused
     )
     raise NodeDeclarationError(kind(type=where, reason=errors[0]["msg"], errors=errors)) from None
 

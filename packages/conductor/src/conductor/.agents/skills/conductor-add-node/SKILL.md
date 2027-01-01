@@ -91,7 +91,9 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 
 - The return type of the function that raises `Ask` says what the answer is and how to ask: `-> str` is free text, `-> bool` a yes or no, `-> Annotated[str, Param(choices=["low", "high"])]` one of those values, and a dataclass a form. Every type is in `python -m conductor.about asking-a-person`.
 - The output's `Param` says how the question looks. Fixed choices are part of the type: `Param(choices=[...])` on a plain type, each a value or a `Choice(id, title, description)` to give it a title and, if it needs one, a longer text, as `Annotated[str, Param(choices=[Choice("low", "Can wait"), Choice("high", "Today")])]`. Write each value once: never a `Literal` that repeats the choices' values.
-- `Ask(prompt, choices=..., default=...)` carries what only the run knows: choices that are data, such as a list on an input, and a proposed answer. Each has the answer's shape. On a node with several outputs, they go by output name.
+- Choices limit the answer. `suggestions=`, on `Param` or `Ask` and written the same way, proposes values beside a box for any other. Use it for an agent's options.
+- `Ask(prompt, choices=..., suggestions=..., default=...)` carries what only the run knows: choices or suggestions that are data, such as a list on an input, and a proposed answer. Each has the answer's shape. On a node with several outputs, they go by output name.
+- For a file, return a model of the host's own (`id`, `name`) with `widget=FileUpload(...)`: the host stores the file, and the answer names it. `accept` and `max_size_mb` are only for the editor, so the host checks the file. Never open a `Path` a person answered with on a server.
 - A node that needs the answer reads it through an edge. For example, `approval(invoice) -> bool` asks, and is wired into `pay(invoice, ok: bool)`. To offer the two as one palette entry, put them in a `subgraph`.
 
 ## Registries

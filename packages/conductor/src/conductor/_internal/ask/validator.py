@@ -76,21 +76,27 @@ from .type import Ask
 _PROMPT = TypeAdapter(NotBlank, config=ConfigDict(strict=True))
 
 
-class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str, JsonValue]]]):
+class AskValidator(
+    Validator[
+        Ask,
+        tuple[dict[str, tuple[Choice, ...]], dict[str, JsonValue], dict[str, tuple[Choice, ...]]],
+    ]
+):
     """A validator for the ``Ask`` a node raises.
 
     The prompt is text a person reads, so it is a ``str`` and isn't blank. The answer to an ``Ask`` fills the node's
     outputs, so the ``Ask``'s choices and default must fit them. Its choices are read by each output's type, as a
     person's answer is. Its default is read as an answer would be, by the schema ``AnswerValidator`` reads by, so it
-    must be an answer a person could give, one of the ``Ask``'s choices included. The validator also turns them
-    into the form the waiting call keeps.
+    must be an answer a person could give, one of the ``Ask``'s choices included. So must each of its suggestions, which
+    are written as the choices are. The validator also turns them into the form the waiting call keeps.
 
     One validator is built for each node. If the node doesn't say ``asks=True``, it refuses every ``Ask``.
 
     Raises (when called):
         InvalidCallError: ``ask_not_declared`` if the node doesn't say it asks. One ``invalid_ask`` with every fault
-            of the prompt, the choices and the default in ``ctx.errors``, each ``loc`` starting with ``prompt``,
-            ``choices`` or ``default``, then the output's name, then a choice's index. Its ``reason`` says which part
+            of the prompt, the choices, the suggestions and the default in ``ctx.errors``, each ``loc`` starting with
+            ``prompt``, ``choices``, ``suggestions`` or ``default``, then the output's name, then the index of a
+            choice or a suggestion. Its ``reason`` says which part
             is wrong first, without quoting the value.
     """
 
@@ -106,11 +112,20 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
 
     @functools.cached_property
     def _choices(self) -> SchemaValidator:
-        """Checks an ``Ask``'s choices, by output name. Built when the node first asks.
+        """The check of an ``Ask``'s choices (``_listed``). Built when the node first asks."""
+        return self._listed({})
+
+    def _listed(self, offered: Mapping[str, tuple[Choice, ...]]) -> SchemaValidator:
+        """Returns the check of an ``Ask``'s choices, or of its suggestions, by output name.
 
         They have the answer's shape (``answer_by_output``): a node of one output is given its list alone, a node
-        of several a mapping by output name, or a dataclass or a model of the outputs. On a ``Series`` output the
-        choices are for its items, so each id is read as one item.
+        of several a mapping by output name, or a dataclass or a model of the outputs. On a ``Series`` output they are
+        for its items, so each id is read as one item. A bare id has the words the output, or the ``Ask``'s own choice,
+        gives that value.
+
+        Args:
+            offered: The choices the ``Ask`` offers, by output name, which a suggestion is one of. Empty for the check
+                of the choices themselves.
         """
         return SchemaValidator(
             core_schema.no_info_before_validator_function(
@@ -119,9 +134,9 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
                     {
                         name: core_schema.typed_dict_field(
                             choices_schema(
-                                functools.partial(read_as_output, port.type),
+                                functools.partial(_read_pick, port, offered.get(name)),
                                 port.type.to_json,
-                                known=port.type.choices or (),
+                                known=(*port.named_values, *offered.get(name, ())),
                             ),
                             required=False,
                         )
@@ -132,16 +147,18 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
             )
         )
 
-    def __call__(self, ask: Ask) -> tuple[dict[str, tuple[Choice, ...]], dict[str, JsonValue]]:
+    def __call__(
+        self, ask: Ask
+    ) -> tuple[dict[str, tuple[Choice, ...]], dict[str, JsonValue], dict[str, tuple[Choice, ...]]]:
         """Checks ``ask`` and returns what it sets on each question.
 
         Args:
             ask: The ``Ask`` the node raised.
 
         Returns:
-            Two mappings by output name. The first holds the choices the ``Ask`` offers, each id read by the
-            output's type and kept in its JSON form. The second holds the default it proposes, in its JSON form. An
-            output the ``Ask`` sets nothing for is left out of both.
+            Three mappings by output name. The first holds the choices the ``Ask`` offers, each id read by the
+            output's type and kept in its JSON form. The second holds the default it proposes, in its JSON form, and
+            the third its suggestions, kept as the choices are. An output the ``Ask`` sets nothing for is left out.
 
         Raises:
             InvalidCallError: See the class.
@@ -150,6 +167,7 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
             raise InvalidCallError([run_problems.ask_not_declared()])
         outputs = self._outputs
         choices: dict[str, tuple[Choice, ...]] = {}
+        suggestions: dict[str, tuple[Choice, ...]] = {}
         defaults: dict[str, JsonValue] = {}
         faults: list[dict[str, Any]] = []
         try:
@@ -161,6 +179,11 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
                 choices = self._choices.validate_python(ask.choices)
             except ValidationError as error:
                 faults += _ask_faults("choices", error, outputs, items=True)
+        if ask.suggestions is not None:
+            try:
+                suggestions = self._listed(choices).validate_python(ask.suggestions)
+            except ValidationError as error:
+                faults += _ask_faults("suggestions", error, outputs, items=True)
         if ask.default is not REQUIRED:
             # A default is a ready-made answer, so it is read as an answer, against this Ask's own choices. It
             # proposes answers to some questions, so every question may be left out, and none has a default.
@@ -185,7 +208,7 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
             # each fault's loc is the argument, then the output it is for, if it is about one
             argument, *inside = faults[0]["loc"]
             for_output = f" for '{inside[0]}'" if inside and inside[0] in outputs else ""
-            wrong = "are wrong" if argument == "choices" else "is wrong"
+            wrong = "are wrong" if argument in ("choices", "suggestions") else "is wrong"
             raise InvalidCallError(
                 [
                     run_problems.invalid_ask(
@@ -194,7 +217,15 @@ class AskValidator(Validator[Ask, tuple[dict[str, tuple[Choice, ...]], dict[str,
                     )
                 ]
             )
-        return choices, defaults
+        return choices, defaults, suggestions
+
+
+def _read_pick(port: Port, offered: tuple[Choice, ...] | None, value: Any) -> Any:
+    """Reads one value a person may pick for ``port``, as an answer is read, and as one of ``offered`` if any are."""
+    pick = read_as_output(port.type, value)
+    if offered is not None:
+        check_one_of(offered, pick_texts(port.type.to_json(pick), several=False))
+    return pick
 
 
 def _ask_faults(
@@ -207,10 +238,10 @@ def _ask_faults(
     is at ``"[key]"``, ``["choices", "[key]"]``, as a key that isn't text is named wherever conductor reads a mapping.
 
     Args:
-        argument: ``"prompt"``, ``"choices"`` or ``"default"``.
+        argument: ``"prompt"``, ``"choices"``, ``"suggestions"`` or ``"default"``.
         error: What the argument's schema raised.
         outputs: The node's outputs, by name.
-        items: Whether the argument is the choices, a list per output.
+        items: Whether the argument is the choices or the suggestions, a list per output.
     """
     faults: list[dict[str, Any]] = []
     for place, at_place in _by_place(error, outputs, items=items).items():
@@ -353,7 +384,8 @@ def _answer_schemas(
         choices: The choices the ``Ask`` offered, by output name.
         defaults: The defaults the ``Ask`` proposed, by output name.
     """
-    questions = as_asked(outputs, choices, defaults)
+    # a suggestion changes nothing an answer is read by
+    questions = as_asked(outputs, choices, defaults, {})
     schemas: dict[str, TypedDictField] = {}
     for name, port in outputs.items():
         # a question saved before a deploy is answered only with the choices the output's type takes now

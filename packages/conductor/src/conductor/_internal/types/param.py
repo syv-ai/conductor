@@ -1,7 +1,8 @@
 """``Param``: what a node author adds to a type hint, inside ``Annotated``.
 
 A plain hint like ``int`` says what kind of value a port takes. ``Param`` says the rest: the title and
-description a person sees, the widget they edit it with, limits like ``ge=0``, and choices to pick from::
+description a person sees, the widget they edit it with, limits like ``ge=0``, choices to pick from, and suggestions
+that limit nothing::
 
     times: Annotated[int, Param(title="Times", ge=0)] = 1
 
@@ -113,6 +114,10 @@ SIZED = "conductor_sized"
 #: check on the same hint, and the JSON schema's ``enum`` is written from them.
 CHOICES = "conductor_choices"
 
+#: The key where a ``Param`` keeps its suggestions, as ``CHOICES`` keeps its choices. ``Type.check_declared`` reads them
+#: back too, and they are the JSON schema's ``examples``.
+SUGGESTIONS = "conductor_suggestions"
+
 
 def _limit(kinds: str) -> WrapValidator:
     """Checks a limit whose type is a union of several kinds, with one fault for a value of none of them.
@@ -151,7 +156,7 @@ class Param:
     The limits and choices apply wherever pydantic checks the type, whether on a node's port or in a host's own
     model. Pydantic's ``Field(title="Times", ge=0)`` in the hint of an input or output is read as the same ``Param``,
     and so is an annotated-types limit, like ``Ge(0)``, ``Interval(ge=0, le=8)`` or ``Len(1, 3)``. ``widget``,
-    ``constant_only`` and ``choices`` are ``Param``'s alone.
+    ``constant_only``, ``choices`` and ``suggestions`` are ``Param``'s alone.
 
     Attributes:
         title: What a person sees for the port. ``None`` if not given, and nothing is guessed from the name.
@@ -164,6 +169,9 @@ class Param:
             They are kept as given, and ``Type.choices`` checks them, so text or a set is refused there. They go on a plain type, like ``str``: a ``Literal``'s values
             are its choices already, so ``Param(choices=)`` on one is refused (``choices_on_a_literal``). A
             ``Dropdown`` shows them.
+        suggestions: Values to propose, written as ``choices`` are, beside any other value the type takes:
+            ``Annotated[str, Param(suggestions=["pg", "lite"])]`` takes ``"duckdb"`` too. Each is a value the type
+            takes, or it is refused (``suggestions_invalid``), so beside ``choices`` each is one of them.
         ge: The smallest value allowed. ``gt``, ``le`` and ``lt`` are the other bounds. Each works on a number, a
             date, a time or a duration. ``multiple_of`` is a step, on a number or a duration.
         min_length: The fewest characters, items or keys allowed, and ``max_length`` the most. Each works on text,
@@ -176,6 +184,7 @@ class Param:
     widget: Widget | None = None
     constant_only: bool | None = None
     choices: Sequence[object] | None = None
+    suggestions: Sequence[object] | None = None
     ge: _Bound | None = None
     gt: _Bound | None = None
     le: _Bound | None = None
@@ -188,11 +197,11 @@ class Param:
     pattern: Annotated[str | Pattern[str], _limit("text or a compiled re.Pattern")] | None = None
 
     def __post_init__(self) -> None:
-        """Checks every field but the choices by its annotation, strictly, and stores a list of choices as a tuple, in
-        the order given.
+        """Checks every field but the choices and the suggestions by its annotation, strictly, and stores a list of
+        either as a tuple, in the order given.
 
-        The choices are kept as given, for ``Type.choices`` to read by the type the ``Param`` is on: text or a set
-        isn't a list of choices (``choices_invalid``).
+        They are kept as given, to be read by the type the ``Param`` is on: text or a set isn't a list of choices
+        (``choices_invalid``).
 
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument``, with every fault in ``ctx.errors``: pydantic's
@@ -208,8 +217,9 @@ class Param:
                     declared_with="Param", reason=arguments_reason(faults), errors=faults
                 )
             ) from None
-        if isinstance(self.choices, list):
-            object.__setattr__(self, "choices", tuple(self.choices))
+        for name in _READ_BY_THE_TYPE:
+            if isinstance(given := getattr(self, name), list):
+                object.__setattr__(self, name, tuple(given))
 
     def __repr__(self) -> str:
         """Shows the ``Param`` as it is written, with only the fields it sets, like ``Param(ge=0)``."""
@@ -228,27 +238,28 @@ class Param:
     def _compared(self) -> tuple[Any, ...]:
         """The values two ``Param``s are compared by.
 
-        The choices are compared by their JSON text (``canonical_json``) and by the class of every part of them
+        The choices, and the suggestions, are compared by their JSON text (``canonical_json``) and by the class of every part of them
         (``value_parts``): the container, each choice and each value inside one. The class counts, so two ``Param``s
         that differ only in a ``Choice`` subclass aren't taken for one, and a host is shown the right class. It counts
         for a set too, whose JSON text is a list's: ``typing`` keeps one ``Annotated[...]`` for arguments that
         compare equal, so a set equal to a tuple would take the tuple's place, or the tuple the set's, and the set's
         refusal would be missed or given to the tuple.
         """
-        choices: Any = self.choices
-        if choices is not None:
+
+        def compared(name: str) -> Any:
+            given = getattr(self, name)
+            if name not in _READ_BY_THE_TYPE or given is None:
+                return given
             try:
-                choices = (
-                    canonical_json(plain_json(choices)),
-                    tuple(type(part) for part in value_parts(choices)),
+                return (
+                    canonical_json(plain_json(given)),
+                    tuple(type(part) for part in value_parts(given)),
                 )
-            # no JSON form: compare as given; the choices are refused later, when the type is built
+            # no JSON form: compare as given; they are refused later, by the type
             except PydanticSerializationError:
-                pass
-        return (
-            *(getattr(self, f.name) for f in dataclasses.fields(self) if f.name != "choices"),
-            choices,
-        )
+                return given
+
+        return tuple(compared(field.name) for field in dataclasses.fields(self))
 
     @functools.cached_property
     def limits(self) -> tuple[BaseMetadata | StringConstraints, ...]:
@@ -265,7 +276,7 @@ class Param:
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> CoreSchema:
-        """Returns the schema of ``source``, with these limits and choices checked.
+        """Returns the schema of ``source``, with these limits and choices checked, and the suggestions kept.
 
         Args:
             source: The type the ``Param`` is on.
@@ -279,7 +290,8 @@ class Param:
                 ``ge`` on a ``str``. ``param_limit_value_invalid`` if a limit's value doesn't fit ``source``.
                 ``choices_on_a_literal`` if ``source`` is a ``Literal``, and
                 ``choices_on_a_literal_beside_another_type`` if it is a union of one with another type.
-                ``choices_invalid`` if the choices aren't each a value of ``source``, given once.
+                ``choices_invalid`` if the choices aren't each a value of ``source``, given once, and
+                ``suggestions_invalid`` for suggestions that aren't.
         """
         limited = handler(annotated(source, *self.limits))
         names = [_KEYWORDS[type(limit)] for limit in self.limits]
@@ -289,8 +301,39 @@ class Param:
                     unknown_limits=unknown, type=as_written(source)
                 )
             )
-        if self.choices is None:
-            return limited
+        held = limited if self.choices is None else self._held_to_choices(source, limited)
+        return held if self.suggestions is None else self._with_suggestions(source, held)
+
+    def _with_suggestions(self, source: Any, held: CoreSchema) -> CoreSchema:
+        """Returns ``held``, the schema of ``source`` with the limits and choices, with the suggestions kept in it.
+
+        Each is read as a value of that type, limits and choices included, as a choice is read.
+
+        Raises:
+            NodeDeclarationError: ``suggestions_invalid`` if one of them isn't, or they aren't given once each.
+        """
+        # Type is built on Param, so it is imported here
+        from .type import Type
+
+        choices = [] if self.choices is None else [Param(choices=self.choices)]
+        value_type = Type(annotated(source, *self.limits, *choices))
+        read = declared_choices(
+            self.suggestions,
+            value_type.argument_validator,
+            value_type.to_json,
+            where=as_written(source),
+            refused=declaration_problems.suggestions_invalid,
+        )
+        # kept for Type.check_declared and __get_pydantic_json_schema__, as the choices are
+        metadata = {**held.get("metadata", {}), SUGGESTIONS: (value_type, read)}
+        return cast(CoreSchema, {**held, "metadata": metadata})
+
+    def _held_to_choices(self, source: Any, limited: CoreSchema) -> CoreSchema:
+        """Returns ``limited``, the schema of ``source`` with the limits, with each value held to the choices.
+
+        Raises:
+            NodeDeclarationError: What ``__get_pydantic_core_schema__`` raises for the choices.
+        """
         # a Literal's values are its choices already, so choices on it would write each value twice
         members = union_members(source)
         literals = [option for option in members if get_origin(option) is Literal]
@@ -304,6 +347,7 @@ class Param:
             raise NodeDeclarationError(
                 declaration_problems.choices_on_a_literal_beside_another_type()
             )
+
         # Type is built on Param, so it is imported here
         from .type import Type
 
@@ -333,27 +377,32 @@ class Param:
         # kept for Type.choices, for Type.check_declared, which reads them back by every check on the hint, and for
         # __get_pydantic_json_schema__, which pydantic calls with this schema
         metadata = {**checked.get("metadata", {}), CHOICES: (value_type, read)}
-        return {**checked, "metadata": metadata}  # type: ignore[typeddict-unknown-key]
+        return cast(CoreSchema, {**checked, "metadata": metadata})
 
     def __get_pydantic_json_schema__(
         self, schema: CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
-        """Returns the JSON schema of the limited type, with this ``title``, ``description`` and choices added.
+        """Returns the JSON schema of the limited type, with this ``title``, ``description``, choices and suggestions
+        added.
 
         The choices are the schema's ``enum``: their ids, with ``None`` when the type the ``Param`` is on takes it,
         since ``None`` is taken beside them. A choice is finite (``declared_choices``), so JSON Schema reads each as
         the run does. This matters at any depth: on a list's item, on a field of a ``TypedDict`` or of a host's own
-        model, and on a table's column, the JSON schema is where they show up.
+        model, and on a table's column, the JSON schema is where they show up. The suggestions are its ``examples``,
+        which limit nothing.
         """
         written = handler(schema)
+        metadata = schema.get("metadata", {})
         enum = None
-        if (choices := schema.get("metadata", {}).get(CHOICES)) is not None:
+        if (choices := metadata.get(CHOICES)) is not None:
             value_type, read = choices
             enum = [choice.id for choice in read]
             if value_type.optional and None not in enum:
                 enum.append(None)
+        suggestions = metadata.get(SUGGESTIONS)
         added = {
             **({} if enum is None else {"enum": enum}),
+            **({} if suggestions is None else {"examples": [each.id for each in suggestions[1]]}),
             **{
                 key: getattr(self, key)
                 for key in ("title", "description")
@@ -363,14 +412,17 @@ class Param:
         return with_keys(written, added)
 
 
-#: Checks the fields of a ``Param`` but its choices, each by the annotation ``Param`` declares it with, strictly.
+#: The fields of a ``Param`` that are values of the type it is on, so only that type can read them.
+_READ_BY_THE_TYPE = ("choices", "suggestions")
+
+#: Checks the other fields of a ``Param``, each by the annotation ``Param`` declares it with, strictly.
 _FIELDS = create_model(
     "Param",
     __config__=ConfigDict(strict=True),
     **{  # hints of several kinds: pydantic's create_model takes any hint
         name: cast(Any, (hint, ...))
         for name, hint in get_type_hints(Param, include_extras=True).items()
-        if name != "choices"
+        if name not in _READ_BY_THE_TYPE
     },
 )
 

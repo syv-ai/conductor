@@ -225,6 +225,18 @@ print(translate.describe().inputs["language"].model_dump()["choices"])
 
 `Choice("en", "English")` is the value the input gets, its `id`, and then the `title` a person reads. A third text is its `description`, for the editor to show under the title. Without titles, write `Param(choices=["da", "en"])`, or type the input `Literal["da", "en"]`, which gives the same choices and the same `enum` in its JSON schema. A `Literal` takes no `Param(choices=)`, so titled choices always go on the plain type.
 
+Choices limit an input. To propose values and still take any other, write `suggestions=` in place of `choices=`, in the same way. An editor shows them beside a text box:
+
+```python
+@registry.node("connect")
+def connect(database: Annotated[str, Param(suggestions=[Choice("pg", "Postgres"), Choice("lite", "SQLite")])]) -> str:
+    """Connects to a database."""
+    return f"connected to {database}"
+
+
+print(Graph.compile(make_graph(connect), registry).run_sync({"database": "duckdb"}).outputs)  # {'result': 'connected to duckdb'}
+```
+
 `describe()` gives each widget as the JSON the editor gets. What each widget is for, and its settings, is in `python -m conductor.about conductor-widgets`.
 
 Conductor passes a widget on to the editor without reading it. So for a control of your own, subclass `Widget`, next to the component in your frontend that draws it:
@@ -729,7 +741,7 @@ Whether a port needs a hook or a type variable is in `python -m conductor.about 
 
 Some nodes need a person to decide. `raise Ask(prompt)` stops that call of the node and asks. `asks=True` on the `@node` says the node may ask, so a host knows before any run which graphs can pause for a person. Without it, `@node` refuses a function whose own body raises `Ask`, and an `Ask` raised from a function the node calls fails the call, both with [`ask_not_declared`](problems.md#ask_not_declared).
 
-Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members, and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices that come from the run's data, and a proposed `default`.
+Your return type says what the person answers. `-> str` asks for a line of text, `-> bool` for a yes or no, `-> Annotated[str, Param(choices=["ida", "bo"])]` for one of those values, `-> Color` for one of an enum's members, and a dataclass for a form, with one question per field. The type is the node's contract, so fixed choices go on it, and `describe()` shows them before any run. `Ask` carries what only the run knows: choices or suggestions that come from the run's data, and a proposed `default`.
 
 ```python
 from conductor import Ask
@@ -759,7 +771,30 @@ run = Graph.compile(make_graph(pick), registry).run_sync({"ticket": "T-1", "team
 print(run.waiting[0].questions[0].json_schema)  # {'enum': ['ida', 'al'], 'type': 'string'}
 ```
 
-A form works the same way, with `Param(choices=)` on a field. Since a form has several questions, an `Ask`'s `choices` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:
+With `suggestions=` in place of `choices=`, the person picks one or writes an answer of their own. That is how an agent asks: it has a few ideas, and the person may have a better one:
+
+```python
+class Option(BaseModel):
+    label: str
+    why: str
+
+
+@registry.node("ask_person", asks=True)
+def ask_person(question: str, options: list[Option]) -> str:
+    """Asks a person an agent's question, with the agent's ideas for an answer."""
+    raise Ask(question, suggestions=[Choice(option.label, option.label, option.why) for option in options])
+
+
+run = Graph.compile(make_graph(ask_person), registry).run_sync(
+    {"question": "Which database?", "options": [{"label": "Postgres", "why": "One server, SQL"}]}
+)
+print(run.waiting[0].questions[0].suggestions)  # (Choice(id='Postgres', title='Postgres', description='One server, SQL'),)
+print(run.with_answers(run.waiting[0], "DuckDB").resume_sync().outputs)  # {'result': 'DuckDB'}
+```
+
+Return `Series[str]` in place of `str`, and the person may give several. A suggestion is a value the type takes, as a choice is, and an empty list is refused, so write `suggestions=ideas or None` where there may be none.
+
+A form works the same way, with `Param(choices=)` or `Param(suggestions=)` on a field. Since a form has several questions, an `Ask`'s `choices`, `suggestions` and `default` are given by output name, for only the outputs they are for. A waiting run can be saved as JSON and answered much later, in another process:
 
 ```python
 from conductor import Choice, Run
@@ -806,9 +841,70 @@ except InvalidCallError as refused:
     # The call asks no question 'colour'. Use the name of a question it asks, or remove 'colour' from the answer.
 ```
 
-An `Ask` whose prompt isn't text, or whose choices or default don't fit, fails the node the same way, with one [`invalid_ask`](problems.md#invalid_ask) that lists every fault.
+An `Ask` whose prompt isn't text, or whose choices, suggestions or default don't fit, fails the node the same way, with one [`invalid_ask`](problems.md#invalid_ask) that lists every fault.
 
 `Ask` is a `BaseException`, not an `Exception`, so an `except Exception` in your node doesn't catch it by mistake. What each return type asks, and the rules for answers, are in `python -m conductor.about asking-a-person`.
+
+### A follow-up
+
+To ask for a reason only when the answer is no, give each answer an output of its own that defaults to `SKIPPED`. Those are [branches](#several-outputs-and-branches), so the person answers one of them, and the graph goes that way:
+
+```python
+@dataclass
+class Decision:
+    approve: Annotated[Literal[True], Param(title="Approve")] = SKIPPED
+    reject: Annotated[str, Param(title="Why not?", widget=Textarea())] = SKIPPED
+
+
+@registry.node("decide", asks=True)
+def decide(proposal: str) -> Decision:
+    """Asks a person to approve a proposal, or to say why not."""
+    raise Ask(f"Approve {proposal}?")
+
+
+run = Graph.compile(make_graph(decide), registry).run_sync({"proposal": "the new server"})
+for question in run.waiting[0].questions:
+    print(question.name, question.title, question.required)
+# approve Approve False
+# reject Why not? False
+
+print(run.with_answers(run.waiting[0], {"reject": "Too dear"}).resume_sync().outputs)  # {'approve': None, 'reject': 'Too dear'}
+```
+
+A question that has no `default` and isn't `required` is a branch, so an editor can draw the two as a pick. An answer of `{}` is taken too, and skips both. For more than one follow-up question, let a second node ask them, wired to the branch.
+
+### A file
+
+A person's file is stored by the host, and the answer names it. Return a model of your own for what the host knows of a file, and put a `FileUpload` on it:
+
+```python
+from conductor.widgets import FileUpload
+
+
+class Upload(BaseModel):
+    id: str
+    name: str
+    media_type: str
+
+
+@registry.node("contract", asks=True)
+def contract(case: str) -> Annotated[Upload, Param(title="Contract", widget=FileUpload(accept=(".pdf",), max_size_mb=20))]:
+    """Asks a person for the contract of a case."""
+    raise Ask(f"Upload the contract for {case}")
+
+
+run = Graph.compile(make_graph(contract), registry).run_sync({"case": "C-7"})
+print(run.waiting[0].questions[0].widget)  # {'type': 'file-upload', 'accept': ['.pdf'], 'max_size_mb': 20.0}
+
+answer = {"id": "f-81", "name": "contract.pdf", "media_type": "application/pdf"}
+print(run.with_answers(run.waiting[0], answer).resume_sync().outputs)  # {'result': Upload(id='f-81', name='contract.pdf', media_type='application/pdf')}
+```
+
+The editor uploads the file to an address of the host's, gets the id back, and answers with it. A node after this one reads the file by its id, as with a client on the [context](#what-the-host-gives-the-run). For several files, return `Series[Annotated[Upload, ...]]`.
+
+- **`accept` and `max_size_mb` are only for the editor.** Conductor passes them on and never looks at the file. So check its kind and size where it is uploaded.
+- **A `Path` as an answer is any text a person sends.** A node that opens it can be made to read any file on the server. Use one only in a program that runs on the person's own machine.
+- `bytes` takes a small file as base64, which makes the saved run a third larger than the file.
 
 ### Using the answer in another node
 
