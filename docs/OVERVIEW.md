@@ -23,7 +23,7 @@ So nothing is declared twice.
 - finds each node's function, at the version the record names;
 - compiles each [subgraph](subgraphs.md) once, on its own;
 - checks every edge and every constant;
-- gives a node written for any type (a type variable) the type that arrives on its edge;
+- gives a node written for any type (a type variable) the type that arrives, on an edge or as a graph input;
 - calls the hooks that work out a node's inputs and outputs.
 
 Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([problem codes](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
