@@ -133,9 +133,9 @@ def test_true_at_each_place_in_a_schema_is_refused_for_an_int(shape: str) -> Non
     """The walk that adds conductor's rules reaches the same places, so ``True`` there is refused for an ``int``."""
     hint, value = SHAPES[shape]
     graph = _taking(hint(int))
-    assert graph.run({"value": value(1)}).outputs["result"] == value(1)
+    assert graph.run_sync({"value": value(1)}).outputs["result"] == value(1)
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"value": value(True)})
+        graph.run_sync({"value": value(True)})
     (problem,) = refused.value.problems
     assert "bool_is_not_a_number" in [error["type"] for error in problem.ctx["errors"]]
 
@@ -150,7 +150,7 @@ def test_a_model_at_each_place_in_a_schema_is_saved_and_read_back(shape: str) ->
         return returned
 
     graph = _graph(make, **{"return": hint(Reading)})
-    run = graph.run({})
+    run = graph.run_sync({})
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs == {"result": returned}
 
 

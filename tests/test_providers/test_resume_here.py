@@ -10,7 +10,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from functools import partial
 from typing import Any
 
@@ -139,7 +139,7 @@ async def test_the_runs_id_is_set_in_its_calls_and_not_left_in_the_tests_task() 
     worker: Worker[Any, Any] = Worker(
         store,
         nodes_for=lambda metadata: registry,
-        context=lambda run_id, metadata, stop: seen.append(current_run_id()),
+        context=lambda run_id, metadata, stop: nullcontext(seen.append(current_run_id())),
     )
     await store.create(worker.writes.create(graph, inputs, {"user": "anna"}, run_id="run"))
 

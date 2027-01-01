@@ -4,7 +4,7 @@ This page explains how a graph runs, so you can look at a drawn graph and tell w
 
 ## A node's signature is its interface
 
-You write a node as a plain function with type hints. When `@node` decorates it, conductor reads the signature once. Each parameter becomes an input, and the return type becomes the outputs.
+You write a node as a function with type hints, a `def` or an `async def`. When `@node` decorates it, conductor reads the signature once. Each parameter becomes an input, and the return type becomes the outputs.
 
 Three things use what was read:
 
@@ -14,7 +14,7 @@ Three things use what was read:
 
 So nothing is declared twice.
 
-`@node` also checks the signature. An `async def`, a parameter without a type, or a limit that doesn't fit its type fails right away, at import, with a `NodeDeclarationError`.
+`@node` also checks the signature. A parameter without a type, or a limit that doesn't fit its type fails right away, at import, with a `NodeDeclarationError`.
 
 ## Compile, then run
 
@@ -28,7 +28,7 @@ So nothing is declared twice.
 
 Compiling never raises for a broken graph. Everything wrong goes in `graph.problems` ([every problem](problems.md)), and a graph with problems doesn't run whole. A node that is ready [still runs](#running-again). `graph.describe()` says how often each node will run. Its `nodes` come in the order they run.
 
-`graph.run(inputs)` starts a run. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
+`graph.run_sync(inputs)` starts a run, and so does `await graph.run(inputs)` in code that runs on an event loop. You pass the graph's inputs as one mapping, by the names its record gives them. Conductor then calls every node that is ready, until the run is complete, waits for a person, fails or is stopped. You get back a `Run`, and its `status` says how it stopped:
 
 | `status` | What it means |
 |---|---|
@@ -42,7 +42,7 @@ Compiling never raises for a broken graph. Everything wrong goes in `graph.probl
 | `ready` | There's a call left to make, as before the first call or once the last question is answered. |
 | `running` | Only in a checkpoint taken while nodes were still being called, or in a run handed on to another process. |
 
-`run.resume()` carries on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. Each event says when it happened, as `event.at`, and a `node_complete` how long the node's calls took, as `event.seconds`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
+`run.resume_sync()` and `await run.resume()` carry on the same way. `run.stream()` does the same, and also yields an event each time a node starts, finishes or fails, and for each value a node hands to `emit`. Write it as `async for event in run.stream():`. A `break` then stops the run's calls, where a stream kept in a variable goes on until you `await` its `aclose()`. Each event says when it happened, as `event.at`, and a `node_complete` how long the node's calls took, as `event.seconds`. `run.to_json()` is the whole run, so the next `resume()` can happen in another process. `cancel=` on any of them ends the run for good, and `run.stream(hand_back=)` stops it to go on later.
 
 A run's limits are `max_items=`, `timeout=` and, for `run.stream()`, `checkpoint_every=`, the fewest seconds from when you have saved one copy of the run to when you are handed the next. A copy comes once a call has finished since the last one and those seconds have passed since you asked for the event after it. Choose them as the seconds of finished calls you can afford to make again after a crash. `checkpoint_every=0` hands one over after every outcome recorded, but never while the last one is still waiting for you to take it. A value a run can't take is refused before anything runs. If you keep limits in settings of your own, `check_limits(max_items=..., timeout=..., checkpoint_every=...)` checks them the same way at startup, with no run. How each status is worked out, and when it changes, is in `python -m conductor.about running`.
 
@@ -110,8 +110,8 @@ def texts_of(type_: str) -> Graph:
     return Graph.compile(record, registry)
 
 
-print(texts_of("Page").run({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
-print(texts_of("Series[Page]").run({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
+print(texts_of("Page").run_sync({"pages": {"text": "a"}}).outputs)  # {'texts': 'a'}
+print(texts_of("Series[Page]").run_sync({"pages": [{"text": "a"}, {"text": "b"}]}).outputs)  # {'texts': ['a', 'b']}
 print(texts_of("Series[Pgae]").problems[0].type)  # unknown_type
 ```
 
@@ -144,19 +144,19 @@ A node with branches returns `SKIPPED` for the ones it doesn't take. Nodes wired
 
 A node switched off in the record (`"off": true`) is skipped the same way, on every call. It still compiles, so its problems still show, though its inputs need no value. It is never called, and the nodes wired only to it are skipped, and are shown as ones that may be skipped. The graph inputs only it takes, and its own outputs, drop out of the graph's inputs and outputs.
 
-A node raises `Ask` when a person has to answer. That call waits, and so does every call after it. The rest of the graph runs on, and the run ends `waiting`. `run.with_answers(...)` gives the answers, and each one is checked before anything runs. Then `run.resume()` carries on. No call that finished is made again. A person who won't answer is declined with `run.with_decline(waiting, reason=...)`: the run ends `declined`, for good. What ran before keeps its results, and nothing more is called. A decline is not an answer. To reject one item and let the run go on, answer it.
+A node raises `Ask` when a person has to answer. That call waits, and so does every call after it. The rest of the graph runs on, and the run ends `waiting`. `run.with_answers(...)` gives the answers, and each one is checked before anything runs. Then `run.resume_sync()` carries on. No call that finished is made again. A person who won't answer is declined with `run.with_decline(waiting, reason=...)`: the run ends `declined`, for good. What ran before keeps its results, and nothing more is called. A decline is not an answer. To reject one item and let the run go on, answer it.
 
 ## Running again
 
-`run.again(changed)` starts a new run with some inputs changed, and reuses what it can from the previous run. When a call would get exactly the same arguments as a call of the same node last time, conductor reuses that result, or that person's answer, and doesn't call the node. So if you add one line to a CSV of 5,000, a node that runs per line is called only for the new one.
+`run.again_sync(changed)` starts a new run with some inputs changed, and reuses what it can from the previous run. When a call would get exactly the same arguments as a call of the same node last time, conductor reuses that result, or that person's answer, and doesn't call the node. So if you add one line to a CSV of 5,000, a node that runs per line is called only for the new one.
 
 Reuse reaches one run back. If you change a setting from A to B and then back to A, the last run calls the node again: once the node is done in the run with B, that run drops what it didn't use. To use a run further back, give that one as `previous=`.
 
-A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again(forget=["fetch"])`. A node [inside a subgraph](subgraphs.md#finding-what-happened-inside) is named by its path: `forget=["round/notes"]`.
+A node whose result depends on the outside world rather than its arguments opts out with `Policy(reuse_when_inputs_match=False)`. To call a node again though nothing changed, forget it: `run.again_sync(forget=["fetch"])`. A node [inside a subgraph](subgraphs.md#finding-what-happened-inside) is named by its path: `forget=["round/notes"]`.
 
-`run.again(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume()` makes them. `resume`, `stream`, `graph.run`, `graph.stream` and `with_inputs` take `up_to=` too.
+`run.again_sync(changed, up_to=["answer"])` runs one node, as an editor does when a person presses it. It calls `answer` and the nodes it needs, and never another, whatever its policy. A node outside keeps the outcomes that still hold. The run is `ready` if calls are left, and `run.resume_sync()` makes them. `resume`, `stream`, `graph.run`, `graph.stream` and `with_inputs` take `up_to=` too.
 
-The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).resume(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
+The rest of the graph may be unfinished. `up_to=["answer"]` asks only that `answer` and the nodes it needs have no problems, and that the inputs they take have a value. If you make the run first, say it at both places: `graph.with_inputs(inputs, up_to=["answer"]).resume_sync(up_to=["answer"])`. A node that breaks in an edit isn't paid for again either. What it gave is kept with the run, through `to_json` too, and is reused once the node is mended.
 
 `graph.inputs_up_to(["answer"])` gives the inputs such a run takes, described as in `graph.inputs`. An editor shows these fields for the node a person is about to run, and gives no other:
 
@@ -205,11 +205,11 @@ for name, field in drawn.inputs_up_to(["answer"]).items():
     print(name, field.type, "required" if field.required else field.default)
 # url str required
 # question str What is it about?
-pressed = drawn.run({"url": "example.com"}, up_to=["answer"])
+pressed = drawn.run_sync({"url": "example.com"}, up_to=["answer"])
 print(pressed.results["answer"])  # {'result': 'What is it about? See the page at example.com.'}
 ```
 
-This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
+This works after you edit the graph too. `edited_graph.with_inputs(old_run.inputs, previous=old_run).resume_sync()` reuses the old run for every node the edit left alone: the same id, version, code, inputs and outputs, inside the same loops. So changing the prompt of the last node calls only that node. `old_run.inputs` leaves out each input whose value is the old graph's default, so an input the caller left out gets the edited graph's default.
 
 ### Whether an edit changed what a graph does
 
@@ -250,7 +250,7 @@ Every failure is a `Problem`, with a `type`, a `loc`, a `msg` and a `ctx`. A hos
 - A call conductor can't act on, such as a wrong answer, raises `InvalidCallError` with every problem listed. It is also pydantic's `ValidationError`, so a web host that answers those with a 422 answers it so too.
 - What a run can't give is a `RunError`. Reading `run.outputs` of a run that isn't complete raises it, with the run's `cause` as its problem, and so does writing a run as JSON when a node left a value in it that JSON can't write. A run that failed in the same process raises it from the node's own traceback, so you see where the node failed. It isn't a `ValidationError`: a bug in a node is a 500, not a caller's fault.
 
-Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running on threads finish and are kept, so resuming doesn't make them again.
+Retries are set on the node's `Policy` ([writing nodes](writing-nodes.md#when-something-fails)). Once a call fails, no new call starts. The calls already running finish and are kept, so resuming doesn't make them again.
 
 ## In your own words
 
@@ -291,7 +291,7 @@ def start(inputs: dict[str, object], language: str) -> list[str]:
     graph = Graph.compile(record, REGISTRIES[language])
     titles: dict[tuple[str | int, ...], str | None] = {("inputs", name): port.title for name, port in graph.inputs.items()}
     try:
-        graph.run(inputs)
+        graph.run_sync(inputs)
     except InvalidCallError as refused:
         return [WORDS[language].words(problem, name=titles.get(problem.loc)) for problem in refused.problems]
     return []
@@ -358,9 +358,9 @@ def open_document(ctx: Context[Reader], document: Document) -> str:
 
 opening = Graph.compile(make_graph(open_document, constants={"open.document": {"id": "pay"}}), reading)
 ida, bo = Reader(frozenset({"pay"})), Reader(frozenset())
-run = opening.run(context=ida)
+run = opening.run_sync(context=ida)
 print(run.outputs)  # {'result': 'What everyone is paid'}
-refused = run.again(context=bo)
+refused = run.again_sync(context=bo)
 print(refused.status, refused.cause)  # failed type='may_not_read' loc=('open',) msg='You may not read this document.'
 ```
 

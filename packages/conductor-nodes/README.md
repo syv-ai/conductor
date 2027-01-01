@@ -18,7 +18,7 @@ registry = NodeRegistry()
 registry.add_subregistry(conductor_nodes.text.registry)
 
 graph = Graph.compile(make_graph(conductor_nodes.text.split, conductor_nodes.text.uppercase), registry)
-print(graph.run({"text": "a\nb"}).outputs)  # {'result': ['A', 'B']}
+print(graph.run_sync({"text": "a\nb"}).outputs)  # {'result': ['A', 'B']}
 ```
 
 Each module is one category, so filtering by category gives the same nodes: `conductor_nodes.registry.filter(lambda d: d.category == "math")`.
@@ -139,7 +139,7 @@ contacts = Graph.compile(
     ),
     registry,
 )
-greeted = contacts.run({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
+greeted = contacts.run_sync({"csv": "name\nIda\nBo\n"}).outputs["contacts"]
 assert isinstance(greeted, pl.DataFrame)
 print(greeted.to_dicts())  # [{'name': 'Ida', 'greeting': 'Hello Ida'}, {'name': 'Bo', 'greeting': 'Hello Bo'}]
 ```
@@ -239,9 +239,9 @@ sized = Graph.compile(
     ),
     conductor_nodes.registry,
 )
-print(sized.run({"value": 250}).outputs)  # {'large': 250.0, 'medium': None, 'small': None}
-print(sized.run({"value": 50}).outputs)  # {'large': None, 'medium': 50.0, 'small': None}
-print(sized.run({"value": 5}).outputs)  # {'large': None, 'medium': None, 'small': 5.0}
+print(sized.run_sync({"value": 250}).outputs)  # {'large': 250.0, 'medium': None, 'small': None}
+print(sized.run_sync({"value": 50}).outputs)  # {'large': None, 'medium': 50.0, 'small': None}
+print(sized.run_sync({"value": 5}).outputs)  # {'large': None, 'medium': None, 'small': 5.0}
 ```
 
 `control-if` takes the first case that is yes, so `medium` would do with `from-10` alone.
@@ -280,8 +280,8 @@ labelled = Graph.compile(
     ),
     conductor_nodes.registry,
 )
-print(labelled.run({"text": "Hello", "value": "Hello"}).outputs)  # {'result': 'HELLO: long'}
-print(labelled.run({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
+print(labelled.run_sync({"text": "Hello", "value": "Hello"}).outputs)  # {'result': 'HELLO: long'}
+print(labelled.run_sync({"text": "Hi", "value": "Hi"}).outputs)  # {'result': 'hi: short'}
 ```
 
 The outputs take the type of whatever is wired to `value`:
@@ -302,7 +302,7 @@ print([field.type for field in graph.describe().nodes["control-if"].outputs])  #
 
 - The regular-expression nodes use the `regex` package, and every search has a timeout. The `regex` package finishes many patterns that would make Python's `re` hang, and one that still runs too long fails the node with `pattern_timeout`.
 - `math-round` rounds a half away from zero, the way people do: 2.5 becomes 3, and 0.125 becomes 0.13 at two decimals.
-- Every node is marked `Policy(costs_nothing=True)`. So `run.estimate()` calls them, and a host can count the calls after a `series-split` before it calls anything that costs.
+- Every node is marked `Policy(costs_nothing=True)`. So `run.estimate_sync()` calls them, and a host can count the calls after a `series-split` before it calls anything that costs.
 - `json-parse` and `json-stringify` refuse a number that isn't finite, and a whole number of more than 4,300 digits, which Python neither reads nor writes. `json-parse` refuses `NaN`, `Infinity` and `-Infinity`, which aren't JSON, and a number too large to read, such as `1e999`, with `number_unreadable`. `json-stringify` refuses a value holding `inf` or `nan`, such as a `math-multiply` result too large for a float, or such a whole number, with `number_unwritable`.
 - When a node can't do its job, it fails with a problem whose `type` you can act on, such as `division_by_zero`, `not_json`, `invalid_pattern` or `not_text`.
 
@@ -316,7 +316,7 @@ from conductor import PROBLEMS, ProblemCatalogue
 danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
     {"division_by_zero": "Man kan ikke dele med 0."}
 )
-failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run({"a": 1.0, "b": 0.0})
+failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run_sync({"a": 1.0, "b": 0.0})
 if failed.cause is not None:
     print(danish.words(failed.cause))  # Man kan ikke dele med 0.
 ```

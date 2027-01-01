@@ -395,17 +395,19 @@ class RunState(BaseModel):
         """
         return self._stopped(run, run.to_json(), None, None)
 
-    def failed(self, cause: Problem, run: Run[Any] | None) -> Stopped:
-        """This state once a resume call raised, or conductor refused it, so it returned no run.
+    def failed(self, cause: Problem, run: Run[Any] | None, saved: str | None) -> Stopped:
+        """This state once a resume call raised, or conductor refused it.
 
-        The run as the row has it, its last checkpoint, is given what was queued meanwhile, as ``_stopped`` says.
+        The run is the last one the call has: its last checkpoint, which the row has, or the run as it ended, when the
+        host's context raised as it closed. It is given what was queued meanwhile, as ``_stopped`` says.
         When the row's run can't be loaded, there is no run to give the queue to, so each queued reply is refused
         with ``cause``, in ``refused`` by its waiting id. A cancel asked ends the run ``cancelled`` even so: the host's
         code may raise every time, and a run kept for another try would never end.
 
         Args:
             cause: Why the resume call failed.
-            run: The run as the row has it, or ``None`` when it couldn't be loaded.
+            run: The last run the call has, or ``None`` when the row's couldn't be loaded.
+            saved: ``run`` as JSON when the row doesn't have it yet; ``None`` when it does.
 
         Returns:
             What the row takes: ``run`` is ``None`` to keep the row's.
@@ -414,7 +416,7 @@ class RunState(BaseModel):
             refused = {**self.refused, **{reply.waiting_id: [cause] for reply in self.queued}}
             unloaded = self.model_copy(update={"queued": [], "refused": refused})
             return unloaded._stopped(None, None, cause, None)
-        return self._stopped(run, None, cause, None)
+        return self._stopped(run, saved, cause, None)
 
     def _stopped(
         self,

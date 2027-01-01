@@ -15,7 +15,8 @@ GUIDE = Path(__file__).parents[2] / "docs" / "upgrading-to-5.0.md"
 @pytest.fixture(scope="module")
 def for_5_0() -> Callable[[dict[str, Any]], dict[str, Any]]:
     """The function, as a reader pastes it."""
-    (block,) = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.S)
+    blocks = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.S)
+    (block,) = [block for block in blocks if "def for_5_0(" in block]
     page: dict[str, Any] = {}
     exec(compile(block, str(GUIDE), "exec"), page)
     rewrite: Callable[[dict[str, Any]], dict[str, Any]] = page["for_5_0"]
@@ -81,13 +82,13 @@ def test_a_graph_of_4_7_gives_the_outputs_it_gave(for_5_0):
     graph = Graph.compile(for_5_0(record), conductor_nodes.registry)
 
     assert graph.problems == []
-    assert graph.run({"n": 5, "text": "Hi"}).outputs == {
+    assert graph.run_sync({"n": 5, "text": "Hi"}).outputs == {
         "upper": "HI",
         "lower": None,
         "joined": "a, b",
         "label": "High",
     }
-    assert graph.run({"n": 1, "text": "Hi"}).outputs == {
+    assert graph.run_sync({"n": 1, "text": "Hi"}).outputs == {
         "upper": None,
         "lower": "hi",
         "joined": "a, b",
@@ -99,8 +100,8 @@ def test_a_switch_of_4_7_sends_what_no_case_takes_to_else(for_5_0):
     graph = Graph.compile(for_5_0(_switch(["invoice"])), conductor_nodes.registry)
 
     assert graph.problems == []
-    assert graph.run({"kind": "letter"}).outputs == {"rest": "x"}
-    assert graph.run({"kind": "invoice"}).outputs == {"rest": None}
+    assert graph.run_sync({"kind": "letter"}).outputs == {"rest": "x"}
+    assert graph.run_sync({"kind": "invoice"}).outputs == {"rest": None}
 
 
 def test_a_case_called_else_gets_another_name_and_still_takes_the_text_else(for_5_0):
@@ -116,7 +117,7 @@ def test_a_case_called_else_gets_another_name_and_still_takes_the_text_else(for_
     graph = Graph.compile(for_5_0(record), conductor_nodes.registry)
 
     def given(kind: str) -> dict[str, Any]:
-        outputs = graph.run({"kind": kind}).outputs
+        outputs = graph.run_sync({"kind": kind}).outputs
         return {name: value for name, value in outputs.items() if value is not None}
 
     assert graph.problems == []

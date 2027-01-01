@@ -556,14 +556,14 @@ class ConductorError(Exception):
 class NodeDeclarationError(ConductorError, TypeError):
     """A node or a type was declared wrong. It is raised as soon as the module that declares it is imported.
 
-    Here ``fetch`` is an ``async def``, which a node can't be::
+    Here the parameter of ``fetch`` has no type::
 
         @node("fetch", title="Fetch", description="Fetches a page.")
-        async def fetch(url: str) -> str: ...
-        # NodeDeclarationError: fetch (version 1): a node is a plain def, not an async def. For slow calls, ...
+        def fetch(url) -> str: ...
+        # NodeDeclarationError: fetch (version 1).url: the input has no type hint. ...
 
     ``@node``, ``subgraph``, ``Param``, ``@host_type`` and ``NodeRegistry`` raise it. Only the node's developer can
-    fix it, in code, so it is an exception rather than one of a graph's problems. Its type, like ``async_run``, is
+    fix it, in code, so it is an exception rather than one of a graph's problems. Its type, like ``input_without_type``, is
     ``error.problems[0].type``, and it stays the same between versions.
 
     The problem's ``loc`` says where the fault is, as a graph problem's does: ``("fetch",)`` for the node, and
@@ -577,7 +577,7 @@ class NodeDeclarationError(ConductorError, TypeError):
     function; the traceback's decorator line shows it.
 
     Attributes:
-        problems: One problem, whose ``type`` is like ``async_run`` above. Every type is in
+        problems: One problem, whose ``type`` is like ``input_without_type`` above. Every type is in
             ``DECLARATION_PROBLEMS``, but for ``ask_not_declared``, which a run can stop on too, so it is in
             ``PROBLEMS``. ``python -m conductor.about problems`` has each with an example.
     """

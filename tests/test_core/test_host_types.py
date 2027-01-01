@@ -145,9 +145,9 @@ def test_a_subclass_of_a_builtin_needs_no_schema_of_its_own_and_its_own_check_ru
     registry = registry_of(short)
     graph = Graph.compile(make_graph(short), registry)
 
-    assert type(graph.run({"text": "hello"}).outputs["result"]) is Text
+    assert type(graph.run_sync({"text": "hello"}).outputs["result"]) is Text
     with pytest.raises(Exception) as refused:
-        graph.run({"text": "x" * 21})
+        graph.run_sync({"text": "x" * 21})
     assert refused.value.problems[0].type == "invalid_input"
 
 
@@ -374,7 +374,7 @@ def test_a_value_of_an_undeclared_class_travels_and_a_saved_run_reads_it_back() 
         "outputs": {"pair": {"node": "deliver", "output": "result"}},
     }
     graph = Graph.compile(record, registry)
-    run = graph.run({"person": {"name": "Ida"}, "to": [{"city": "Aarhus"}], "size": "s"})
+    run = graph.run_sync({"person": {"name": "Ida"}, "to": [{"city": "Aarhus"}], "size": "s"})
 
     assert graph.problems == []
     assert run.outputs == {"pair": Pair(one=Person(name="Ida"), other=Person(name="Aarhus s"))}
@@ -393,7 +393,7 @@ def test_a_subclass_lands_on_its_parent_and_a_parents_declaration_isnt_inherited
     graph = Graph.compile(make_graph(earn, spend), registry_of(earn, spend))
 
     assert (earn.describe().outputs[0].type, spend.describe().inputs[0].type) == ("Rich", "money")
-    assert graph.run({"amount": 2.5}).outputs == {"result": 2.5}
+    assert graph.run_sync({"amount": 2.5}).outputs == {"result": 2.5}
 
 
 def test_two_classes_of_one_name_in_a_registry_are_refused_and_told_to_take_an_id() -> None:
@@ -547,7 +547,7 @@ def test_pydantics_own_types_and_the_standard_librarys_need_no_declaration(
     definition = node("passes", title="Passes", description="For a test.")(passes)
     registry = registry_of(definition)
     graph = Graph.compile(make_graph(definition), registry)
-    run = graph.run({"value": given})
+    run = graph.run_sync({"value": given})
 
     assert definition.describe().inputs[0].type == type_id
     assert run.status == "complete"
@@ -590,8 +590,8 @@ def test_a_marker_class_is_read_as_the_class_of_its_values_with_its_check() -> N
     assert aware.describe().inputs[0].type == "datetime"
     assert [port.type for port in described] == ["IPv4Address | IPv6Address", "date"]
     assert graph.problems == []
-    assert graph.run({"naive": False}).outputs == {"result": "2026-01-02T03:04:00+00:00"}
-    assert graph.run({"naive": True}).cause.type == "invalid_edge_value"
+    assert graph.run_sync({"naive": False}).outputs == {"result": "2026-01-02T03:04:00+00:00"}
+    assert graph.run_sync({"naive": True}).cause.type == "invalid_edge_value"
 
 
 def test_a_value_of_pydantics_own_class_built_by_hand_is_still_checked() -> None:
@@ -602,7 +602,7 @@ def test_a_value_of_pydantics_own_class_built_by_hand_is_still_checked() -> None
         return ByteSize(-5)
 
     registry = registry_of(size)
-    run = Graph.compile(make_graph(size), registry).run()
+    run = Graph.compile(make_graph(size), registry).run_sync()
 
     assert (run.status, run.cause.type) == ("failed", "invalid_output")
 
@@ -699,7 +699,7 @@ def test_a_node_that_changes_a_constant_or_a_default_changes_no_later_run(cls: A
     )
 
     for _ in range(2):
-        assert graph.run().outputs == {"text": "[1, 2] [1, 2] [1, 2]"}
+        assert graph.run_sync().outputs == {"text": "[1, 2] [1, 2] [1, 2]"}
 
 
 @pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
@@ -712,8 +712,8 @@ def test_a_run_with_a_value_of_a_class_that_isnt_frozen_is_saved_and_reused(cls:
 
     graph = Graph.compile(make_graph(declared(make)), registry_of(declared(make)))
 
-    run = graph.run()
-    again = Run.from_json(run.to_json(), graph).again()
+    run = graph.run_sync()
+    again = Run.from_json(run.to_json(), graph).again_sync()
 
     assert again.outputs == {"result": [cls(readings=[1])]}
     assert calls == [1]
@@ -742,7 +742,7 @@ def test_a_hosts_subclass_of_a_class_conductor_names_is_its_own_type() -> None:
 
     registry = registry_of(fetch, now)
     graph = Graph.compile(make_graph(fetch), registry)
-    run = graph.run({"site": "https://a.example", "at": "2026-01-02T03:04:00"})
+    run = graph.run_sync({"site": "https://a.example", "at": "2026-01-02T03:04:00"})
     titles = {described.id: described.title for described in registry.describe().types}
     wired = Graph.compile(make_graph(now, fetch, edges=[("now.result", "fetch.at")]), registry)
 
@@ -789,7 +789,7 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
         outputs={"north": "north.result", "plot": "plot.result"},
     )
     graph = Graph.compile(record, registry)
-    run = graph.run({"name": "home"})
+    run = graph.run_sync({"name": "home"})
     place = registry.subgraph(
         "place",
         make_graph(locate, outputs={"where": "locate.result"}),
@@ -804,7 +804,7 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
     (described,) = (each for each in registry.describe().nodes if each.id == "place")
     assert [(port.name, port.type) for port in described.outputs] == [("where", "point")]
-    assert outer.run({"name": "home"}).outputs == {"result": "1.5,2.5"}
+    assert outer.run_sync({"name": "home"}).outputs == {"result": "1.5,2.5"}
 
 
 def test_a_dataclass_lists_outputs_only_as_the_return_type_itself() -> None:
@@ -842,16 +842,16 @@ def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> N
 
     registry = registry_of(pick)
     graph = Graph.compile(make_graph(pick), registry)
-    run = graph.run({"name": "home"})
+    run = graph.run_sync({"name": "home"})
     (waiting,) = run.waiting
     queued = run.with_answers({waiting.id: Point(3, 4)})
 
     assert [question.name for question in waiting.questions.values()] == ["result"]
-    assert queued.resume().outputs == {"result": Point(3, 4)}
-    assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume().outputs == {
+    assert queued.resume_sync().outputs == {"result": Point(3, 4)}
+    assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume_sync().outputs == {
         "result": Point(3, 4)
     }
-    assert Run.from_json(queued.to_json(), graph).resume().outputs == {"result": Point(3, 4)}
+    assert Run.from_json(queued.to_json(), graph).resume_sync().outputs == {"result": Point(3, 4)}
 
 
 @host_type("wallet", title="Wallet")
@@ -903,9 +903,9 @@ def test_a_series_of_rows_with_a_hosts_class_in_a_cell_runs_and_its_saved_run_re
     )
     registry = registry_of(rows)
     graph = Graph.compile(make_graph(rows), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
     if given == "answered":
-        run = run.with_answers(run.waiting[0], [value]).resume()
+        run = run.with_answers(run.waiting[0], [value]).resume_sync()
 
     assert run.outputs == {"result": [value]}
     assert Run.from_json(run.to_json(), graph).outputs == {"result": [value]}
@@ -1009,7 +1009,7 @@ def test_a_series_of_rows_gives_a_hosts_class_in_a_cell_whether_the_node_returne
     graph = Graph.compile(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.results["rows"] == {"result": [value]}
     assert got == [value]
@@ -1034,7 +1034,7 @@ def test_a_table_keeps_a_hosts_class_in_a_cell_as_its_fields_or_its_value(
     table = node("table", title="Table", description="For a test.")(returns)
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [kept]
     assert Run.from_json(run.to_json(), graph).outputs["result"].to_dicts() == [kept]
@@ -1050,7 +1050,7 @@ def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> No
             return pl.DataFrame({"money": pl.Series(cells, dtype=pl.Object)})
 
         registry = registry_of(table)
-        return Graph.compile(make_graph(table), registry).run({})
+        return Graph.compile(make_graph(table), registry).run_sync({})
 
     refused = returns([object()])
 
@@ -1101,7 +1101,7 @@ def test_a_cell_a_model_changes_is_the_changed_value_in_the_table_the_series_and
     graph = Graph.compile(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
-    run = graph.run({})
+    run = graph.run_sync({})
     result = run.results["rows"]["result"]
 
     if declared == "Series":
@@ -1156,7 +1156,7 @@ def test_a_frame_returned_for_a_series_of_rows_reads_each_cell_once(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
 
-    assert graph.run({}).outputs == {"result": 10}
+    assert graph.run_sync({}).outputs == {"result": 10}
     assert len(calls) == 10
 
 
@@ -1212,7 +1212,7 @@ def test_a_model_or_none_cell_holding_none_runs_and_reads_back(
         registry.add(counts)
         nodes, edges = [rows, counts], [("rows.result", "counts.rows")]
     graph = Graph.compile(make_graph(*nodes, edges=edges), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
     result = run.results["rows"]["result"]
     kept = [{"money": None if cell is None else {"amount": 1.0}} for cell in cells]
 
@@ -1331,7 +1331,7 @@ def test_a_table_keeps_a_cell_by_the_fields_its_type_declares_at_any_depth(
     table = node("table", title="Table", description="For a test.")(returns)
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [{name: kept}]
     assert Run.from_json(run.to_json(), graph).to_json() == run.to_json()
@@ -1374,7 +1374,7 @@ def _any_table(cells: list[Any]) -> Any:
     ],
 )
 def test_an_any_cell_that_stays_equal_is_kept(cells: list[Any]) -> None:
-    run = _any_table(cells).run({})
+    run = _any_table(cells).run_sync({})
 
     assert run.outputs["result"]["cell"].to_list() == cells
 
@@ -1392,7 +1392,7 @@ def test_an_any_cell_that_stays_equal_is_kept(cells: list[Any]) -> None:
 def test_an_any_cell_of_a_hosts_class_is_kept_as_a_column_of_that_class_is(
     cells: list[Any], read: list[Any]
 ) -> None:
-    run = _any_table(cells).run({})
+    run = _any_table(cells).run_sync({})
 
     assert run.outputs["result"]["cell"].to_list() == read
 
@@ -1417,7 +1417,7 @@ def test_an_any_cell_polars_would_change_fails_the_run_naming_the_column(
 ) -> None:
     """A column of ``Any`` gets the type polars picks for its values, so it is kept only if polars gives each value
     back equal: ``1`` beside ``"x"`` would come back as ``"1"``."""
-    run = _any_table(cells).run({})
+    run = _any_table(cells).run_sync({})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("table",))
     assert [(e["type"], e["ctx"]["column"], e["ctx"]["cell"]) for e in run.cause.ctx["errors"]] == [
@@ -1459,7 +1459,7 @@ def test_a_series_of_rows_whose_cell_leaves_out_a_not_required_key_reads_back(
     node_rows = node("rows", title="Rows", description="For a test.")(returns)
     registry = registry_of(node_rows)
     graph = Graph.compile(make_graph(node_rows), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs == {"result": rows}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1539,7 +1539,7 @@ def test_a_series_of_rows_of_a_cell_a_table_does_not_keep_is_taken_as_a_list_and
     node_rows = node("rows", title="Rows", description="For a test.")(returns)
     registry = registry_of(node_rows)
     graph = Graph.compile(make_graph(node_rows), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     if returned == "list":
         assert run.outputs == {"result": rows}
@@ -1571,7 +1571,7 @@ def test_a_table_cell_whose_type_holds_itself_is_kept_as_deep_as_its_value(retur
     table = node("table", title="Table", description="For a test.")(returns)
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [{"deep": [[[]]]}]
     assert Run.from_json(run.to_json(), graph).to_json() == run.to_json()
@@ -1590,7 +1590,7 @@ def test_a_table_column_whose_type_can_not_be_hashed_is_kept() -> None:
 
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [{"text": "a"}]
 
@@ -1620,7 +1620,7 @@ def test_rows_of_a_wider_row_into_a_table_input_keep_only_the_tables_fields(retu
     graph = Graph.compile(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert (run.status, got) == ("complete", [{"money": {"amount": 1.0}}])
 
@@ -1636,7 +1636,7 @@ def test_a_frame_with_two_columns_of_python_objects_names_the_one_with_no_json_f
         )
 
     registry = registry_of(table)
-    refused = Graph.compile(make_graph(table), registry).run({})
+    refused = Graph.compile(make_graph(table), registry).run_sync({})
 
     assert refused.cause is not None
     assert refused.cause.ctx["reason"].startswith(
@@ -1660,7 +1660,7 @@ def test_a_node_whose_two_outputs_hold_the_same_model_returns_both() -> None:
 
     registry = registry_of(accounts)
 
-    assert Graph.compile(make_graph(accounts), registry).run({}).outputs == {
+    assert Graph.compile(make_graph(accounts), registry).run_sync({}).outputs == {
         "paid": row,
         "owed": row,
     }
@@ -1695,7 +1695,7 @@ def test_a_series_of_rows_with_named_values_in_a_cell_is_declared_and_runs(
 
     registry = registry_of(named)
     graph = Graph.compile(make_graph(named), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs == {"result": rows}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1728,8 +1728,8 @@ def test_a_plain_dataclass_in_a_row_is_read_by_the_rows_config_and_its_saved_run
 
     registry = registry_of(labels)
     graph = Graph.compile(make_graph(labels), registry)
-    run = graph.run({})
-    run = run.with_answers(run.waiting[0], [{"label": {"text": "  a  "}}]).resume()
+    run = graph.run_sync({})
+    run = run.with_answers(run.waiting[0], [{"label": {"text": "  a  "}}]).resume_sync()
 
     assert run.outputs == {"result": [{"label": Label("a")}]}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1745,7 +1745,7 @@ def test_a_plain_dataclass_in_a_frame_for_a_series_of_rows_is_read_by_the_rows_c
 
     registry = registry_of(labels)
     graph = Graph.compile(make_graph(labels), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs == {"result": [{"label": Label("a")}]}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1770,7 +1770,7 @@ def test_a_return_whose_two_outputs_hold_one_plain_dataclass_under_two_configs_i
     registry = registry_of(two_labels)
     graph = Graph.compile(make_graph(two_labels), registry)
 
-    assert graph.run({}).outputs == {"stripped": stripped, "kept": kept}
+    assert graph.run_sync({}).outputs == {"stripped": stripped, "kept": kept}
 
 
 def _late_model() -> type:

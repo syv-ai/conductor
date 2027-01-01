@@ -85,7 +85,7 @@ _POSITION = operator.attrgetter("position")
 
 
 class NodeEvents:
-    """Makes the events about the nodes, for one call of ``run.resume()`` or ``run.stream()``.
+    """Makes the events about the nodes, for one ``run.stream()``.
 
     The module docstring says which events come when.
 
@@ -111,7 +111,7 @@ class NodeEvents:
         outcomes: RunOutcomes,
         complete: frozenset[NodePath],
     ) -> None:
-        """Sets up the events for one call of ``run.resume()`` or ``run.stream()``.
+        """Sets up the events for one ``run.stream()``.
 
         A run may have been resumed before. So the nodes that already have outcomes count as started, and the nodes
         that were complete at the end of the last ``resume()`` count as complete. They get no second event.
@@ -272,7 +272,7 @@ class NodeEvents:
         """No call is ready to be made. Sends ``NodeComplete`` for every node that is now complete.
 
         Args:
-            running: The calls that are on a thread, waiting to start, or waiting to be retried.
+            running: The calls that are going on, waiting to start, or waiting to be retried.
         """
         if self.changed:
             self._send_complete(running)
