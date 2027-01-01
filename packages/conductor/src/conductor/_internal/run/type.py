@@ -138,7 +138,7 @@ class Run(Generic[C]):
         graph: The graph to run.
         inputs: The graph's inputs by name, as one mapping (see ``graph.inputs``).
         max_items: The most items any one ``Series`` that a node loops over may have. Past that, the run stops.
-            ``None`` means no limit.
+            ``None`` means no limit. Left out, it is the limit of ``previous``, and without one there is no limit.
         previous: An earlier run of this graph, or of an older version of it, to reuse work from, as ``again`` does.
             Its inputs aren't taken over: give them too, as ``previous.inputs``. A node isn't called again where it
             gets the same arguments it got there, as long as its id, version, code, ports and loops are the same. So
@@ -188,12 +188,16 @@ class Run(Generic[C]):
         graph: Graph[C],
         inputs: Mapping[str, object] = MappingProxyType({}),
         *,
-        max_items: int | None = None,
+        max_items: int | None | MISSING = MISSING,
         previous: Run[Any] | None = None,
         forget: Collection[str] = (),
         up_to: Collection[str] | None = None,
     ) -> None:
         InstanceValidator(Graph, named="Graph", function="Run", argument="graph")(graph)
+        if previous is not None:
+            InstanceValidator(Run, named="Run", function="Run", argument="previous")(previous)
+        if max_items is MISSING:
+            max_items = None if previous is None else previous.max_items
         how_far = HowFar(graph, up_to, function="Run")
         how_far.check_problems()
         limits = LimitsValidator()({"max_items": max_items})
@@ -202,7 +206,6 @@ class Run(Generic[C]):
         given = graph._inputs_validator(inputs, needs=how_far.needs)
         reusable = ReusableOutcomes()
         if previous is not None:
-            InstanceValidator(Run, named="Run", function="Run", argument="previous")(previous)
             reusable = ReusableOutcomes.from_previous(
                 previous._outcomes,
                 previous._reusable,
@@ -229,8 +232,8 @@ class Run(Generic[C]):
     def inputs(self) -> Mapping[str, object]:
         """The graph inputs the caller gave, by name. One whose value is the graph's default isn't here.
 
-        So a run moves to an edited graph with ``Run(edited, old.inputs, max_items=old.max_items,
-        previous=old)``, and an input the caller left out gets the edited graph's default.
+        So a run moves to an edited graph with ``Run(edited, old.inputs, previous=old)``, and an input the caller left
+        out gets the edited graph's default.
 
         An input the caller gave the default's own value isn't here either, since a saved run doesn't say who gave a
         value. Moved to a graph with another default, the run gets that one. To keep the old value, give it in the
@@ -966,16 +969,24 @@ class Run(Generic[C]):
         takes that call's outcome, and the node isn't called for it, whatever the context is. That includes a person's
         answer, and a question still waiting. ``python -m conductor.about running-again`` has the rules for what is reused.
 
-        It is ``graph.run({**run.inputs, **inputs}, previous=run, max_items=run.max_items, ...)`` on the run's graph, and
-        takes the arguments ``graph.run`` takes. Left out, ``max_items`` is this run's. For a stream, or a run that isn't
-        started, give ``graph.stream`` or ``Run`` the same. In plain code, ``again_sync`` does what this does.
+        It is ``graph.run({**run.inputs, **inputs}, previous=run, ...)`` on the run's graph, and takes the arguments
+        ``graph.run`` takes. Left out, ``max_items`` is this run's. For a stream, or a run that isn't started, give
+        ``graph.stream`` or ``Run`` the same. In plain code, ``again_sync`` does what this does.
 
         ``forget=["fetch"]`` calls the node ``fetch`` again though nothing changed. A host forgets a node when it has to
         check the node's access again, for example. ``forget=["round/notes"]`` calls the node ``notes`` inside the subgraph
         node ``round`` again, and no other inside it unless its arguments change.
         """
-        run, up_to = self._anew(inputs, max_items, forget, up_to)
-        return await run.resume(context=context, timeout=timeout, cancel=cancel, up_to=up_to)
+        return await self.graph.run(
+            self._inputs_with(inputs),
+            max_items=max_items,
+            previous=self,
+            forget=forget,
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
+            up_to=up_to,
+        )
 
     def again_sync(
         self,
@@ -989,30 +1000,24 @@ class Run(Generic[C]):
         up_to: Collection[str] | None = None,
     ) -> Run[C]:
         """Does what ``again`` does, called plainly: ``run = run.again_sync({"text": "b"})``."""
-        run, up_to = self._anew(inputs, max_items, forget, up_to)
-        return run.resume_sync(context=context, timeout=timeout, cancel=cancel, up_to=up_to)
-
-    def _anew(
-        self,
-        inputs: Mapping[str, object],
-        max_items: int | None | MISSING,
-        forget: Collection[str],
-        up_to: Collection[str] | None,
-    ) -> tuple[Run[C], Collection[str] | None]:
-        """Returns the new run that ``again`` starts, not started, and the ids in ``up_to`` to start it with.
-
-        The ids are read twice, here and as the run starts, and an iterator can be read only once.
-        """
-        up_to = HowFar(self.graph, up_to, function="Run").up_to
-        run = Run(
-            self.graph,
-            {**self._outcomes.graph_inputs, **INPUTS_MAPPING(inputs)},
-            max_items=self.max_items if max_items is MISSING else max_items,
+        return self.graph.run_sync(
+            self._inputs_with(inputs),
+            max_items=max_items,
             previous=self,
             forget=forget,
+            context=context,
+            timeout=timeout,
+            cancel=cancel,
             up_to=up_to,
         )
-        return run, up_to
+
+    def _inputs_with(self, changed: Mapping[str, object]) -> dict[str, object]:
+        """Returns the value of every graph input, defaults too, with those in ``changed`` in place of this run's.
+
+        Raises:
+            InvalidCallError: ``invalid_argument`` if ``changed`` isn't a mapping.
+        """
+        return {**self._outcomes.graph_inputs, **INPUTS_MAPPING(changed)}
 
     # -- what a host reads ------------------------------------------------------
 

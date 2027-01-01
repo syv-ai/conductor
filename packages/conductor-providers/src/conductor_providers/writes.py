@@ -29,7 +29,7 @@ from conductor import (
     Run,
     make_graph,
 )
-from pydantic import MISSING, TypeAdapter
+from pydantic import TypeAdapter
 
 from conductor_providers.held_run import ResumeSettings, compiled_in
 from conductor_providers.state import (
@@ -168,12 +168,12 @@ class HostWrites(Generic[M]):
         """
         metadata = self._metadata.validate_python(metadata)
         run = self._settings.loaded(stored, metadata)
-        raised = RunState.model_validate_json(stored.state).max_items
         again = Run(
             run.graph,
-            {**run.inputs, **inputs},
-            # a run that was given a limit, and stopped before its next checkpoint, has it in its state alone
-            max_items=run.max_items if raised is MISSING else raised,
+            # what isn't a mapping is given on as it is, for conductor to refuse
+            {**run.inputs, **inputs} if isinstance(inputs, Mapping) else inputs,
+            # a limit the run was given since its last checkpoint is in its state alone
+            max_items=RunState.model_validate_json(stored.state).max_items,
             previous=run,
             forget=forget,
         )

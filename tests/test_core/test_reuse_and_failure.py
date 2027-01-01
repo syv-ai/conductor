@@ -3709,7 +3709,7 @@ def test_a_waiting_run_moves_onto_an_edited_record_with_its_answers_and_its_ques
     calls.clear()
     old = Run.from_json(saved, old_graph)
 
-    moved = Run(edited, old.inputs, max_items=old.max_items, previous=old).resume_sync()
+    moved = Run(edited, old.inputs, previous=old).resume_sync()
 
     assert refused.value.problems[0].type == "saved_run_of_another_graph"
     assert calls == [] and [w.id for w in moved.waiting] == [w.id for w in old.waiting]

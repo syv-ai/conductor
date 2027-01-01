@@ -230,7 +230,7 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 | `run.with_decline(waiting, reason=...)` | `run.decline(waiting, reason=...)` |
 | `run.with_cancel(reason=...)` | `run.cancel(reason=...)` |
 | `run.with_max_items(n).resume()` | `run.resume_sync(max_items=n)`. `stream` and `again` take it too. Left out, the run keeps its limit, and `None` removes it |
-| `run.with_inputs(changed)` | `Run(run.graph, {**run.inputs, **changed}, previous=run, max_items=run.max_items)`. **No error** if you forget `max_items`: the run has no limit then |
+| `run.with_inputs(changed)` | `Run(run.graph, {**run.inputs, **changed}, previous=run)`, which keeps the run's limit |
 | `run.with_inputs(changed).resume()` | `run.again_sync(changed)` |
 | `run.none_input_calls`, of `NoneInputCall` | `run.left_out`, of `LeftOut` |
 | `run.progress.none_input`, and that of each node | `left_out` |
@@ -244,6 +244,7 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 +run = run.cancel()
 ```
 
+- `graph.run(..., previous=old)` with no `max_items` keeps the limit of `old`, where it had none. Give `max_items=None` for no limit.
 - A refusal of what `graph.with_inputs` was given has the `ctx.function` `Run`, also from `graph.run` and `run.again`. Those of a reply or a cancel have `run.answer`, `run.decline` or `run.cancel`.
 - In a dict you give an input, the keys may be in another order than its default's, and all else the same. `run.inputs` leaves that input out, as it did, so a `Run(...)` made of `run.inputs` has the default's order. `run.again` keeps yours.
 - Saved runs read back. So do a worker's rows and the events you stored, though 4.7 wrote `none_input` in them.
@@ -255,7 +256,7 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 +progress = graph.estimate_sync(inputs)
 
 -progress = run.again(changed, context=ctx, only_costs_nothing=True).progress
-+progress = graph.estimate_sync({**run.inputs, **changed}, previous=run, max_items=run.max_items)
++progress = graph.estimate_sync({**run.inputs, **changed}, previous=run)
 ```
 
 It takes no context, and the other arguments of `graph.run` that an estimate can use. In an `async def`, `await graph.estimate(...)`. For a run you have already, `run.estimate()` does the same.

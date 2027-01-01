@@ -3140,11 +3140,27 @@ async def _last_run(events: AsyncGenerator[Any]) -> Run:
         lambda run, **limit: asyncio.run(_last_run(run.stream(**limit))),
         lambda run, **limit: run.again_sync(**limit),
         lambda run, **limit: asyncio.run(run.again(**limit)),
+        lambda run, **limit: Run(run.graph, run.inputs, previous=run, **limit).resume_sync(),
+        lambda run, **limit: run.graph.run_sync(run.inputs, previous=run, **limit),
+        lambda run, **limit: asyncio.run(run.graph.run(run.inputs, previous=run, **limit)),
+        lambda run, **limit: asyncio.run(
+            _last_run(run.graph.stream(run.inputs, previous=run, **limit))
+        ),
     ],
-    ids=["resume_sync", "resume", "stream", "again_sync", "again"],
+    ids=[
+        "resume_sync",
+        "resume",
+        "stream",
+        "again_sync",
+        "again",
+        "Run",
+        "graph.run_sync",
+        "graph.run",
+        "graph.stream",
+    ],
 )
 def test_a_run_goes_on_under_a_new_item_limit_which_it_keeps(go_on: Callable[..., Run]) -> None:
-    """Left out, the run's own limit stays. ``None`` is a limit too: it removes the one there was."""
+    """Left out, the limit of the run it goes on from stays. ``None`` is a limit too: it removes the one there was."""
     compiled = graph(
         {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
     )

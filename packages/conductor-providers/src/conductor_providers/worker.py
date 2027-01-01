@@ -975,8 +975,6 @@ class Worker(Generic[M, X]):
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
-            changed: The run as the call changed it, as JSON; the row's ``run`` then. Left out, the row keeps the
-                run it has.
 
         Returns:
             The row as written; ``None`` when another call wrote it first.

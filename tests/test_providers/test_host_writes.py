@@ -1439,3 +1439,22 @@ def _admit_every_running(path: str) -> int:
         return connection.execute(
             "UPDATE runs SET owner = NULL, lease_until = 0.0, rev = rev + 1 WHERE status = 'running'"
         ).rowcount
+
+
+async def test_inputs_to_run_again_with_that_are_no_mapping_are_refused() -> None:
+    registry, graph, gate, inputs, _ = asking()
+    gate.set()
+    store = MemoryStore()
+    worker = _worker(store, registry)
+    wrong: Any = ["a"]
+    async with worker.serving():
+        run_id = (await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)).id
+        await store.ended(run_id)
+        with pytest.raises(InvalidCallError) as by_the_worker:
+            await worker.again(run_id, wrong, ANNA, allows=EVERY_RUN)
+        with pytest.raises(InvalidCallError) as by_the_host:
+            worker.writes.again(store.rows[run_id], wrong, ANNA, run_id="new")
+
+    (problem,) = by_the_worker.value.problems
+    assert by_the_host.value.problems == [problem]
+    assert (problem.type, problem.loc) == ("invalid_argument", ("inputs",))

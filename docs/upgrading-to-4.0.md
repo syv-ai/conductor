@@ -249,13 +249,13 @@ If you show people conductor's `msg`, and compare no codes, skip this part. Two 
 
 **Give your sentences to conductor.** The code that fills them, and the rules for when to show `msg` instead, can go. This refuses, all at once, each sentence whose code is gone, and each with a `{key}` that is gone, such as `{inputs}` in one for `unknown_input`:
 
-```python
+```text
 import conductor_nodes
 from conductor import PROBLEMS, Problem, ProblemCatalogue
 from conductor_providers import SERVING_PROBLEMS
 
 # leave out the catalogue of a package you don't use, and add your own
-danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).reword(
+danish = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS, SERVING_PROBLEMS).with_sentences(
     {"unknown_input": "'{node_id}' har intet input '{input}'.", "invalid_value": "'{input}' er forkert: {reason}."},
     errors={"greater_than_equal": "det skal være mindst {ge}"},  # words for a {reason}, by the code in ctx.errors
 )
@@ -352,7 +352,7 @@ If a subgraph in your registry has such an input, every graph that uses it is re
 ```python
 from typing import Any
 
-from conductor import Graph, NodeRegistry, SubgraphDefinition
+from conductor import Graph, NodeRegistry, Problem, SubgraphDefinition
 
 
 def inside_subgraphs(graph: Graph[Any], registry: NodeRegistry[Any]) -> dict[tuple[str, int], list[Problem]]:
