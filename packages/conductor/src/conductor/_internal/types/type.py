@@ -110,6 +110,7 @@ from .hint import (
     substituted,
     type_fields,
     types_and_left_out,
+    unchecked_type,
     union_members,
     unreadable_type,
 )
@@ -732,13 +733,8 @@ class Type:
                     limits=repr(param.limits), type=self.id, reason=refused["msg"], errors=[refused]
                 )
             ) from None
-        except PydanticSchemaGenerationError:
-            raise NodeDeclarationError(
-                declaration_problems.type_not_supported(
-                    type=self.id,
-                    reason="pydantic has no schema for it, as it has for a pydantic model or a dataclass",
-                )
-            ) from None
+        except PydanticSchemaGenerationError as unchecked:
+            raise unchecked_type(self.id, unchecked) from None
         except NameError as undefined:
             raise unreadable_type(self.id, undefined) from None
         except NodeDeclarationError:  # a Table's or a Context's own, raised as pydantic builds it

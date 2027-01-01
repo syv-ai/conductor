@@ -1354,7 +1354,8 @@ def type_not_supported(*, type: str, reason: str) -> str:
 
     To fix it, mend what ``reason`` names, or use a type pydantic can validate and write as JSON: a pydantic model, a dataclass, or a
     subclass of a builtin such as ``class Text(str)``. A class that needs a way of its own can give its own
-    ``__get_pydantic_core_schema__``.
+    ``__get_pydantic_core_schema__``. A field of a library's class says how in its hint
+    (``type_not_supported_by_pydantic``).
 
     Args:
         type: The type's id.
@@ -1630,14 +1631,24 @@ def type_not_supported_bytes_as_text(*, cls: str, field: str) -> str:
 
 
 @DECLARATION_PROBLEMS.problem
-def host_type_not_supported(*, id: str, cls: str) -> str:
-    """``@host_type`` is put above a class that pydantic can't validate or write as JSON.
+def type_not_supported_by_pydantic(*, cls: str) -> str:
+    """An input's or output's type, or what is under an ``@host_type``, is a class pydantic can't check.
 
-    To fix it, make the class a pydantic model or a dataclass, with ``@host_type`` above ``@dataclass``. Or give the class its own ``__get_pydantic_core_schema__``.
+    Pydantic knows a model, a dataclass, an enum and the standard library's common classes. Of any other class it can't
+    tell what a value is, or how to write one as JSON. ``@host_type`` gives a class a name, and doesn't say that either.
+
+    To fix it for a class of your own, make it a pydantic model or a dataclass, with any ``@host_type`` above
+    ``@dataclass``. A class from a library can't be changed. Put it in a pydantic model of your own, on a field that
+    says how a value is checked and written, and use the model as the type::
+
+        class Link(BaseModel):
+            url: Annotated[httpx.URL, PlainValidator(httpx.URL), PlainSerializer(str, return_type=str)]
+
+    The function in ``PlainValidator`` gets a value of the class as well as its JSON, and returns one of the class. The
+    one in ``PlainSerializer`` returns the JSON.
 
     Args:
-        id: The id given.
-        cls: The class.
+        cls: The class, by its module and name.
 
     Example:
         class Plain:
@@ -1645,11 +1656,16 @@ def host_type_not_supported(*, id: str, cls: str) -> str:
                 self.path = path
 
 
-        declaration_refused(lambda: host_type("plain", title="Plain")(Plain))
+        def opened(file: Plain) -> str:
+            return file.path
+
+
+        declaration_refused(lambda: node("opened")(opened))
     """
     return (
-        f"@host_type('{id}') can't declare {cls}, since pydantic can't check it or write it as JSON. Make it a pydantic model or a "
-        "dataclass, with @host_type above @dataclass, or give it its own __get_pydantic_core_schema__."
+        f"pydantic can't check {cls} or write it as JSON. If the class is yours, make it a pydantic model or a dataclass, "
+        "with any @host_type above @dataclass. If it is a library's, put it in a pydantic model of your own, on a field that "
+        f"says how: Annotated[{cls}, PlainValidator(...), PlainSerializer(...)]."
     )
 
 

@@ -1609,7 +1609,7 @@ def test_a_class_pydantic_cannot_check_is_refused_where_the_class_is_declared():
         class Thing:
             pass
 
-    assert raised.value.problems[0].type == "host_type_not_supported"
+    assert raised.value.problems[0].type == "type_not_supported_by_pydantic"
 
 
 def test_a_series_of_tables_is_accepted_as_many_tables():

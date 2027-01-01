@@ -203,6 +203,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - `not_a_table` names both forms a table has in JSON, and was "a table must be a frame, or a list with one object per row".
   - A column at fault in a table inside a list keeps the table's index: `[0, "amount"]`, where it was `["amount"]` (fix). In a union with another type, as `Table | int`, its `loc` is `[]` as that of any fault there. `ctx.column` names it as before.
   - **What a host changes:** code that finds a cell or a column of a table given as JSON by `loc` reads the path.
+- **A class pydantic can't check is `type_not_supported_by_pydantic`, on a port and under `@host_type` (breaking).** On a port it was `type_not_named`, whose `@host_type` line was then refused as `host_type_not_supported`, a type that is gone. The message says what to do: make a class of your own a model or a dataclass, and put a library's in a model of your own, on a field that says how it is checked and written. `ctx.cls` is the class with its module. The guide to writing nodes shows it with `httpx.URL`.
+  - A dataclass with such a class in a field is `type_not_supported`, under `@host_type` too, and `ctx.reason` names the class.
+  - **What a host changes:** words of its own for `host_type_not_supported` go under `type_not_supported_by_pydantic`, whose `ctx` has no `id`.
 
 ## [4.7.0]
 

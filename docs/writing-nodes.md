@@ -290,7 +290,42 @@ def amount_of(invoice: SupplierInvoice) -> int:
 print(amount_of.describe().inputs["invoice"].type)  # invoice
 ```
 
-Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class once, before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). Any class that isn't a model, a dataclass or an enum needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
+Put `@host_type` above `@dataclass` when there is one. For a library's class that you can't decorate, call it: `host_type("http-status", title="HTTP status")(http.HTTPStatus)`. A subclass doesn't inherit it. Declare a class once, before the first node that uses it, or `@host_type` is refused (`type_declared_too_late`). A class that isn't a model, a dataclass or an enum but that pydantic can check, such as a subclass of `str`, needs an `@host_type`. Without one, the node that uses it fails with `type_not_named`, and the message gives the line to paste.
+
+Pydantic can't check every class. A plain class of your own, or one from a library, such as `httpx.URL`, is refused with `type_not_supported_by_pydantic`, with `@host_type` or without. Make your own class a model or a dataclass. Put a library's class in a model of your own, on a field that says how a value is checked and how it is written:
+
+```python
+from typing import Annotated
+
+import httpx
+from pydantic import BaseModel, PlainSerializer, PlainValidator
+
+
+class Link(BaseModel):
+    url: Annotated[
+        httpx.URL,
+        PlainValidator(httpx.URL, json_schema_input_type=str),
+        PlainSerializer(str, return_type=str),
+    ]
+
+
+@registry.node("link")
+def link(text: str) -> Link:
+    """Reads a link."""
+    return Link(url=httpx.URL(text.strip()))
+
+
+@registry.node("host-of")
+def host_of(link: Link) -> str:
+    """Gives the host of a link."""
+    return link.url.host
+
+
+run = Graph.compile(make_graph(link, host_of), registry).run_sync({"text": "https://a.dk/b "})
+print(run.outputs)  # {'result': 'a.dk'}
+```
+
+The function in `PlainValidator` gets a value of the class as well as its JSON, as `httpx.URL` takes both. `json_schema_input_type` says what the JSON is, so an editor can show a field for it.
 
 Conductor's own types already have titles: `str` is "Text" and `int` is "Whole number". So have pydantic's own types and the standard library's classes pydantic checks, such as `HttpUrl`, `EmailStr`, `AwareDatetime` and `pathlib.Path`. To give one of conductor's an id of your own, declare a subclass, such as `@host_type("web", title="Web")` above `class Web(HttpUrl)`. More on types, and why `@host_type` is a decorator and not a base class, is in `python -m conductor.about types`.
 

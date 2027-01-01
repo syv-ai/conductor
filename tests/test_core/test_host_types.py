@@ -44,6 +44,8 @@ from pydantic import (
     IPvAnyAddress,
     NaiveDatetime,
     PastDate,
+    PlainSerializer,
+    PlainValidator,
     PostgresDsn,
     computed_field,
     field_serializer,
@@ -267,7 +269,8 @@ def test_a_plain_class_pydantic_cant_validate_fails_at_the_class_statement() -> 
                 self.path = path
 
     refused = _refused(build)
-    assert refused.problems[0].type == "host_type_not_supported" and "Handle" in str(refused)
+    assert refused.problems[0].type == "type_not_supported_by_pydantic"
+    assert "Handle" in str(refused)
 
 
 def test_host_type_written_under_dataclass_fails_at_the_class_statement_and_says_to_put_it_on_top() -> (
@@ -282,7 +285,7 @@ def test_host_type_written_under_dataclass_fails_at_the_class_statement_and_says
     refused = _refused(build)
     assert refused.problems[
         0
-    ].type == "host_type_not_supported" and "@host_type above @dataclass" in str(refused)
+    ].type == "type_not_supported_by_pydantic" and "@host_type above @dataclass" in str(refused)
 
 
 def test_a_class_python_lets_nobody_write_on_is_refused_with_the_way_out() -> None:
@@ -481,6 +484,68 @@ def test_any_other_class_is_told_the_declaration_to_write(undeclared: Any, line:
     (problem,) = _refused(lambda: declared(f)).problems
     assert problem.type == "type_not_named" and line in problem.msg
     assert problem.ctx.keys() == {"cls", "suggested_id", "suggested_title"}
+
+
+class Link:
+    """A library's class: pydantic can't check it, and it isn't the host's to change."""
+
+    def __init__(self, url: "str | Link") -> None:
+        self.url = url.url if isinstance(url, Link) else url
+
+    def __str__(self) -> str:
+        return self.url
+
+
+_LINK_SAID = Annotated[Link, PlainValidator(Link), PlainSerializer(str, return_type=str)]
+
+
+@pytest.mark.parametrize("hint", [Link, Link | None, dict[str, Link], Series[Link], _LINK_SAID])
+def test_a_class_pydantic_cant_check_is_told_so_before_any_host_type(hint: Any) -> None:
+    """``@host_type`` refuses the class too, so the first refusal doesn't ask for one: the two are one problem."""
+    (on_a_port,) = _refused(lambda: declared(_an_input(hint))).problems
+    (on_the_class,) = _refused(lambda: host_type("link", title="Link")(Link)).problems
+
+    assert on_a_port.type == on_the_class.type == "type_not_supported_by_pydantic"
+    assert (on_a_port.msg, on_a_port.ctx) == (on_the_class.msg, on_the_class.ctx)
+    assert "Write @host_type" not in on_a_port.msg
+
+
+def test_a_librarys_class_goes_in_a_model_whose_field_says_how_it_is_checked() -> None:
+    class Page(BaseModel):
+        link: _LINK_SAID  # type: ignore[valid-type]
+
+    @node("page")
+    def page(url: str) -> Page:
+        return Page(link=url)
+
+    @node("address")
+    def address(page: Page) -> str:
+        return str(page.link)
+
+    registry = registry_of(page, address)
+    graph = Graph.compile(make_graph(page, address), registry)
+    run = graph.run_sync({"url": "https://a.dk"})
+    given = Graph.compile(make_graph(address), registry).run_sync({"page": Page(link="a")})
+
+    assert run.outputs == {"result": "https://a.dk"} and given.outputs == {"result": "a"}
+    assert str(Run.from_json(run.to_json(), graph).results["page"]["result"].link) == "https://a.dk"
+
+
+@pytest.mark.parametrize(
+    "use",
+    [lambda cls: declared(_an_input(cls)), host_type("parcel", title="Parcel")],
+    ids=["on a port", "under @host_type"],
+)
+def test_a_record_with_a_field_pydantic_cant_check_names_the_fields_class(use: Any) -> None:
+    """The record is a dataclass already, so it isn't told to be one."""
+
+    @dataclasses.dataclass
+    class Parcel:
+        link: Link
+
+    (problem,) = _refused(lambda: use(Parcel)).problems
+
+    assert problem.type == "type_not_supported" and "Link" in problem.ctx["reason"]
 
 
 def test_an_enum_with_no_members_has_no_values_to_take() -> None:

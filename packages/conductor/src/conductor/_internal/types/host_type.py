@@ -83,7 +83,7 @@ from conductor._internal.problem import (
 )
 from conductor._internal.utils import qualified_name, written_out
 
-from .hint import READ_AS, is_typed_dict, says_its_values
+from .hint import READ_AS, declares_fields, is_typed_dict, says_its_values, unchecked_type
 
 #: The id and title of each of Python's own classes that conductor names: the builtins, and the standard library's
 #: classes pydantic checks. Each id is the class's name as a host imports it. Every value of one of these is a value of
@@ -282,8 +282,9 @@ def host_type[C: type](
             itself (``conductors_own_type``),
             ``type_declared_too_late`` if a node or a type was built with it under another declaration, or none,
             ``type_declaration_not_on_a_class`` if it isn't a class it can name,
-            ``type_declaration_not_writable`` if it can't take a new attribute, ``host_type_not_supported`` if
-            pydantic can't check its values, and ``type_not_supported`` if a field's type is no type.
+            ``type_declaration_not_writable`` if it can't take a new attribute, ``type_not_supported_by_pydantic``
+            if pydantic can't check its values, and ``type_not_supported`` if it can't check a field's, or a field's type
+            is no type.
     """
     try:
         stored = TypeDeclaration(
@@ -325,19 +326,7 @@ def host_type[C: type](
             )
         forget_built_hints()  # pydantic builds a field of the class written as text
         try:
-            TypeAdapter(cls)
-        except PydanticSchemaGenerationError:
-            parent = next((base for base in cls.__mro__[1:-1] if base in NAMES), None)
-            if parent is None:
-                raise NodeDeclarationError(
-                    declaration_problems.host_type_not_supported(id=id, cls=cls.__qualname__)
-                ) from None
-            validated_as_parent = classmethod(
-                lambda made, source, handler: core_schema.no_info_after_validator_function(
-                    made, handler(parent)
-                )
-            )
-            cls.__get_pydantic_core_schema__ = validated_as_parent  # type: ignore[attr-defined]  # pydantic's hook for a class's schema
+            parent = _checked_as(cls)
         except NodeDeclarationError:  # a Table's own, raised as pydantic builds it
             raise
         except Exception:
@@ -347,6 +336,13 @@ def host_type[C: type](
 
             refuse_what_is_no_type(cls)
             raise
+        if parent is not None:
+            validated_as_parent = classmethod(
+                lambda made, source, handler: core_schema.no_info_after_validator_function(
+                    made, handler(parent)
+                )
+            )
+            cls.__get_pydantic_core_schema__ = validated_as_parent  # type: ignore[attr-defined]  # pydantic's hook for a class's schema
         try:
             setattr(cls, _DECLARATION, stored)  # _own_declaration reads it
         except TypeError:  # a class written in C, such as int
@@ -358,6 +354,28 @@ def host_type[C: type](
     return declare
 
 
+def _checked_as(cls: type) -> type | None:
+    """Returns the class a host's class is checked as: the one of conductor's own it is a subclass of, as ``str`` for
+    ``class Text(str)``, or ``None`` for a class pydantic can check itself.
+
+    Raises:
+        NodeDeclarationError: ``type_not_supported_by_pydantic`` for a class that is neither, and ``type_not_supported``
+            for a dataclass with such a class in a field.
+    """
+    try:
+        TypeAdapter(cls)
+    except PydanticSchemaGenerationError as unchecked:
+        parent = next((base for base in cls.__mro__[1:-1] if base in NAMES), None)
+        if parent is not None:
+            return parent
+        if declares_fields(cls):
+            raise unchecked_type(qualified_name(cls), unchecked) from None
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported_by_pydantic(cls=qualified_name(cls))
+        ) from None
+    return None
+
+
 def declaration_of(cls: type) -> TypeDeclaration:
     """Returns the id and title of a host's class: those ``@host_type`` gave it, or else those of its name.
 
@@ -366,8 +384,8 @@ def declaration_of(cls: type) -> TypeDeclaration:
     ``@host_type``. A declaration counts for the class it is written on, not for a subclass of it.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` for a class that needs an ``@host_type``, and ``type_name_not_an_id`` if
-            the class's name can't be an id.
+        NodeDeclarationError: ``type_not_supported_by_pydantic`` for a class pydantic can't check, ``type_not_named`` for
+            any other that needs an ``@host_type``, and ``type_name_not_an_id`` if the class's name can't be an id.
     """
     declared = _own_declaration(cls) or _by_its_name(cls)
     _TAKEN.setdefault(cls, declared)
@@ -377,6 +395,9 @@ def declaration_of(cls: type) -> TypeDeclaration:
 def _by_its_name(cls: type) -> TypeDeclaration:
     """Returns the declaration of a class that has none of its own, as ``declaration_of`` says, or refuses the class."""
     if not says_its_values(cls):
+        # an @host_type is asked for only where it would be taken. A bug in a class's own schema code is raised there
+        if not hasattr(cls, "__get_pydantic_core_schema__"):
+            _checked_as(cls)
         suggested_id, suggested_title = _suggested_declaration(cls)
         raise NodeDeclarationError(
             declaration_problems.type_not_named(
