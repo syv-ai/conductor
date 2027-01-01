@@ -106,7 +106,7 @@ from .hint import (
     union_members,
     unreadable_type,
 )
-from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
+from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of
 from .json_schema import DescribedJsonSchema, takes_null
 from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
 from .rules import with_rules, with_strict_rules
@@ -248,7 +248,7 @@ class Type:
         """
         _KINDS[of] = cls
         # the generic class's id is its name as a host imports it, so a host can't declare that id
-        OWN_IDS.add(of.__qualname__)
+        OWN_TYPES[of.__qualname__] = of
         if value_class is not None:
             READ_AS[value_class] = of
 
@@ -679,6 +679,11 @@ class Type:
             raise unreadable_type(self.id, undefined) from None
         except NodeDeclarationError:  # a Table's or a Context's own, raised as pydantic builds it
             raise
+        # a class may need a package that isn't installed, as NameEmail needs email-validator
+        except ImportError as missing:
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(type=self.id, reason=str(missing))
+            ) from None
         # a part that is no type, or a text that can't be read, may make pydantic raise anything
         except Exception:
             _ = self.id  # a type that can't be named is refused for that first

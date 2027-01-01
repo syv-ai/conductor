@@ -1036,6 +1036,33 @@ def graph_input_not_used(*, graph_input: str) -> str:
 
 
 @COMPILE_PROBLEMS.problem
+def graph_input_type_invalid(
+    *, graph_input: str, type: str, reason: str, errors: list[dict[str, Any]]
+) -> str:
+    """The graph record declares a type for a graph input that no input of a node can have.
+
+    A graph input's type is held to the rules of ``@node``. So a ``Series`` of ``Series`` is refused, and so is a table
+    with a column a table doesn't keep. An id that names no type is ``unknown_type``.
+
+    The problem belongs to the graph, not to a node, so its ``loc`` is empty. The nodes that take the graph input can't be
+    called.
+
+    To fix it, change what ``reason`` names in the graph input's ``type`` or ``columns``.
+
+    Args:
+        graph_input: The graph input's name.
+        type: The type the record declares, such as ``"Series[Series[int]]"``.
+        reason: Why ``@node`` refuses it, and what to write in its place.
+        errors: What is wrong with it, as one error whose ``type`` is the code ``@node`` refuses the type with, such as
+            ``nested_series`` or ``table_cell_not_kept``.
+
+    Example:
+        problems({"inputs": {"groups": {"type": "Series[Series[int]]"}}})
+    """
+    return f"The graph input '{graph_input}' can't be of type {type}: {reason.rstrip('.')}."
+
+
+@COMPILE_PROBLEMS.problem
 def union_members_alike_bound(
     node_id: str, /, *, variable: str, type: str, member: str, alike: str
 ) -> str:
@@ -1221,6 +1248,29 @@ def unknown_output_field_of_whole_table_or_list(
         f"'{source}' names a field of a whole {kind}, and a whole {kind} has no fields to wire. Put a node after it that returns its rows "
         "or items as a Series. Then wire the field from that node's result."
     )
+
+
+@COMPILE_PROBLEMS.problem
+def unknown_type(*, graph_input: str, type: str) -> str:
+    """The type the graph record declares for a graph input, or for a column of it, has an id that names no type.
+
+    Conductor's own types, such as ``int`` and ``Table``, are always there. A host's are those of the registry: each one
+    a node of it uses, and each one it names (``NodeRegistry(types=[...])``).
+
+    The problem belongs to the graph, not to a node, so its ``loc`` is empty. The nodes that take the graph input can't be
+    called.
+
+    To fix it, write the id as ``registry.describe()`` lists it. Or add the type to the registry the graph is compiled
+    with.
+
+    Args:
+        graph_input: The graph input's name.
+        type: The id that names no type.
+
+    Example:
+        problems({"inputs": {"count": {"type": "Series[integer]"}}})
+    """
+    return f"The registry has no type '{type}', which the graph input '{graph_input}' declares. Write the id of a type that registry.describe() lists or of one of conductor's own, such as int, or add the type to the registry."
 
 
 @COMPILE_PROBLEMS.problem
