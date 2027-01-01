@@ -195,6 +195,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
   - A list inside a subgraph node is the new `SubgraphSource`, `{"node": "per-word", "inside": {"node": "split", "output": "result"}}`, where it was `per-word/split.result`. `inside` is the list as the subgraph's own graph names it, so a graph input inside no longer looks like an output of the subgraph node (fix).
   - **What a host changes:** it reads the keys, and no longer splits a text.
 - **A problem is in `graph.describe()` once (breaking).** It is in the description's `problems`, and a node has no `problems` of its own. Those of a node are the ones whose `loc` starts with `["nodes", id]`.
+- **The log names a failed call as its problem does (fix).** A call in no loop was logged as `node 'fetch' failed for item ()`, and is `node 'fetch' failed`. One in a loop is `node 'fetch@2' failed`. **What a host changes:** nothing, unless it searches its log for the old text.
 
 ## [4.7.0]
 
