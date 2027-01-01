@@ -116,7 +116,7 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
     It is called with every argument of ``with_titles`` by name, ``{"nodes": ..., "types": ..., "categories": ...}``,
     always all three, and returns them checked as ``GivenTitles``. Each key must name something the registry has. Under
     ``nodes`` that is a node by its id, under it a port some function version of the node declares, and under that a
-    choice of the port by its key (``choice_key``). A version with a hook may get a port of any other name once a graph
+    choice or a suggestion of the port by its key (``choice_key``). A version with a hook may get a port of any other name once a graph
     is compiled (``Hook.may_give``), so a title for such a name is taken unchecked, with its choices. A subgraph
     declares no ports of its own, since its ports are its graph's inputs and outputs. Under ``types`` it is a type of
     the registry by its id, such as ``"str"``, and under ``categories`` a category one of the nodes has, such as
@@ -200,9 +200,9 @@ class TitlesValidator(Validator[Mapping[str, Any], GivenTitles]):
                         if len(choices) != 1:
                             refuse(
                                 ("nodes", node_id, side, name, "choices", key),
-                                "'{key}' isn't the id of a choice of '{port}' on the node '{node}'"
+                                "'{key}' isn't the id of a choice or a suggestion of '{port}' on the node '{node}'"
                                 if not choices
-                                else "'{key}' names more than one choice of '{port}' on the node '{node}'",
+                                else "'{key}' names more than one choice or suggestion of '{port}' on the node '{node}'",
                                 key=key,
                                 port=name,
                                 node=node_id,
@@ -244,7 +244,7 @@ def _hooks(definition: NodeDefinition) -> dict[str, list[Hook]]:
 
 def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, dict[str, set[str]]]]:
     """Returns the ports the function versions of ``definition`` declare, by side (``"inputs"`` or ``"outputs"``) and
-    name, each with its choices across those versions: by key (``choice_key``), the JSON text of each choice's id."""
+    name, each with its choices and suggestions across those versions: by key (``choice_key``), the JSON text of each choice's id."""
     declared: dict[str, dict[str, dict[str, set[str]]]] = {"inputs": {}, "outputs": {}}
     for version in definition.versions.values():
         match version:
@@ -255,7 +255,7 @@ def _declared_ports(definition: NodeDefinition) -> dict[str, dict[str, dict[str,
                 ):
                     for name, port in ports.items():
                         by_key = declared[side].setdefault(name, {})
-                        for choice in port.type.choices or ():
+                        for choice in port.named_values:
                             by_key.setdefault(choice_key(choice.id), set()).add(
                                 canonical_json(choice.id)
                             )
