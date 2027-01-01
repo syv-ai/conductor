@@ -34,7 +34,7 @@ def tool_result(run: Run) -> dict[str, JsonValue] | ToolFailed:
         reason = run.asked[-1].reason
         return ToolFailed(
             "A person was asked and said no."
-            if reason is None
+            if not reason
             else f"A person was asked and said no: {reason}"
         )
     if run.cause is not None:

@@ -179,6 +179,7 @@ def test_a_subgraph_asks_twice_before_the_agent_goes_on() -> None:
     [
         ("Offer 100 instead.", "A person was asked and said no: Offer 100 instead."),
         (None, "A person was asked and said no."),
+        ("", "A person was asked and said no."),
     ],
 )
 def test_a_decline_is_a_failure_that_tells_the_model_what_the_person_said(

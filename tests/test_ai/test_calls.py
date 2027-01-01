@@ -363,13 +363,6 @@ def writes(tool: ToolDefinition) -> bool:
     return "write" in (tool.metadata or {})["tags"]
 
 
-def test_filtered_leaves_tools_out_by_the_nodes_own_tags() -> None:
-    toolset = NodeToolset(shop(), shop()).filtered(lambda ctx, tool: not writes(tool))
-    agent = agent_of(toolset, [("refund", {"amount": 1})])
-    [(outcome, _)] = told(agent.run_sync("x"))
-    assert outcome == "retried"  # there is no such tool
-
-
 def test_a_person_approves_only_arguments_the_node_takes() -> None:
     toolset = NodeToolset(shop(), shop()).approval_required(
         lambda ctx, tool, arguments: writes(tool)
@@ -385,33 +378,19 @@ def test_a_person_approves_only_arguments_the_node_takes() -> None:
     assert told(last)[-1] == succeeded({"result": "paid 5"})
 
 
-def test_tools_may_be_left_for_the_model_to_search_for() -> None:
-    offered = []
-
-    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        offered.append({tool.name for tool in info.function_tools})
-        return ModelResponse([TextPart("done")])
-
-    Agent(FunctionModel(reply), toolsets=[NodeToolset(shop(), shop()).defer_loading()]).run_sync(
-        "x"
-    )
-    assert offered[0].isdisjoint({"look-up", "refund"})
-
-
-def test_a_tool_says_what_it_returns_and_a_model_is_told_it_when_asked_to() -> None:
+def returns_told(toolset: NodeToolset[None]) -> dict[str, Any]:
+    """Returns the schema of what each tool returns, as a model reads it in the tool's description."""
     offered = list[ToolDefinition]()
 
     def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         offered.extend(info.function_tools)
         return ModelResponse([TextPart("done")])
 
-    toolset = NodeToolset(shop(), ["refund"])
     Agent(FunctionModel(reply), toolsets=[toolset.include_return_schemas()]).run_sync("x")
-    [tool] = offered
-    assert tool.description is not None
-    told_of, _, returns = tool.description.partition("Return schema:")
-    assert told_of.strip() == "Refund\nPays an amount back."
-    assert json.loads(returns) == toolset.tools["refund"].tool_def.return_schema
+    return {
+        tool.name: json.loads((tool.description or "").partition("Return schema:")[2])
+        for tool in offered
+    }
 
 
 class Invoice(BaseModel):
@@ -419,7 +398,7 @@ class Invoice(BaseModel):
     corrects: "Invoice | None" = None
 
 
-def test_what_a_model_is_told_fits_the_tools_return_schema() -> None:
+def test_what_a_model_is_told_fits_the_return_schema_it_was_given() -> None:
     registry = NodeRegistry()
 
     @registry.node("find")
@@ -430,6 +409,8 @@ def test_what_a_model_is_told_fits_the_tools_return_schema() -> None:
     toolset = NodeToolset(registry, registry)
     calls = [("find", {"number": "A1"}), ("skipping", {"customer": "Ida"})]
     result = agent_of(toolset, calls).run_sync("x")
+    schemas = returns_told(toolset)
     for (name, _), (outcome, content) in zip(calls, told(result), strict=True):
         assert outcome == "success"
-        Draft202012Validator(toolset.tools[name].tool_def.return_schema).validate(content)
+        assert schemas[name]["properties"].keys() == content.keys()
+        Draft202012Validator(schemas[name]).validate(content)

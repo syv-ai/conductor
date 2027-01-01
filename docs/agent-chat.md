@@ -232,4 +232,4 @@ print(payments)  # ['50 for A1, by ida']
 
 **A chat that is busy refuses an answer too,** with a 409 and nothing done: when two people answer two calls at once, or while the agent writes. The client then sends the same answer again.
 
-**This chat answers the questions of nodes alone.** An agent with other calls that wait, such as one for [approval](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) or the `AskUser` of pydantic-ai-harness, can't go on here. Show those to a person too, and give `build_results` an answer to each.
+**This chat answers the questions of nodes alone.** An agent with other calls that wait, such as one for [approval](https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools/#human-in-the-loop-tool-approval) or the `AskUser` of pydantic-ai-harness, can't go on here. Show those to a person too, and give `build_results` an answer to each, as [the guide](agents.md#a-node-that-asks-a-person) does.

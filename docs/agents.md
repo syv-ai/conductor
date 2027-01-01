@@ -107,7 +107,6 @@ The name is made from the id alone, so a saved conversation finds its tool again
 - Conductor makes its own retries first, as the node's `Policy` says. A failure the model is told of is final, and isn't counted as one of its retries.
 - To give a node a time limit, use `Policy(attempt_timeout=)`. A `timeout` you set on the tool itself, as Pydantic AI lets you, tells the model to try again, while a `def` node runs on to its end on its thread. So a node that pays could pay twice.
 - A large table goes to the model whole. Return what it needs.
-- Arguments that are JSON but no object, such as `[1]` or `null`, end the agent's run with a `TypeError`. Pydantic AI hands a tool its arguments by name, and does so before the tool can refuse them.
 - An output with no JSON form, such as an open connection, ends the agent's run with a `RunError`. Keep such a node inside a subgraph.
 
 ## Which tools, and when
@@ -160,7 +159,7 @@ shop = NodeToolset(registry, ["price", "refund"]).renamed({"pay_back": "refund"}
 
 `prepared` changes a tool's definition at each step, and `with_metadata` adds to its metadata. [Pydantic AI's page on toolsets](https://pydantic.dev/docs/ai/tools-toolsets/toolsets/) has them all.
 
-**With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/),** `CodeMode()` has the model write Python that calls your nodes as functions, typed by their schemas. A node that may ask a person is left out of that code, by `native_in_code_mode` in its metadata, and stays a tool the model calls by itself. So its question stops the agent as it does anywhere. Inside the code it would be an error, and the model would try again, with whatever the code had already done. An approval is an error there too, so keep those tools out yourself: `writers.approval_required().with_metadata(native_in_code_mode=True)`.
+**With [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/code-mode/),** `CodeMode()` has the model write Python that calls your nodes, typed by their schemas. A question or an approval inside that code would be an error. So a node that may ask stays a tool the model calls by itself. Keep the tools a person approves out of the code too, with `writers.approval_required().with_metadata(native_in_code_mode=True)`.
 
 **Nodes that differ from one run to the next,** such as those a user wrote, go in a function that makes the toolset. With `per_run_step=False` it is made once for a run, and not again for each request to the model:
 
@@ -221,6 +220,26 @@ print(last.output)  # {"approve":{"outputs":{"result":true},"failed_calls":[]}}
 - `run.decline(waiting, reason="Offer 100 instead")` is a failed call to the model. It is told that a person said no, and the reason.
 - Pydantic AI takes no new prompt while a call is open. If an answer may take days, hold the conversation until it comes, or answer the call yourself at once, with a text that says a person has it.
 - The stored graph names the version of the node that asked. So a question lives through a deploy where the new version says `replaces=` the old one, as any waiting run does.
+
+**Approvals and questions in one response** are answered together, each by its call's id:
+
+```python
+from typing import Any
+
+both = Agent(TestModel(), deps_type=Services, toolsets=[NodeToolset(asking, ["approve"]), writers.approval_required()], output_type=[str, DeferredToolRequests])
+stopped = both.run_sync("Refund A1.", deps=Services("ida"))
+requests = stopped.output
+assert isinstance(requests, DeferredToolRequests)
+
+told: dict[str, Any] = {}
+for call in requests.calls:
+    held = requests.metadata[call.tool_call_id]
+    run = Run.from_json(held["run"], Graph.compile(held["graph"], asking))
+    told[call.tool_call_id] = tool_result(run.answer(run.waiting[0], True).resume_sync())
+results = requests.build_results(approvals={call.tool_call_id: True for call in requests.approvals}, calls=told)
+last = both.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+print(isinstance(last.output, str))  # True
+```
 
 ## What a model and a client may see
 

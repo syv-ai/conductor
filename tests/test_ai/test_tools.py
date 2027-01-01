@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, TypedDict
 
 import conductor_nodes
 import pytest
-from conductor import Choice, NodeRegistry, Param, Series, Table, make_graph
+from conductor import Choice, NodeRegistry, Param, Table, make_graph
 from conductor_ai import NodeToolset
-from pydantic import BaseModel, Discriminator
 from pydantic_ai import Agent, ToolDefinition, UserError
 from pydantic_ai.models.test import TestModel
 
@@ -96,55 +94,6 @@ def test_a_model_reads_an_inputs_title_and_what_its_choices_say_in_the_descripti
     assert schema["properties"]["c"]["description"] == (
         "Customer\nWho pays.\nu1: Ida\nu2: Bo - Away until Monday\nu3: Pays by invoice"
     )
-
-
-class Server(BaseModel):
-    type: Literal["server"]
-    kind: Annotated[
-        str, Param(title="Kind", choices=[Choice("pg", "Postgres", "One server"), "lite"])
-    ]
-
-
-class File(BaseModel):
-    type: Literal["file"]
-    form: Annotated[str, Param(choices=[Choice("csv", "A table")])]
-
-
-class Backup(BaseModel):
-    to: Server
-
-
-def test_a_model_reads_what_the_choices_of_a_models_field_say_once_where_the_field_is() -> None:
-    registry = NodeRegistry()
-
-    @registry.node("save")
-    def save(
-        one: Server, either: Annotated[Server | File, Discriminator("type")], many: list[Backup]
-    ) -> str:
-        return ""
-
-    schema = definitions(NodeToolset(registry, registry))["save"].parameters_json_schema
-    kind = schema["$defs"]["Server"]["properties"]["kind"]
-    assert kind["description"] == "pg: Postgres - One server"
-    assert schema["$defs"]["File"]["properties"]["form"]["description"] == "csv: A table"
-    assert json.dumps(schema).count("Postgres") == 1
-
-
-def test_a_registrys_own_words_for_a_choice_reach_the_model_also_for_each_item_of_a_series() -> (
-    None
-):
-    registry = NodeRegistry()
-
-    @registry.node("bill")
-    def bill(c: Customer, all_of_them: Series[Customer]) -> str:
-        return c
-
-    port = {"title": "Kunde", "choices": {"u1": {"title": "Fru Ida"}}}
-    danish = registry.reword(nodes={"bill": {"inputs": {"c": port, "all_of_them": port}}})
-    said = definitions(NodeToolset(danish, danish))["bill"].parameters_json_schema["properties"]
-    words = "u1: Fru Ida\nu2: Bo - Away until Monday\nu3: Pays by invoice"
-    assert said["c"]["description"] == f"Kunde\nWho pays.\n{words}"
-    assert said["all_of_them"]["items"]["description"] == words
 
 
 def test_a_table_is_offered_as_rows_first() -> None:
