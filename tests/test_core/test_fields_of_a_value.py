@@ -306,6 +306,16 @@ class Within(BaseModel):
 type Rule = Annotated[Unless | Within, Field(discriminator="op")]
 
 
+type Yes = Annotated[Approve, Field(title="Let it through")]
+
+
+def test_a_member_written_as_an_alias_is_named_as_the_mapping_names_it():
+    described = _input(Annotated[Yes | Reject, Field(discriminator="decision")])
+    leads_to = described.json_schema["discriminator"]["mapping"].values()
+    assert [f"#/$defs/{one.name}" for one in described.one_of or ()] == list(leads_to)
+    assert [one.name for one in described.one_of or ()] == ["Yes", "Reject"]
+
+
 def test_describing_a_type_changes_nothing_for_a_node_declared_later():
     """A description only reads a host's classes. Completing one would change how pydantic builds the next type.
 

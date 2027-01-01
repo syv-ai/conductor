@@ -206,14 +206,14 @@ def _written_members(
     Args:
         part: A schema inside ``whole``.
         whole: The schema with the definitions.
-        name: The name of the definition ``part`` is, if it is one.
+        name: The name of the definition that led to ``part``, if one did: the first, where one leads to another.
         inside: The names of the definitions followed so far, so one that leads back to itself ends.
     """
     definitions = whole.get("$defs", {})
     ref = str(part.get("$ref", "")).removeprefix("#/$defs/")
     one_of_several, all_of = part.get("anyOf") or part.get("oneOf"), part.get("allOf", [])
     if ref in definitions and ref not in inside:
-        around = _written_members(definitions[ref], whole, ref, (*inside, ref))
+        around = _written_members(definitions[ref], whole, name or ref, (*inside, ref))
     elif one_of_several:
         around = (
             one
