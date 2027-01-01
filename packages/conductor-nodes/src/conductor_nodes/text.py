@@ -2,8 +2,8 @@
 
 from typing import Annotated, Any
 
-from conductor import NodeRegistry, Param, Policy, ProblemCatalogue, Series
-from conductor.widgets import Textarea
+from conductor import Choice, NodeRegistry, Param, Policy, ProblemCatalogue, Series
+from conductor.widgets import Dropdown, Textarea
 
 registry = NodeRegistry(category="text")
 
@@ -127,8 +127,27 @@ def text_list(
     description="Joins all the parts into one text, with a separator between them.",
     policy=Policy(costs_nothing=True),
 )
-def join(parts: Series[str], separator: str = ", ") -> Annotated[str, Param(title="Joined")]:
-    """Joins every part into one text, with ``separator`` between them."""
+def join(
+    parts: Series[str],
+    separator: Annotated[
+        str,
+        Param(
+            widget=Dropdown(),
+            choices=[
+                Choice("\n\n", "Blank line"),
+                Choice("\n", "New line"),
+                Choice(" ", "Space"),
+                Choice(", ", "Comma"),
+                Choice("", "Nothing"),
+            ],
+        ),
+    ] = "\n\n",
+) -> Annotated[str, Param(title="Joined")]:
+    """Joins every part into one text, with ``separator`` between them.
+
+    The separator is picked from a list, since a person can't see a blank line or a space they typed. The parts are
+    paragraphs, with a blank line between them, unless you pick another.
+    """
     return separator.join(parts)
 
 
