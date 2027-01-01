@@ -10,35 +10,39 @@ from pydantic import MISSING, ConfigDict, Field, JsonValue, model_validator, wit
 
 from conductor._internal.base import ConductorModel, SeriesPlace
 from conductor._internal.problem import ConstantMessage, conductor_error
-from conductor._internal.types import Choice, NotBlank
+from conductor._internal.types import Choice, ChoiceTitles, NotBlank
 
 
 @with_config(ConfigDict(strict=True, extra="forbid"))
 class PortTitles(TypedDict, total=False):
-    """A host's own title, description and choice titles for one input or output of a node.
+    """A host's own title and description for one input or output of a node, and for its choices.
 
     ``registry.with_titles`` gives them to a port, as in another language. The port's description shows each one in
     place of the node's own, and what it leaves out keeps the node's words::
 
-        {"title": "Tekst", "choices": {"upper": "Store bogstaver"}}
+        {"title": "Tekst", "choices": {"upper": {"title": "Store bogstaver"}}}
 
     Attributes:
         title: The port's title.
         description: The port's help text.
-        choices: A title for each choice, by the choice's id. A text id is its own key. Any other id is keyed by its
-            JSON text, as a JSON object writes a key: ``"1"`` for the choice ``1``, and ``"true"`` for ``True``.
+        choices: The title and description of each choice and each suggestion, by its id. A text id is its own key. Any other id
+            is keyed by its JSON text, as a JSON object writes a key: ``"1"`` for the choice ``1``, and ``"true"`` for
+            ``True``.
     """
 
     title: NotBlank
     description: NotBlank
-    choices: Mapping[str, NotBlank]
+    choices: Mapping[str, ChoiceTitles]
 
 
 def merged_titles(under: PortTitles, over: PortTitles) -> PortTitles:
-    """Returns the titles of ``under`` with those of ``over`` on top, each choice's title on its own."""
+    """Returns the titles of ``under`` with those of ``over`` on top, each text of a choice on its own."""
     merged: PortTitles = {**under, **over}
     if "choices" in under and "choices" in over:
-        merged["choices"] = {**under["choices"], **over["choices"]}
+        merged["choices"] = {
+            key: {**under["choices"].get(key, {}), **over["choices"].get(key, {})}
+            for key in {**under["choices"], **over["choices"]}
+        }
     return merged
 
 
@@ -90,7 +94,10 @@ class PortDescription(ConductorModel):
             copies it into a graph input only when the port isn't ``required``.
         choices: The values the port takes, when it names them. They come from a ``Literal``, from
             ``Param(choices=)`` or, on a question, from the ``Ask``. Each is a ``Choice`` with every keyword a host
-            gave it, and the registry's own title for it, if ``registry.with_titles`` gives one.
+            gave it, and the registry's own title and description for it, where ``registry.with_titles`` gives them.
+        suggestions: Values to propose, from ``Param(suggestions=)`` or, on a question, from the ``Ask``, each a
+            ``Choice`` as in ``choices``. They limit nothing: an editor shows them beside a box for any other value
+            the type takes. Where ``choices`` is set too, only a choice is taken, and the suggestions are some of them. ``None`` when there are none.
         widget: The control a person edits the port with, as JSON.
         constant_only: Whether an input takes only a constant. An editor then offers it no edge and no graph input.
         takes_any: Whether some part of the port's type takes any value, so a value given there is kept, at least
@@ -124,6 +131,7 @@ class PortDescription(ConductorModel):
     required: bool
     default: JsonValue | MISSING = MISSING
     choices: tuple[Choice, ...] | None = None
+    suggestions: tuple[Choice, ...] | None = None
     widget: dict[str, object] | None = None
     constant_only: bool = False
     takes_any: bool = False

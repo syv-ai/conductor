@@ -62,14 +62,16 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
 
     Raises:
         NodeDeclarationError: The hint is one ``Port`` refuses, its type is one a node may not declare
-            (``Type.check_declared``), an input asks for a number that isn't finite
+            (``Type.check_declared``), a suggestion isn't a value of it (``suggestions_invalid``), an input asks for a number that isn't finite
             (``predicate_refuses_every_number``), the default is a ``Field`` or a ``Param``
             (``default_not_a_value``), or the type refuses the default read as its JSON (``default_invalid``). It
             names the port.
     """
-    whole = Port(name, hint, is_output=is_output).whole
+    port = Port(name, hint, is_output=is_output)
+    whole = port.whole
     try:
         whole.check_declared()
+        port.check_suggestions()
         for part in () if is_output else hint_parts(hint):
             if any(part == never for never in _NOT_FINITE):
                 raise NodeDeclarationError(

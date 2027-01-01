@@ -6,6 +6,16 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 [Upgrading from 4.x to 5.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-5.0.md) says what to do in a host, step by step, with a function that rewrites stored graphs and a check that finds the stored runs it concerns. The entries below have the details.
 
+- **An input or a question suggests values and still takes any other (additive).** `Param(suggestions=["pg", "lite"])` and `Ask("Which?", suggestions=options)` are written as `choices` are, each a value or a `Choice`, and by output name for several outputs. Choices limit the value, and suggestions don't: an editor shows them beside a box for an answer of the person's own.
+  - `PortDescription.suggestions` has them, in an input, a graph input and a question, and is `null` in the JSON when there are none, as `choices` is. Inside a type they are the `examples` of its `json_schema`.
+  - Each is a value the type takes. One that isn't is the new problem `suggestions_invalid` where it is written, and `invalid_ask` in an `Ask`. An empty list means none.
+  - They change no fingerprint and no edge. `registry.with_titles` titles one by its id under `choices`.
+  - `docs/writing-nodes.md` shows how to ask a person for a file, and for a reason only when the answer is no.
+- **A choice has a description (additive).** `Choice("pg", "Postgres", description="One server, SQL")` gives an editor a longer text to show under the title. It is shown wherever the title is: in the description of an input or a graph input, in a question and in `run.asked`.
+  - It is text or `None`, and `null` in the JSON when there is none. A saved run leaves it out then, and reads back as before.
+  - A `Choice` keeps any other keyword too, so a `description` was kept before, whatever it was. **What may stop working:** one that isn't text is refused, in a saved run too.
+- **`registry.with_titles` gives a choice a title and a description (breaking).** Each choice takes the texts a node and a port do, as the new `ChoiceTitles`. An `Ask`'s choice with words of its own keeps them, and gets none of the registry's.
+  - **What a host changes:** `{"choices": {"upper": "Store"}}` is `{"choices": {"upper": {"title": "Store"}}}`. The old form is refused where the registry is built.
 - **`title` and `description` are optional on `@node`, `registry.node` and `subgraph` (additive).** `@registry.node("split-lines")` is enough. The title is the id written out, "Split lines", and the description is the first paragraph of the function's docstring, joined to one text. A blank title or description is still refused, and the id is still written, since stored graphs hold it.
   - The `Args:` section of the docstring, in Google's style, describes the inputs.
   - A node's descriptions have one source. With `description=` on the decorator, or a `Param`'s or `Field`'s on any input, all are from the code and the docstring isn't read. An output is described in its own `Param` either way.

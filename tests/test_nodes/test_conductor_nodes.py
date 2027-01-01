@@ -123,7 +123,11 @@ def test_the_separator_of_join_is_picked_from_a_list_a_host_can_title() -> None:
     assert declared.json_schema["enum"] == list(SEPARATORS.values())
     assert (declared.default, declared.widget) == ("\n\n", {"type": "dropdown"})
 
-    danish = {"\n\n": "Tom linje", " ": "Mellemrum", "": "Ingenting"}
+    danish = {
+        "\n\n": {"title": "Tom linje"},
+        " ": {"title": "Mellemrum"},
+        "": {"title": "Ingenting"},
+    }
     titled = conductor_nodes.registry.with_titles(
         nodes={"text-join": {"inputs": {"separator": {"choices": danish}}}}
     )
