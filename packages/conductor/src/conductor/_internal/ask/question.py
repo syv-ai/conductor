@@ -31,8 +31,8 @@ def as_asked(
     """Returns the questions one call asks, one per output of the node, by output name.
 
     Each starts from the output as a question (``Port.as_question``). Then it adds what the call's
-    ``Ask`` set for that output. The ``Ask``'s choices and suggestions replace the output's own, and its
-    default is filled in.
+    ``Ask`` set for that output. The ``Ask``'s choices replace the output's own, and either list
+    takes the output's suggestions away. Its default is filled in.
 
     A node with one output is answered with its one value, never with a mapping that could leave the question out.
     So its question is required, and a default is only the value a host starts the answer with. For example,
