@@ -450,8 +450,21 @@ def test_an_alias_a_port_and_a_field_share_has_its_words_once_for_each() -> None
     schema = _graph_of(save).schemas.inputs_schema()
     assert schema["properties"]["own"]["description"] == _WORDS
     assert json.dumps(schema).count("pg: ") == 2
+    assert schema["$defs"].keys() == {"_AliasedKind", "_AliasedKind_ids", "Saved"}
     assert _takes(schema, {"own": ["pg"], "saved": {"kind": "lite"}})
     assert not _takes(schema, {"own": ["no"], "saved": {"kind": "lite"}})
+
+
+def test_a_models_fields_say_their_choices_also_where_the_port_has_choices_of_its_own() -> None:
+    stores = [Choice({"kind": "pg"}, "The main one")]
+
+    def save(own: Annotated[_Store, Param(choices=stores)], other: _Store) -> str:
+        return ""
+
+    schema = _graph_of(save).schemas.inputs_schema()
+    assert schema["properties"]["own"]["description"].endswith(": The main one")
+    assert schema["$defs"].keys() == {"_Store"}
+    assert schema["$defs"]["_Store"]["properties"]["kind"]["description"] == _WORDS
 
 
 def _gives(value_type: Any) -> Callable[..., Any]:

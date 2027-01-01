@@ -12,15 +12,24 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, TypeAliasType, get_args, get_origin
 
-from pydantic import MISSING, WithJsonSchema
+from pydantic import MISSING
 from pydantic.json_schema import JsonSchemaMode
 
-from conductor._internal.base import with_arguments, with_keys
+from conductor._internal.base import annotated, union_of, with_arguments, with_keys
 from conductor._internal.port import Port, PortDescription
-from conductor._internal.types import Type, words_of_choices
+from conductor._internal.series import Series
+from conductor._internal.types import (
+    Choice,
+    Type,
+    aliased,
+    is_alias,
+    split_hint,
+    union_members,
+    words_of_choices,
+)
 
 if TYPE_CHECKING:
     from .type import Graph
@@ -36,7 +45,7 @@ class GraphSchemas:
     or a description: ``pg: Postgres - One server, SQL``. A port's own are in the port's ``description``, also those of
     a ``Series``' items, in the registry's words (``registry.reword``). Those inside a value, such as a model's field,
     are in the ``description`` there. The ``$defs`` are at the root, and a class that several ports use is one
-    definition, but for an enum that is a port's whole value, which is written in its property.
+    definition.
 
     Each call returns a new ``dict``, which the caller may change. No node is called, and the graph may have problems:
     the schema is then that of the ports it has.
@@ -85,14 +94,9 @@ def _object_schema(
     # The types become the items of one tuple, so pydantic writes them all in one document: a class that several of
     # them use is one definition, and two classes that share a name get longer ones. The names of the ports stay out
     # of it, since pydantic would take one like "$ref" for a keyword.
-    #
-    # A port with choices brings its own JSON schema, which has the ids alone: its description says what each means, in
-    # the words of the registry.
     hints = tuple(
-        Annotated[Any, WithJsonSchema(each.json_schema(mode))]
-        if port.choices
-        else _hint(each, mode)
-        for port, each in zip(ports.values(), types, strict=True)
+        _with_ids_alone(hint) if port.choices else hint
+        for port, hint in zip(ports.values(), (_hint(each, mode) for each in types), strict=True)
     )
     together = Type(with_arguments(tuple, hints)).worded_json_schema(mode)
     properties = {}
@@ -113,6 +117,29 @@ def _object_schema(
         schema["$defs"] = together["$defs"]
     # the types and the descriptions keep parts of it, and the caller may change what it gets
     return deepcopy(schema)
+
+
+def _with_ids_alone(hint: Any) -> Any:
+    """Returns the hint of a port that has choices, with their ids and without their titles and descriptions.
+
+    The port's description says those, in the words of the registry. The choices are those of the value, or of the
+    items of a list: a ``Series``, or an output in a loop. A ``type`` alias ``Kind`` becomes an alias ``Kind_ids``. It
+    stays an alias, so a serializer or a validator written over it still is over its choices. It has a name of its own,
+    since the fields that use ``Kind`` need the definition with the words.
+    """
+    bare, param, others = split_hint(hint)
+    if param.choices is not None:
+        ids = [each.id if isinstance(each, Choice) else each for each in param.choices]
+        param = replace(param, choices=ids)
+
+    def inside(member: Any) -> Any:
+        if is_alias(member):
+            return TypeAliasType(f"{member.__name__}_ids", _with_ids_alone(aliased(member)))
+        if get_origin(member) in (list, Series):
+            return with_arguments(get_origin(member), tuple(map(_with_ids_alone, get_args(member))))
+        return member
+
+    return annotated(union_of(map(inside, union_members(bare))), *others, param)
 
 
 def type_written(port: Port, may_be_none: Sequence[bool]) -> Type:
