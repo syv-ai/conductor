@@ -73,6 +73,7 @@ from conductor._internal.node import (
     SubgraphDefinition,
     context_parameter,
     input_ports,
+    is_async,
     required_constants,
     required_inputs,
 )
@@ -116,7 +117,7 @@ def check_registry[C](
         examples: Calls to make, by node id. Each call is a mapping from input name to value, such as
             ``{"upper": [{"text": "hi"}]}``. For an older version of a node, use ``(id, version)`` as the key. A
             node with no example has its hooks checked, but its function is never called.
-        context: The run's context, passed to each example's run the way ``graph.run(context=...)`` takes it.
+        context: The run's context, passed to each example's run the way ``graph.run_sync(context=...)`` takes it.
             It is needed when the registry's nodes take ``Context[X]``.
 
     Returns:
@@ -165,7 +166,7 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
             read(Document(pages=["a"]))
 
     With a registry that names no ``event_type``, a stream drops what a node emits, and so does this: the list stays
-    empty. A graph run inside the block sets its own scope for each call, as it always does, so ``run.resume()``
+    empty. A graph run inside the block sets its own scope for each call, as it always does, so ``run.resume_sync()``
     there still drops what its nodes emit.
 
     Args:
@@ -417,7 +418,7 @@ def _run_problems(
     if graph.problems:
         return _not_compiled(version, graph.problems)
     try:
-        run = graph.run(context=context)
+        run = graph.run_sync(context=context)
     except InvalidCallError as refused:
         return [
             problems.example_refused(
@@ -483,7 +484,8 @@ def _watched(
     function = version.function
     changed: list[str] = []
 
-    def watched(*context: Any, **kwargs: Any) -> Any:
+    @contextlib.contextmanager
+    def watching(kwargs: Mapping[str, Any]) -> Iterator[None]:
         before: dict[str, object] = {}
         for name, value in kwargs.items():
             try:
@@ -495,7 +497,7 @@ def _watched(
             ):  # a value that isn't equal to its own copy, like NaN or an object without __eq__, can't be checked
                 before[name] = kept
         try:
-            return function(*context, **kwargs)
+            yield
         finally:
             changed.extend(
                 name
@@ -503,8 +505,18 @@ def _watched(
                 if name not in changed and not _same(value, kwargs[name])
             )
 
+    def watched(*context: Any, **kwargs: Any) -> Any:
+        with watching(kwargs):
+            return function(*context, **kwargs)
+
+    async def watched_async(*context: Any, **kwargs: Any) -> Any:
+        with watching(kwargs):
+            return await function(*context, **kwargs)
+
     return dataclasses.replace(
-        version, function=watched, policy=dataclasses.replace(version.policy, retries=0)
+        version,
+        function=watched_async if is_async(version) else watched,
+        policy=dataclasses.replace(version.policy, retries=0),
     ), changed
 
 

@@ -1,6 +1,6 @@
 """Nodes: the building blocks a graph is made of.
 
-A node is a step in a graph. Most nodes are a plain Python function under ``@node``. Its typed parameters are the
+A node is a step in a graph. Most nodes are a Python function under ``@node``. Its typed parameters are the
 node's inputs, and its return type gives its outputs::
 
     @node("shout", title="Shout", description="Shouts a line.")
@@ -46,6 +46,7 @@ from .type import (
     input_default,
     input_names,
     input_ports,
+    is_async,
     output_names,
     required_constants,
     required_inputs,
@@ -89,6 +90,7 @@ __all__ = [
     "input_default",
     "input_names",
     "input_ports",
+    "is_async",
     "node",
     "node_definition",
     "output_names",

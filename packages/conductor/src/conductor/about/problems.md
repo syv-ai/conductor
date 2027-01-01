@@ -8,7 +8,7 @@ This page is printed from the code: each kind of problem from the function that 
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Annotated, Protocol, TypedDict
 

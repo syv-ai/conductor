@@ -101,7 +101,7 @@ def _run(definition: Any, *more: Any, edges: list[list[str]] | None = None, **va
         registry_of(definition, *more),
     )
     assert not graph.problems, graph.problems
-    return graph.run().resume()
+    return graph.run_sync().resume_sync()
 
 
 def test_an_answer_to_a_series_of_dates_is_read_from_its_json() -> None:
@@ -110,7 +110,7 @@ def test_an_answer_to_a_series_of_dates_is_read_from_its_json() -> None:
         raise Ask("Which days?")
 
     run = _run(days)
-    assert run.with_answers("q", ["2026-01-01"]).resume().outputs == {
+    assert run.with_answers("q", ["2026-01-01"]).resume_sync().outputs == {
         "result": [datetime.date(2026, 1, 1)]
     }
 
@@ -295,7 +295,7 @@ def test_a_list_into_an_input_that_takes_a_list_is_the_plain_mismatch_as_a_call_
         registry,
     )
     with pytest.raises(InvalidCallError) as refused:
-        given.run({"x": [1, 2]})  # refused for its items, not as a list
+        given.run_sync({"x": [1, 2]})  # refused for its items, not as a list
     assert [p.type for p in refused.value.problems] == ["invalid_input"]
 
 
@@ -403,9 +403,9 @@ def test_a_limit_of_a_field_is_checked_on_each_value() -> None:
 
     graph = Graph.compile(make_graph(repeat, inputs={"times": "repeat.times"}), registry_of(repeat))
 
-    assert graph.run({"text": "a", "times": 3}).outputs == {"result": "aaa"}
+    assert graph.run_sync({"text": "a", "times": 3}).outputs == {"result": "aaa"}
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"text": "a", "times": 4})
+        graph.run_sync({"text": "a", "times": 4})
     assert [problem.type for problem in refused.value.problems] == ["invalid_input"]
 
 
@@ -446,7 +446,7 @@ def test_what_else_a_field_checks_is_pydantics_as_other_metadata_is(
         registry_of(give, take),
     )
 
-    assert graph.run().cause.type == "invalid_edge_value"
+    assert graph.run_sync().cause.type == "invalid_edge_value"
 
 
 def test_a_field_that_tells_a_union_apart_is_read_as_the_discriminator() -> None:
@@ -991,7 +991,7 @@ def test_a_union_whose_members_json_tells_apart_reads_back_as_each_values_own_cl
         return value
 
     graph = Graph.compile(make_graph(bird), registry_of(bird))
-    run = graph.run({})
+    run = graph.run_sync({})
 
     read_back = Run.from_json(run.to_json(), graph).outputs["result"]
     assert type(read_back) is type(value) and read_back == value
@@ -1169,7 +1169,7 @@ def test_a_models_class_variables_are_not_its_fields() -> None:
             registry_of(address, shout),
         )
 
-    assert compiled("city").run().outputs == {"result": "AARHUS"}
+    assert compiled("city").run_sync().outputs == {"result": "AARHUS"}
     for wrong in ("town", "type_id"):
         graph = compiled(wrong)
         assert [problem.type for problem in graph.problems] == ["unknown_output_field"]
@@ -1282,12 +1282,12 @@ def test_a_function_in_a_hint_is_told_apart_by_where_it_is_written() -> None:
         return local
 
     calls: list[str] = []
-    first = _shout_checked_by(local, calls).run({"text": "a"})
-    _shout_checked_by(local, calls).with_inputs({"text": "a"}, previous=first).resume()
+    first = _shout_checked_by(local, calls).run_sync({"text": "a"})
+    _shout_checked_by(local, calls).with_inputs({"text": "a"}, previous=first).resume_sync()
     assert calls == ["a"]
     _shout_checked_by(another_of_the_same_name(), calls).with_inputs(
         {"text": "a"}, previous=first
-    ).resume()
+    ).resume_sync()
     assert calls == ["a", "a"]
 
 
@@ -1323,9 +1323,9 @@ def shout(
 
 graph = Graph.compile(make_graph(shout), registry)
 if sys.argv[2] == "0":
-    open(sys.argv[1], "w").write(graph.run({"text": " a "}).to_json())
+    open(sys.argv[1], "w").write(graph.run_sync({"text": " a "}).to_json())
 else:
-    again = Run.from_json(open(sys.argv[1]).read(), graph).again({"text": " a "})
+    again = Run.from_json(open(sys.argv[1]).read(), graph).again_sync({"text": " a "})
     print(again.outputs, "calls:", len(calls))
 """
 
@@ -1480,7 +1480,7 @@ def test_an_edge_reads_a_field_of_a_generic_typed_dict_by_its_filled_in_type() -
         make_graph(make, double, edges=[("make.result.value", "double.n")]), registry
     )
     assert graph.problems == []
-    assert graph.run({}).results["double"]["result"] == 4
+    assert graph.run_sync({}).results["double"]["result"] == 4
     unknown = Graph.compile(
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
@@ -1509,7 +1509,7 @@ def test_a_generic_typed_dict_left_unfilled_reads_its_open_field_as_any() -> Non
         registry_of(make, shout),
     )
     assert graph.problems == []
-    assert graph.run({}).results["shout"]["result"] == "X"
+    assert graph.run_sync({}).results["shout"]["result"] == "X"
 
 
 @pytest.mark.parametrize(
@@ -1550,7 +1550,7 @@ def test_every_reader_of_a_rows_fields_finds_the_same_fields(row: Any) -> None:
         registry_of(make, double),
     )
     assert graph.problems == []
-    assert graph.run({}).results["double"]["result"] == [2, 4]
+    assert graph.run_sync({}).results["double"]["result"] == [2, 4]
 
 
 @pytest.mark.parametrize("row", [_PartialPair, _SomePair], ids=["total-false", "not-required"])
@@ -1583,7 +1583,7 @@ def test_a_row_that_may_leave_a_field_out_is_read_alike_by_an_edge_and_refused_a
         make_graph(make, take, edges=[("make.result", "take.pair")]), registry_of(make, take)
     )
     assert whole.problems == []
-    assert whole.run({}).results["take"]["result"] == 3
+    assert whole.run_sync({}).results["take"]["result"] == 3
     picked = Graph.compile(
         make_graph(give, double, edges=[("give.result.value", "double.n")]),
         registry_of(give, double),
@@ -1618,7 +1618,7 @@ def test_a_row_without_a_field_its_input_may_do_without_fits_it(row: Any) -> Non
         make_graph(make, take, edges=[("make.result", "take.pair")]), registry_of(make, take)
     )
     assert graph.problems == []
-    assert graph.run({}).results["take"]["result"] == 0
+    assert graph.run_sync({}).results["take"]["result"] == 0
     # the other way round, a row that may leave out a field the input requires doesn't fit it
 
     @node("give", title="Give", description="For a test.")
@@ -1671,7 +1671,7 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         make_graph(make, double, edges=[("make.result.value", "double.n")]), registry
     )
     assert taken.problems == []
-    assert taken.run({}).results["double"]["result"] == 4
+    assert taken.run_sync({}).results["double"]["result"] == 4
     refused = Graph.compile(
         make_graph(make, shout, edges=[("make.result.value", "shout.text")]), registry
     )
@@ -1744,7 +1744,7 @@ def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
         assert [problem.type for problem in graph.problems] == seen
         return
     assert graph.problems == []
-    run = graph.run({}).resume()
+    run = graph.run_sync({}).resume_sync()
     if isinstance(seen, int):
         assert run.results["use"]["result"] == seen
     else:
@@ -1762,7 +1762,7 @@ def test_a_node_declared_to_return_a_bare_typing_tuple_returns_any_tuple() -> No
         return (1, 2)
 
     made = _declared("pair", pair)
-    run = Graph.compile(make_graph(made), registry_of(made)).run({})
+    run = Graph.compile(make_graph(made), registry_of(made)).run_sync({})
     assert run.status == "complete"
     assert run.results["pair"]["result"] == (1, 2)
 
@@ -1786,7 +1786,7 @@ def test_a_field_of_a_bare_typing_dict_wires_as_one_of_a_dict() -> None:
         registry_of(made, user),
     )
     assert graph.problems == []
-    assert graph.run({}).results["greet"]["result"] == "Hi Ida"
+    assert graph.run_sync({}).results["greet"]["result"] == "Hi Ida"
 
 
 _A_NODE_WITH_A_SERIES_OF_A_LITERAL = """
@@ -1813,9 +1813,9 @@ def count(sizes: Series[Literal["m", "s"]]) -> int:
 
 graph = Graph.compile(make_graph(count), registry)
 if sys.argv[2] == "alone":
-    open(sys.argv[1], "w").write(graph.run({"sizes": ["m", "s"]}).to_json())
+    open(sys.argv[1], "w").write(graph.run_sync({"sizes": ["m", "s"]}).to_json())
 else:
-    again = Run.from_json(open(sys.argv[1]).read(), graph).again({"sizes": ["m", "s"]})
+    again = Run.from_json(open(sys.argv[1]).read(), graph).again_sync({"sizes": ["m", "s"]})
     print(again.outputs, "calls:", len(calls))
 """
 
@@ -1901,7 +1901,7 @@ def test_choices_on_one_member_of_an_alias_are_no_choices_of_the_port(hint: Any)
     for value in (1, "s"):
         assert (
             Graph.compile(make_graph(definition), registry_of(definition))
-            .run({"value": value})
+            .run_sync({"value": value})
             .status
             == "complete"
         )

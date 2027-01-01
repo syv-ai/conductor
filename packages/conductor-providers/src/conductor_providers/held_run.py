@@ -23,7 +23,8 @@ import asyncio
 import contextlib
 from asyncio import Event as AsyncioEvent
 from asyncio import Lock
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from threading import Event
 from typing import Any
@@ -62,7 +63,7 @@ def refuse_a_context_without_a_run_id(context: Callable[..., Any]) -> None:
     if not can_be_called_with(context, "run_id", {}, Event()):
         raise TypeError(
             "the worker's context can't be called as context(run_id, metadata, stop); give it a function that takes the "
-            "run's id, the run's metadata and a stop event, in that order"
+            "run's id, the run's metadata and a stop event, in that order, and returns an async context manager"
         )
 
 
@@ -75,15 +76,15 @@ class ResumeSettings:
 
     Attributes:
         nodes_for: The registry for a run's metadata.
-        context: The run's context, from its id, its metadata and the resume call's stop event; ``None`` for no
-            context.
+        context: The run's context, as an async context manager, from its id, its metadata and the resume call's stop
+            event; ``None`` for no context.
         checkpoint_every: The fewest seconds from when one save of a running run landed to the next.
         timeout: The seconds one resume call may take; ``None`` for no limit.
         handing_back: Set when the worker shuts down, so every resume call hands its run back.
     """
 
     nodes_for: Callable[[Any], NodeRegistry[Any]]
-    context: Callable[[str, Any, Event], Any] | None
+    context: Callable[[str, Any, Event], AbstractAsyncContextManager[Any]] | None
     checkpoint_every: float
     timeout: float | None
     handing_back: AsyncioEvent
@@ -123,23 +124,60 @@ class ResumeSettings:
         """``loaded``, on a thread."""
         return await asyncio.to_thread(self.loaded, row.stored, metadata)
 
-    def context_for(self, run_id: str, metadata: Any, stop: Event) -> Any:
-        """The context of a resume call: ``context(run_id, metadata, stop)``, or ``None`` when the worker has none.
+    @contextlib.asynccontextmanager
+    async def context_for(self, run_id: str, metadata: Any, stop: Event) -> AsyncGenerator[Any]:
+        """The time of a resume call, with its context: what ``context(run_id, metadata, stop)`` gives as it is entered,
+        or ``None`` when the worker has none. The host closes what it opened as it is left.
 
-        Call it on a thread: the host's ``context`` may read a database.
+        Raises:
+            TypeError: The host's ``context`` returned something else than an async context manager.
         """
-        return None if self.context is None else self.context(run_id, metadata, stop)
+        if self.context is None:
+            yield None
+            return
+        entered = self.context(run_id, metadata, stop)
+        # a plain function that returns the context itself is told what to write
+        if not isinstance(entered, AbstractAsyncContextManager):
+            raise TypeError(
+                f"the worker's context returned a {type(entered).__name__}, not an async context manager. Write it as an "
+                "async def that yields the context, with contextlib.asynccontextmanager above it, or return "
+                "contextlib.nullcontext(...) with the context when there is nothing to close"
+            )
+        async with entered as context:
+            yield context
 
 
-class _AnySet(Event):
-    """An event that is set once any of ``events`` is, for a stream, which takes one event to stop for."""
+class _HandBack(Event):
+    """A stream's ``hand_back``: set once the resume call is to stop, or the worker shuts down.
 
-    def __init__(self, *events: AsyncioEvent | Event) -> None:
+    Attributes:
+        heard: Whether the stream has seen it set, so it hands the run back whatever comes after.
+    """
+
+    def __init__(self, stop: Event, shutting_down: AsyncioEvent) -> None:
         super().__init__()
-        self._events = events
+        self._events = (stop, shutting_down)
+        self.heard = False
 
     def is_set(self) -> bool:
-        return any(event.is_set() for event in self._events)
+        self.heard = self.heard or any(event.is_set() for event in self._events)
+        return self.heard
+
+
+class _CancelCalls(Event):
+    """A stream's ``cancel``: set once the resume call is to stop and the stream has heard the ``hand_back``.
+
+    So the stream still hands the run back, going on, and cancels the calls of ``async def`` nodes it would wait for. Set
+    any sooner, it would end the run ``cancelled``, which takes no replies any more. A worker that shuts down never sets
+    it, since it keeps what the calls going on give.
+    """
+
+    def __init__(self, stop: Event, hand_back: _HandBack) -> None:
+        super().__init__()
+        self._stop, self._hand_back = stop, hand_back
+
+    def is_set(self) -> bool:
+        return self._hand_back.heard and self._stop.is_set()
 
 
 class _HostFailedError(Exception):
@@ -293,9 +331,12 @@ class HeldRun:
     async def _resume_call(self) -> Callable[[RunState], Stopped]:
         """Make one resume call and store its events and checkpoints.
 
-        The worker never cancels the call. It stops it with ``hand_back``, whatever it stops it for, so the run comes
+        The worker never cancels the run. It stops the call with ``hand_back``, whatever it stops it for, so the run comes
         back going on, and can still take the replies queued for it. The row's state then says whether it was
-        cancelled.
+        cancelled. Unless the worker shuts down, the calls of ``async def`` nodes are cancelled then (``_CancelCalls``).
+
+        The host's context is entered on the event loop before the stream starts, and left once the stream has ended and
+        no call on the loop uses it any more.
 
         Returns:
             What the row takes now that the call is over, worked out from the state it has by then, for ``_finish``: of
@@ -309,6 +350,8 @@ class HeldRun:
         settings, row = self._settings, self._row
         # the run as the row has it, which a failed run lists and is given its queue; nothing, until it is loaded
         last: Run[Any] | None = None
+        # ``last`` as JSON once it is newer than the row has it: the run as the stream ended it
+        saved: str | None = None
         # how many calls waited, and had failed and been skipped, at this call's last checkpoint; none is written yet
         listed: tuple[int, int] | None = None
         # why calls failed: a run handed back keeps no cause, so only the log and the events tell of them
@@ -319,18 +362,20 @@ class HeldRun:
             graph = await asyncio.to_thread(Graph.compile, row.stored.graph, nodes)
             run = await asyncio.to_thread(settings.loaded, row.stored, row.metadata, graph)
             last = run
-            context = await self._from_host(
-                settings.context_for, row.stored.id, row.metadata, self._stop
-            )
-            stream = run.stream(
-                context=context,
-                timeout=settings.timeout,
-                hand_back=_AnySet(self._stop, settings.handing_back),
-                checkpoint_every=settings.checkpoint_every,
-            )
-            async with contextlib.aclosing(
-                stream
-            ):  # leaving it ends the call before its next node call
+            hand_back = _HandBack(self._stop, settings.handing_back)
+            async with (
+                self._context(row) as context,
+                # leaving the stream ends the call before its next node call
+                contextlib.aclosing(
+                    run.stream(
+                        context=context,
+                        timeout=settings.timeout,
+                        hand_back=hand_back,
+                        cancel=_CancelCalls(self._stop, hand_back),
+                        checkpoint_every=settings.checkpoint_every,
+                    )
+                ) as stream,
+            ):
                 async for event in stream:
                     if isinstance(event, RunCheckpoint):
                         # written before the next event is asked for, so the stream makes no new copy meanwhile
@@ -338,8 +383,10 @@ class HeldRun:
                         last = event.run  # the run as the row has it, once the write lands
                     elif isinstance(event, RunEnd):
                         # written here, so a run that can't be written fails this call (run_unwritable)
-                        saved = await asyncio.to_thread(event.run.to_json)
-                        return lambda state: state.ended_with(event, saved)
+                        written = await asyncio.to_thread(event.run.to_json)
+                        # so a context that raises as it closes loses no call the run made
+                        last, saved = event.run, written
+                        return lambda state: state.ended_with(event, written)
                     else:
                         if isinstance(event, NodeFailed):
                             failures.append(event.cause)
@@ -390,7 +437,42 @@ class HeldRun:
             log.exception("resuming run %s failed", self.run_id, extra=self._log_extra)
             raised = error.__cause__ if isinstance(error, _HostFailedError) else error
             cause = raised_outside_a_node(error=type(raised).__name__)
-        return lambda state: state.failed(cause, last)
+        return lambda state: state.failed(cause, last, saved)
+
+    @contextlib.asynccontextmanager
+    async def _context(self, row: RunRow[Any]) -> AsyncGenerator[Any]:
+        """The time of this resume call, with the context the host gives it (``ResumeSettings.context_for``).
+
+        What the resume call raises inside it comes out as it is, whatever the host's context manager does: also when it
+        swallows it, or raises something else as it closes. That is logged then.
+
+        Raises:
+            StoreFailedError: The host's code read the worker's store, and the store failed.
+            _HostFailedError: The host's code raised anything else, as it opened the context or as it closed it.
+        """
+        inside: BaseException | None = None
+        try:
+            async with self._settings.context_for(
+                row.stored.id, row.metadata, self._stop
+            ) as context:
+                try:
+                    yield context
+                except BaseException as error:
+                    inside = error
+                    raise
+        except Exception as error:
+            if inside is None:
+                if isinstance(error, StoreFailedError):
+                    raise
+                raise _HostFailedError from error
+            if error is not inside:
+                log.exception(
+                    "the context of run %s raised as it closed, after what had ended the resume call",
+                    self.run_id,
+                    extra=self._log_extra,
+                )
+        if inside is not None:
+            raise inside
 
     async def _from_host[**Params, T](
         self, function: Callable[Params, T], *args: Params.args, **kwargs: Params.kwargs

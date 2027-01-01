@@ -556,6 +556,7 @@ async def test_each_call_gives_the_run_as_another_worker_left_it_when_that_one_t
     gating = Worker(store, nodes_for=lambda metadata: registry, hold_runs=True)
 
     async with worker.serving(), gating.serving():
+        await store.swept.wait()  # so no sweep takes the run before its create does
         created = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
         answered = await worker.answer(created.id, {waiting_id: True}, allows=EVERY_RUN)
         again = await worker.again(created.id, {"text": "z"}, ANNA, allows=EVERY_RUN)

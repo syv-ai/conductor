@@ -250,4 +250,4 @@ def test_a_value_found_is_a_copy_so_changing_it_leaves_the_graph_as_it_was():
     found["id"] = "changed"
 
     assert list(graph.values_of(dict)) == [(("k", "value"), {"id": "a"})]
-    assert graph.run().outputs["v"] == {"id": "a"}
+    assert graph.run_sync().outputs["v"] == {"id": "a"}

@@ -59,13 +59,13 @@ You wire a subgraph like any other node. Its inputs and outputs are the ones its
 ```python
 graph = Graph.compile(make_graph(split, shout, join), registry)
 
-print(graph.run({"text": "hi there"}).outputs)  # {'result': 'HI! THERE!'}
+print(graph.run_sync({"text": "hi there"}).outputs)  # {'result': 'HI! THERE!'}
 print(graph.describe().nodes["shout"].per_item_of)  # split.result
 ```
 
 `split` returns a list of words, and `shout` takes one text. So `shout` runs once per word, and `per_item_of` says which list it loops over.
 
-The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again(...)` reuses their earlier outputs too.
+The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again_sync(...)` reuses their earlier outputs too.
 
 A subgraph takes no `Policy` of its own. It's never called itself. Only its inner nodes are.
 
@@ -93,7 +93,7 @@ registry.add(side_by_side)
 both = Graph.compile(make_graph(side_by_side), registry)
 
 print(list(both.inputs))  # ['keen', 'loud']
-print(both.run({"loud": "a", "keen": "b"}).outputs)  # {'keen': 'b!', 'loud': 'A'}
+print(both.run_sync({"loud": "a", "keen": "b"}).outputs)  # {'keen': 'b!', 'loud': 'A'}
 ```
 
 `upper` and `exclaim` both take `text` and both return `result`. Two graph inputs can't share a name, so `inputs=` and `outputs=` give them names of their own. Without them, `make_graph` raises `graph_inputs_share_a_name` and `graph_outputs_share_a_name`.
@@ -146,7 +146,7 @@ graph = Graph.compile(
     make_graph(both_per_word, beside, edges=[("per-word.loud", "beside.loud"), ("per-word.keen", "beside.keen")]),
     registry,
 )
-print(graph.run({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
+print(graph.run_sync({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
 print(graph.describe().nodes["beside"].per_item_of)  # per-word/split.result
 ```
 
@@ -179,7 +179,7 @@ per_line = subgraph(
 registry.add(per_line)
 
 graph = Graph.compile(make_graph(per_line, join, edges=[("per-line.result", "join.texts")]), registry)
-run = graph.run({"text": "a,b;c"})
+run = graph.run_sync({"text": "a,b;c"})
 
 print(run.results["per-line"]["result"])  # [['A', 'B'], ['C']]
 print(run.results["join"]["result"])  # ['A B', 'C']
@@ -241,7 +241,7 @@ one_round = registry.subgraph(
 )
 
 graph = Graph.compile(make_graph(one_round, one_round, one_round), registry)
-run = graph.run({"draft": "abcde"})
+run = graph.run_sync({"draft": "abcde"})
 print(run.outputs)  # {'result': 'abcde+++'}
 print([run.progress.nodes[f"round-{n}/improve"].skipped for n in (1, 2, 3)])  # [0, 1, 1]
 ```
@@ -265,7 +265,7 @@ graph = Graph.compile(
     make_graph(split, maybe, shout, edges=[("split.result", "maybe.text"), ("maybe.result", "shout.text")]),
     registry,
 )
-run = graph.run({"text": "hi none"})
+run = graph.run_sync({"text": "hi none"})
 
 print(run.results["shout"])  # {'result': ['HI!', None]}
 for call in run.none_input_calls:
@@ -297,7 +297,7 @@ graph = Graph.compile(make_graph(split, maybe, side_by_side, edges=[
     ("maybe.result", "both.loud"),
     ("split.result", "both.keen"),
 ]), registry)
-print(graph.run({"text": "hi none"}).results["both"])  # {'keen': ['hi!', 'none!'], 'loud': ['HI', None]}
+print(graph.run_sync({"text": "hi none"}).results["both"])  # {'keen': ['hi!', 'none!'], 'loud': ['HI', None]}
 ```
 
 ## A subgraph is compiled alone
@@ -385,12 +385,12 @@ So an editor marks the subgraph node in the outer graph, and shows the problems 
 
 ```python
 graph = Graph.compile(make_graph(split, shout, join), registry)
-run = graph.run({"text": "hi there"})
+run = graph.run_sync({"text": "hi there"})
 print(run.results["shout"])  # {'result': ['HI!', 'THERE!']}
 print(run.results["shout/upper"])  # {'result': ['HI', 'THERE']}
 print(list(run.results))  # ['split', 'shout/upper', 'shout/exclaim', 'shout', 'join']
 
-again = run.again(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
+again = run.again_sync(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
 ```
 
 `run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.

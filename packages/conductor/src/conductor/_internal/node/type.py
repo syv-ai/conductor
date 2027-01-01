@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -157,8 +158,9 @@ class _Version:
 class FunctionDefinition[**P, R](_Version):
     """A version of a node that is a Python function.
 
-    ``@node`` on a ``def`` makes one. It is frozen, and it can be called with the function's own signature, so a
-    node is tested by calling it. A host gets it from ``registry[id]`` or ``registry.values()``.
+    ``@node`` on a ``def`` or an ``async def`` makes one. It is frozen, and it can be called with the function's own
+    signature, so a node is tested by calling it: ``upper("a")``, or ``await fetch(url)`` for an ``async def``. A host
+    gets it from ``registry[id]`` or ``registry.values()``.
 
     Attributes:
         function: The function each call runs.
@@ -355,6 +357,11 @@ def context_parameter(definition: FunctionDefinition[..., object]) -> ContextPar
     Each call gets the run's context there, first by position.
     """
     return definition._context
+
+
+def is_async(definition: FunctionDefinition[..., object]) -> bool:
+    """Whether a node's function is an ``async def``, so each call is awaited on an event loop."""
+    return inspect.iscoroutinefunction(definition.function)
 
 
 def code_text(definition: FunctionDefinition[..., object]) -> str:

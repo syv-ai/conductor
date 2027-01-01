@@ -14,14 +14,15 @@ A worker keeps each run as a row in a store. `SqliteRunStore` is one that comes 
 
 The test suite runs this page as written: two uvicorn workers on one SQLite file, one of them killed mid-run, one shut down mid-run, and two answers sent to one run at once.
 
-**When to run your own instead.** The worker calls nodes on threads of its own process, so it can't stop a node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, save `run.to_json()` before you start, so a kill before the first checkpoint loses no inputs. Then loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
+**When to run your own instead.** The worker calls nodes in its own process, so it can't stop a `def` node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, save `run.to_json()` before you start, so a kill before the first checkpoint loses no inputs. Then loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
 
 ## The smallest app
 
 You need three things: a store, which keeps the runs, a worker, which does the real work, and the router, which puts routes in front of it. Save this as `app.py`. It has one node, which asks a person to approve an invoice:
 
 ```python
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from threading import Event
 from typing import Annotated
@@ -62,10 +63,15 @@ def approve(invoice: str) -> bool:
     raise Ask(f"Approve {invoice}?")
 
 
+@asynccontextmanager
+async def run_context(run_id: str, metadata: dict[str, str], stop: Event) -> AsyncGenerator[HostContext]:
+    yield HostContext(metadata["user"], stop, run_id)
+
+
 worker = Worker(
     SqliteRunStore("runs.db"),
     nodes_for=lambda metadata: registry,
-    context=lambda run_id, metadata, stop: HostContext(metadata["user"], stop, run_id),
+    context=run_context,
 )
 app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
@@ -260,15 +266,44 @@ def why_it_stopped(view: RunView) -> str | None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` function returns. The worker calls it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. A function that can't take those three is refused with a `TypeError` when the worker is made. It calls `context` and `nodes_for` on a thread, so either may read your database. Neither can ask for the running event loop there: [save it when your app starts](#the-event-loop). Several calls can run at once, so a cache `nodes_for` keeps must be safe to use from several threads.
+A node that takes the run's context as its first parameter gets what your `context` yields. It is an async context manager, as FastAPI's `lifespan` is. The worker enters it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. It leaves it once the nodes are done. A function that can't take those three is refused with a `TypeError` when the worker is made.
 
-Each run's nodes are called on threads of their own. So give a node a way to connect, never an open connection, and let the node open its own:
+So you can open a session for a run, on your app's event loop, and close it after:
+
+```python
+import httpx
+
+from conductor import Context, Policy
+
+fetching = NodeRegistry(context_type=httpx.AsyncClient)
+
+
+@fetching.node("fetch", policy=Policy(concurrency=4))
+async def fetch(client: Context[httpx.AsyncClient], url: str) -> str:
+    """Fetches a page."""
+    return (await client.get(url)).text
+
+
+@asynccontextmanager
+async def client_for_a_run(
+    run_id: str, metadata: dict[str, str], stop: Event
+) -> AsyncGenerator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(headers={"X-User": metadata["user"]}) as client:
+        yield client
+
+
+fetching_worker = Worker(
+    SqliteRunStore("fetched.db"), nodes_for=lambda metadata: fetching, context=client_for_a_run
+)
+```
+
+What `context` raises, as it opens or as it closes, ends the run `failed` with `raised_outside_a_node`, and a resume tries again. The calls it made are kept. It runs on the event loop, so await what it reads, or read it with `asyncio.to_thread`. `nodes_for` is a plain function the worker calls on a thread, so it may read your database. Several calls can run at once, so a cache it keeps must be safe to use from several threads.
+
+A `def` node is called on a thread. Few connections may be used from another thread than the one that made them, so give such a node a way to connect, and let it open its own:
 
 ```python
 import sqlite3
 from contextlib import closing
-
-from conductor import Context
 
 
 @registry.node("count_runs")
@@ -279,7 +314,7 @@ def count_runs(ctx: Context[HostContext], status: str) -> int:
         return count
 ```
 
-A cancel stops a run before its next node call, so a call that is already going on runs to its end. For a slow call that costs money, such as a language model streaming its reply, read the stop event. The worker sets it when the run is cancelled, when a decline of a question that waits is queued, or when another worker takes the run over.
+A cancel stops a run before its next node call, and cancels the calls of `async def` nodes that are going on ([how a node is stopped](writing-nodes.md#calling-an-async-client)). A call of a `def` node runs to its end. For a slow one that costs money, such as a language model streaming its reply, read the stop event. The worker sets it when the run is cancelled, when a decline of a question that waits is queued, or when another worker takes the run over.
 
 ```python
 from collections.abc import Iterator
@@ -303,37 +338,6 @@ def reply(ctx: Context[HostContext], prompt: str) -> str:
 ```
 
 Raise when you stop, and never return what you have so far. A value a node returns is kept, so a resume wouldn't call the node again.
-
-### The event loop
-
-A node that [calls an async client](writing-nodes.md#calling-an-async-client) needs your app's event loop. `asyncio.get_running_loop()` fails in `context`, which runs on a thread. So save the loop as the app starts, before the router's worker serves, and read it in `context`:
-
-```python
-import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
-
-@dataclass(frozen=True)
-class Services:
-    loop: asyncio.AbstractEventLoop  # and your client
-
-
-@asynccontextmanager
-async def save_loop(app: FastAPI) -> AsyncIterator[None]:
-    app.state.loop = asyncio.get_running_loop()
-    yield
-
-
-async_nodes = NodeRegistry(context_type=Services)
-async_app = FastAPI(lifespan=save_loop)
-async_worker = Worker(
-    SqliteRunStore("async_runs.db"),
-    nodes_for=lambda metadata: async_nodes,
-    context=lambda run_id, metadata, stop: Services(async_app.state.loop),
-)
-async_app.include_router(run_router(async_worker, metadata=run_metadata, run_filter=own_runs))
-```
 
 ### The run's id
 

@@ -160,7 +160,7 @@ def test_a_type_variable_is_what_arrives_on_the_edge_in_every_input_and_in_the_r
         "if_true": (False, "str"),
         "if_false": (False, "str"),
     }
-    assert graph.run().outputs == {"result": "A"}
+    assert graph.run_sync().outputs == {"result": "A"}
 
 
 def test_a_constant_and_a_graph_input_no_other_input_types_bind_no_type_variable_so_it_reads_as_any() -> (
@@ -168,8 +168,8 @@ def test_a_constant_and_a_graph_input_no_other_input_types_bind_no_type_variable
 ):
     with_constant = _compiled(keep, edges=[], constants={"keep": {"value": 3}})
     assert _types(with_constant, "keep") == {"value": (False, "Any"), "result": (False, "Any")}
-    assert with_constant.run().outputs == {"result": 3}
-    assert Graph.compile(make_graph(keep), registry_of(keep)).run({"value": "x"}).outputs == {
+    assert with_constant.run_sync().outputs == {"result": 3}
+    assert Graph.compile(make_graph(keep), registry_of(keep)).run_sync({"value": "x"}).outputs == {
         "result": "x"
     }
 
@@ -179,7 +179,7 @@ def test_an_output_is_checked_against_the_type_the_edge_bound() -> None:
     def liar[T](value: T) -> T:
         return 5  # type: ignore[return-value]
 
-    run = _compiled(text, liar, edges=[["text.result", "liar.value"]]).run()
+    run = _compiled(text, liar, edges=[["text.result", "liar.value"]]).run_sync()
     assert (run.status, run.cause.type) == ("failed", "invalid_output")
 
 
@@ -188,8 +188,8 @@ def test_the_choices_of_an_ask_are_checked_against_the_type_the_edge_bound() -> 
     def pick[T](value: T) -> T:
         raise Ask("Which?", choices=[1, 2])
 
-    asked_for_numbers = _compiled(number, pick, edges=[["number.result", "pick.value"]]).run()
-    asked_for_texts = _compiled(text, pick, edges=[["text.result", "pick.value"]]).run()
+    asked_for_numbers = _compiled(number, pick, edges=[["number.result", "pick.value"]]).run_sync()
+    asked_for_texts = _compiled(text, pick, edges=[["text.result", "pick.value"]]).run_sync()
     assert asked_for_numbers.status == "waiting"
     assert (asked_for_texts.status, asked_for_texts.cause.type) == ("failed", "invalid_ask")
 
@@ -197,9 +197,9 @@ def test_the_choices_of_an_ask_are_checked_against_the_type_the_edge_bound() -> 
 def test_a_series_wired_to_a_type_variable_is_looped_over_and_binds_the_item_type() -> None:
     graph = _compiled(texts, keep, edges=[["texts.result", "keep.value"]])
     assert _types(graph, "keep")["value"] == (False, "str")
-    assert graph.describe().nodes["keep"].per_item_of == "texts.result" and graph.run().outputs == {
-        "result": ["a", "b"]
-    }
+    assert graph.describe().nodes[
+        "keep"
+    ].per_item_of == "texts.result" and graph.run_sync().outputs == {"result": ["a", "b"]}
 
 
 def test_in_a_union_the_option_shaped_like_the_arriving_type_binds() -> None:
@@ -207,7 +207,10 @@ def test_in_a_union_the_option_shaped_like_the_arriving_type_binds() -> None:
     assert _types(from_table, "split")["result"] == (
         True,
         "{name: str, age: int}",
-    ) and from_table.run().outputs["result"] == [{"name": "a", "age": 1}, {"name": "b", "age": 2}]
+    ) and from_table.run_sync().outputs["result"] == [
+        {"name": "a", "age": 1},
+        {"name": "b", "age": 2},
+    ]
     from_list = _compiled(
         keep, split, edges=[["keep.result", "split.value"]], constants={"keep": {"value": [1, 2]}}
     )
@@ -226,7 +229,7 @@ def test_a_table_of_unknown_columns_binds_any() -> None:
         edges=[["anything.result", "split.value"], ["split.result.name", "upper.text"]],
     )
     assert graph.problems == [] and _types(graph, "split")["result"] == (True, "Any")
-    assert graph.run().outputs == {"result": ["A"]}
+    assert graph.run_sync().outputs == {"result": ["A"]}
 
 
 def test_a_variable_beside_none_binds_the_arriving_type_without_its_none() -> None:
@@ -263,7 +266,7 @@ def test_inside_a_value_the_none_of_a_union_takes_a_none_so_the_variable_binds_w
         make_graph(give_some, dropping, total_of), registry_of(give_some, dropping, total_of)
     )
     assert graph.problems == []
-    assert graph.run().outputs == {"result": 3}
+    assert graph.run_sync().outputs == {"result": 3}
 
 
 @node("text_or_a", title="Text or a", description="For a test.")
@@ -370,7 +373,7 @@ def test_a_variable_beside_a_literal_binds_what_arrives_at_both_of_its_places() 
             ["number.result", "text_or_a_and_one.y"],
         ],
     )
-    assert graph.problems == [] and graph.run().outputs == {"result": "zed3"}
+    assert graph.problems == [] and graph.run_sync().outputs == {"result": "zed3"}
 
 
 def test_a_bare_variable_binds_without_none_so_a_none_is_a_none_input() -> None:
@@ -392,7 +395,7 @@ def test_a_bare_variable_binds_without_none_so_a_none_is_a_none_input() -> None:
         "result": (False, "str"),
     }
     assert not graph.describe().nodes["seen"].inputs[0].port.json_schema.get("anyOf")
-    run = graph.run()
+    run = graph.run_sync()
     assert calls == [] and [(n.loc, n.input) for n in run.none_input_calls] == [
         (("seen",), "value")
     ]
@@ -410,7 +413,7 @@ def test_a_branch_node_with_a_none_input_leaves_both_branches_skipped() -> None:
         edges=[["returns-none.result", "decision.value"], ["decision.if_true", "maybe.value"]],
     )
     assert graph.problems == []
-    run = graph.run()
+    run = graph.run_sync()
     assert run.results["maybe"] == {"result": None} and [n.loc for n in run.none_input_calls] == [
         ("decision",)
     ]
@@ -530,7 +533,7 @@ def test_a_generic_dataclass_of_outputs_returns_one_branch_at_run_time() -> None
         upper,
         edges=[["text.result", "decision.value"], ["decision.if_false", "upper.text"]],
     )
-    run = graph.run()
+    run = graph.run_sync()
     assert (
         run.status == "complete"
         and run.results["decision"] == {"if_true": "a", "if_false": None}
@@ -603,7 +606,7 @@ def test_an_input_a_hook_adds_with_a_type_variable_is_bound_by_its_edge() -> Non
         (node_input.port.type, node_input.port.type_variables)
         for node_input in graph.describe().nodes["echo"].inputs
     ] == [("str", [])]
-    assert graph.run().outputs == {"result": "'a'"}
+    assert graph.run_sync().outputs == {"result": "'a'"}
 
 
 @pytest.mark.parametrize("kind", [kind_of, kind_of_constant])
@@ -618,7 +621,7 @@ def test_a_constant_for_a_type_variable_is_checked_by_the_type_the_edge_bound(ki
         text, kind, edges=[["text.result", f"{kind.id}.value"]], constants={kind.id: {"extra": "b"}}
     )
     assert taken.problems == []
-    assert taken.run().outputs == {"result": "str"}
+    assert taken.run_sync().outputs == {"result": "str"}
 
 
 @pytest.mark.parametrize("kind", [kind_of, kind_of_constant])
@@ -630,7 +633,7 @@ def test_a_constant_for_a_type_variable_is_converted_by_the_type_the_edge_bound(
         constants={kind.id: {"extra": 2}},
     )
     assert graph.problems == []
-    assert graph.run().outputs == {"result": "float"}
+    assert graph.run_sync().outputs == {"result": "float"}
 
 
 @pytest.mark.parametrize("kind", [kind_of, kind_of_constant])
@@ -670,4 +673,4 @@ def test_compute_outputs_reads_a_constant_or_default_by_the_type_the_edge_bound(
     graph = Graph.compile(record, registry_of(fraction, typed_by_extra))
     assert graph.problems == []
     assert _types(graph, "typed-by-extra")["result"] == (False, "float")
-    assert graph.run().outputs == {"result": float(constants.get("extra", 3))}
+    assert graph.run_sync().outputs == {"result": float(constants.get("extra", 3))}

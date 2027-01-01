@@ -238,7 +238,7 @@ def test_outputs_schema_takes_what_a_complete_run_writes():
             "groups": "groups.result",
         },
     )
-    run = graph.run({"count": 3})
+    run = graph.run_sync({"count": 3})
     written = json.loads(run.outputs_to_json())
     assert written["items"] == [None, [1, 0], [2, 0]]
     assert written["odd"] == [None, [1, None], [None, None]]

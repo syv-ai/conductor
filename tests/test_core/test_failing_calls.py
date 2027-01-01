@@ -110,7 +110,7 @@ def test_a_call_that_times_out_on_every_attempt_fails_without_waiting_for_any(re
         return text
 
     policy = Policy(attempt_timeout=0.05, retries=2, retry_delay=0.01)
-    run = _graph(hangs, policy).run({"text": "a"})
+    run = _graph(hangs, policy).run_sync({"text": "a"})
 
     assert (run.status, run.cause and run.cause.type, len(attempts)) == ("failed", "timeout", 3)
     assert not release.is_set()
@@ -126,7 +126,7 @@ def test_what_a_given_up_attempt_returns_is_used_if_its_retry_has_not_begun():
         return "late"
 
     policy = Policy(attempt_timeout=0.05, retries=1, retry_delay=60.0)
-    run = _graph(a_little_late, policy).run({"text": "a"}, timeout=BOUND)
+    run = _graph(a_little_late, policy).run_sync({"text": "a"}, timeout=BOUND)
 
     assert (run.status, run.outputs, len(attempts)) == ("complete", {"result": "late"}, 1)
 
@@ -154,7 +154,7 @@ def test_a_retry_that_a_late_return_made_needless_is_never_made():
 
     outputs = {"text": "slow.result", "word": "other.result"}
     graph = Graph.compile(make_graph(slow, other, edges=[], outputs=outputs), registry)
-    run = graph.run({"text": "a", "word": "b"})
+    run = graph.run_sync({"text": "a", "word": "b"})
 
     assert (run.outputs, attempts) == ({"text": "late", "word": "b"}, ["a"])
 
@@ -170,7 +170,7 @@ def test_a_given_up_attempt_that_raises_changes_nothing_and_its_retry_is_made():
         return "in time"
 
     policy = Policy(attempt_timeout=0.05, retries=1, retry_delay=0.4)
-    run = _graph(raises_late, policy).run({"text": "a"})
+    run = _graph(raises_late, policy).run_sync({"text": "a"})
 
     assert (run.status, run.outputs, len(attempts)) == ("complete", {"result": "in time"}, 2)
 
@@ -229,7 +229,7 @@ def test_with_concurrency_one_no_two_attempts_run_at_once_and_a_late_return_is_u
         return text.upper()
 
     policy = Policy(concurrency=1, attempt_timeout=0.2, retries=2, retry_delay=0.0)
-    run = _graph(a_little_late, policy, per_item=True).run({"letters": "abc"})
+    run = _graph(a_little_late, policy, per_item=True).run_sync({"letters": "abc"})
 
     assert (run.status, run.outputs, most) == ("complete", {"result": ["A", "B", "C"]}, 1)
     assert calls == ["a", "b", "c"]
@@ -247,7 +247,7 @@ def test_a_run_ends_though_given_up_attempts_hold_every_place_for_ever(
 
     policy = Policy(concurrency=2, attempt_timeout=0.1, retries=retries, retry_delay=0.0)
     began = time.monotonic()
-    run = _graph(hangs, policy, per_item=True).run({"letters": "abcd"})
+    run = _graph(hangs, policy, per_item=True).run_sync({"letters": "abcd"})
 
     assert (run.status, run.cause and run.cause.type) == ("failed", "timeout")
     assert time.monotonic() - began < BOUND / 2
@@ -266,11 +266,11 @@ def test_a_run_ends_though_attempts_another_run_gave_up_hold_every_place(release
 
     graph = _graph(hangs, Policy(concurrency=1, attempt_timeout=0.3))
     runs: dict[str, Run[Any]] = {}
-    first = Thread(target=lambda: runs.update(a=graph.run({"text": "a"})))
+    first = Thread(target=lambda: runs.update(a=graph.run_sync({"text": "a"})))
     first.start()
     assert began.wait(BOUND)
     asked = time.monotonic()
-    runs["b"] = graph.run({"text": "b"})
+    runs["b"] = graph.run_sync({"text": "b"})
     waited = time.monotonic() - asked
     first.join(BOUND)
 
@@ -312,13 +312,13 @@ def test_a_run_ends_though_the_run_whose_attempt_holds_the_place_died_or_is_busy
 
     def first() -> None:
         with suppress(SystemExit):
-            both.run({"text": "a", "word": "b"})
+            both.run_sync({"text": "a", "word": "b"})
 
     thread = Thread(target=first)
     thread.start()
     assert began.wait(BOUND)
     asked = time.monotonic()
-    run = Graph.compile(make_graph(hangs), registry).run({"text": "b"})
+    run = Graph.compile(make_graph(hangs), registry).run_sync({"text": "b"})
     waited = time.monotonic() - asked
     over.set()
     thread.join(BOUND)
@@ -339,10 +339,10 @@ def test_a_call_waits_its_own_attempt_timeout_however_long_the_places_have_been_
         return text
 
     graph = _graph(hangs, Policy(concurrency=1, attempt_timeout=0.3))
-    assert graph.run({"text": "a"}).status == "failed"
+    assert graph.run_sync({"text": "a"}).status == "failed"
     time.sleep(0.9)
     asked = time.monotonic()
-    run = graph.run({"text": "b"})
+    run = graph.run_sync({"text": "b"})
 
     assert (run.status, calls) == ("failed", ["a"])
     assert 0.3 <= time.monotonic() - asked < BOUND / 2
@@ -360,12 +360,12 @@ def test_a_wait_behind_the_longest_attempt_timeout_goes_on_until_the_place_is_fr
         return text
 
     graph = _graph(holds, Policy(concurrency=1, attempt_timeout=TIMEOUT_MAX))
-    first = Thread(target=lambda: graph.run({"text": "a"}))
+    first = Thread(target=lambda: graph.run_sync({"text": "a"}))
     first.start()
     assert began.wait(BOUND)
     Timer(0.3, release.set).start()
 
-    assert graph.run({"text": "b"}).outputs == {"result": "b"}
+    assert graph.run_sync({"text": "b"}).outputs == {"result": "b"}
     first.join(BOUND)
 
 
@@ -381,12 +381,12 @@ def test_a_wait_goes_on_once_a_given_up_attempt_returns(release: ThreadEvent):
         return text
 
     graph = _graph(hangs_for_a, Policy(concurrency=1, attempt_timeout=0.5))
-    first = Thread(target=lambda: graph.run({"text": "a"}))
+    first = Thread(target=lambda: graph.run_sync({"text": "a"}))
     first.start()
     assert began.wait(BOUND)
     Timer(0.7, release.set).start()  # given up at 0.5, so the second run waits until 1.0
 
-    assert graph.run({"text": "b"}).outputs == {"result": "b"}
+    assert graph.run_sync({"text": "b"}).outputs == {"result": "b"}
     assert calls == ["a", "b"]
     first.join(BOUND)
 
@@ -399,7 +399,7 @@ def test_a_wait_behind_calls_still_wanted_never_times_out():
         return text
 
     policy = Policy(concurrency=1, attempt_timeout=0.3)
-    run = _graph(quick, policy, per_item=True).run({"letters": "abcdefgh"})
+    run = _graph(quick, policy, per_item=True).run_sync({"letters": "abcdefgh"})
 
     assert (run.status, run.outputs) == ("complete", {"result": list("abcdefgh")})
 
@@ -494,7 +494,7 @@ def test_a_retry_after_too_long_for_a_thread_to_wait_is_cut_to_what_it_can():
     graph = Graph.compile(make_graph(busy, ends, edges=[], outputs=outputs), registry)
     inputs = {"text": "a", "word": "b"}
 
-    ended = graph.run(inputs)
+    ended = graph.run_sync(inputs)
     assert (ended.status, ended.cause and ended.cause.type) == ("failed", "over")
     (retry,) = [event for event in _stream(graph.with_inputs(inputs)) if event.type == "node_retry"]
     assert retry.delay == TIMEOUT_MAX
@@ -578,7 +578,7 @@ def test_a_wrong_retry_after_is_logged_once_per_class_and_run_with_a_traceback_o
     graph = _graph(busy, policy, per_item=True)
     for _ in range(2):
         caplog.clear()
-        graph.run({"letters": "aabb"})
+        graph.run_sync({"letters": "aabb"})
         odd = [each for each in caplog.records if "retry_after" in each.getMessage()]
         assert [(each.args, each.exc_info is not None) for each in odd] == [
             (("_SetsItItself",), False),

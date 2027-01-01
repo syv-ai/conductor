@@ -320,11 +320,11 @@ def test_titles_change_no_fingerprint_no_result_and_no_saved_run():
     before, after = Graph.compile(record, plain), Graph.compile(record, titled)
 
     assert after.fingerprint == before.fingerprint
-    run_before, run_after = before.run(), after.run()
+    run_before, run_after = before.run_sync(), after.run_sync()
     assert run_after.outputs == run_before.outputs == {"result": 2}
     assert run_after.to_json() == run_before.to_json()
     assert Run.from_json(run_before.to_json(), after).to_json() == run_before.to_json()
-    after.run(previous=run_before)
+    after.run_sync(previous=run_before)
     assert calls == ["ab", "ab"]
 
 
@@ -347,8 +347,8 @@ def test_a_waiting_question_shows_the_titles_and_the_saved_run_keeps_the_nodes_o
         }
     )
     record = make_graph(plain["pick"], defaults={"pick.text": "a"})
-    run_plain = Graph.compile(record, plain).run({"text": "a"})
-    run_titled = Graph.compile(record, titled).run({"text": "a"})
+    run_plain = Graph.compile(record, plain).run_sync({"text": "a"})
+    run_titled = Graph.compile(record, titled).run_sync({"text": "a"})
 
     (question,) = run_titled.waiting[0].questions.values()
     assert (question.title, [c.title for c in question.choices]) == ("Svar", ["Ja", "Nej"])
@@ -367,7 +367,7 @@ def test_an_asks_own_choice_title_wins_over_the_registrys():
     titled = registry.with_titles(
         nodes={"pick": {"outputs": {"result": {"choices": {"yes": "Ja", "no": "Nej"}}}}}
     )
-    run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run()
+    run = Graph.compile(make_graph(titled["pick"], defaults={"pick.text": "a"}), titled).run_sync()
 
     (question,) = run.waiting[0].questions.values()
     assert [c.title for c in question.choices] == ["Yes, keep it", "Nej"]
@@ -726,11 +726,11 @@ def test_a_title_a_hook_gives_its_port_wins_over_the_registrys():
 
 def test_titles_of_a_hooks_ports_change_no_fingerprint_and_no_saved_run():
     plain, titled = _form(_hooked()), _form(_hooked().with_titles(nodes=FORM))
-    run = plain.run({"a": "upper", "b": "lower"})
+    run = plain.run_sync({"a": "upper", "b": "lower"})
 
     assert titled.fingerprint == plain.fingerprint
     assert Run.from_json(run.to_json(), titled).to_json() == run.to_json()
-    assert titled.run({"a": "upper", "b": "lower"}).to_json() == run.to_json()
+    assert titled.run_sync({"a": "upper", "b": "lower"}).to_json() == run.to_json()
 
 
 def test_a_name_nothing_declares_is_refused_only_where_no_hook_may_give_it():

@@ -709,15 +709,16 @@ def dumps(value, indent=0):
         return "[\n" + ",\n".join(inner + dumps(v, indent + 1) for v in value) + "\n" + pad + "]"
     return json.dumps(value)
 </script><div class="panel" data-i="0" hidden><pre data-lang="py">try:
-    @node("fetch_async", title="Fetch", description="Fetches a page.")
-    async def fetch_async(url: str) -&gt; str:
-        return url
+    @node("words", title="Words", description="Splits a text into its words.")
+    async def words(text: str) -&gt; Series[str]:
+        for word in text.split():
+            yield word
 except NodeDeclarationError as error:
     print(isinstance(error, TypeError))
     print(error)
     print(repr(error.problems[0]))</pre><div class="said"><p class="out-label">prints</p><pre class="out">True
-fetch_async (version 1): a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads.
-Problem(type='async_run', loc=('fetch_async',), msg='a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads.')</pre></div></div><div class="panel" data-i="1" hidden><pre data-lang="py"># count returns an int, and its result is wired into upper's text, a str
+words (version 1): a node returns its outputs, and an async generator yields them. Collect the items in a list and return it.
+Problem(type='async_generator', loc=('words',), msg='a node returns its outputs, and an async generator yields them. Collect the items in a list and return it.')</pre></div></div><div class="panel" data-i="1" hidden><pre data-lang="py"># count returns an int, and its result is wired into upper's text, a str
 record = {"inputs": {"n": {}}, "nodes": {
     "c": {"node": "count", "inputs": {"n": {"graph_input": "n"}}},
     "u": {"node": "upper", "inputs": {"text": {"sources": [{"node": "c", "output": "result"}]}}},
@@ -728,14 +729,14 @@ print(graph.is_runnable)
 for p in graph.problems:
     print(repr(p))
 try:
-    graph.run({"n": 1})
+    graph.run_sync({"n": 1})
 except InvalidCallError as error:
     print("InvalidCallError:", error)</pre><div class="said"><p class="out-label">prints</p><pre class="out">False
 Problem(type='type_mismatch', loc=('u', 'text'), msg="'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between.", ctx={'node_id': 'u', 'input': 'text', 'source': 'c.result', 'got': 'int', 'expected': 'str'})
 InvalidCallError: 1 problem(s):
   u.text — type_mismatch: 'c.result' gives int, but 'u.text' takes str. Wire an output that gives str, or convert the value in a node in between.</pre></div></div><div class="panel" data-i="2" hidden><pre data-lang="py">counting = Graph.compile(make_graph(count), registry)
 try:
-    counting.run({"n": "many", "m": 2})
+    counting.run_sync({"n": "many", "m": 2})
 except InvalidCallError as error:
     print(isinstance(error, ValidationError), isinstance(error, ValueError))
     print(error)
@@ -749,7 +750,7 @@ Problem(type='invalid_input', loc=('inputs', 'n'), msg="The value given for 'n' 
 def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", type="unreadable", ctx={"pages": 0})
 
-run = Graph.compile(make_graph(read_pdf), registry).run({"path": "a.pdf"})
+run = Graph.compile(make_graph(read_pdf), registry).run_sync({"path": "a.pdf"})
 print(run.status)
 print(repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed
 Problem(type='unreadable', loc=('read_pdf',), msg='The document could not be read.', ctx={'pages': 0})</pre></div><pre data-lang="py">@registry.node("fetch_always", title="Fetch", description="Fetches a page, and fails.",
@@ -996,7 +997,7 @@ def read_pdf(path: str) -&gt; str:
     raise NodeError("The document could not be read.", type="unreadable", ctx={"pages": 0})
 
 
-run = Graph.compile(make_graph(read_pdf), registry).run({"path": "a.pdf"})
+run = Graph.compile(make_graph(read_pdf), registry).run_sync({"path": "a.pdf"})
 print(run.status)
 print(repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed
 Problem(type='unreadable', loc=('read_pdf',), msg='The document could not be read.', ctx={'pages': 0})</pre></div></div><div class="panel" data-i="1" hidden><script type="text/x-python">
@@ -1024,14 +1025,14 @@ def fetch(url: str) -&gt; str:
     raise ConnectionError(url)
 
 
-print(repr(why_it_stopped(Graph.compile(make_graph(fetch), registry).run({"url": "https://example.com"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='external_failed', loc=('fetch',), msg='A call to an outside service failed.', ctx={'error': 'ConnectionError'})</pre></div></div><div class="panel" data-i="3" hidden><script type="text/x-python">
+print(repr(why_it_stopped(Graph.compile(make_graph(fetch), registry).run_sync({"url": "https://example.com"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='external_failed', loc=('fetch',), msg='A call to an outside service failed.', ctx={'error': 'ConnectionError'})</pre></div></div><div class="panel" data-i="3" hidden><script type="text/x-python">
 registry = NodeRegistry()
 </script><pre data-lang="py">@registry.node("divide", title="Divide", description="Divides one by a number.")
 def divide(n: int) -&gt; float:
     return 1 / n
 
 
-run = Graph.compile(make_graph(divide), registry).run({"n": 0})
+run = Graph.compile(make_graph(divide), registry).run_sync({"n": 0})
 print(run.status, repr(run.cause))</pre><div class="said"><p class="out-label">prints</p><pre class="out">failed Problem(type='execution_failed', loc=('divide',), msg="The node raised ZeroDivisionError. Its developer can find the details in the conductor log. It isn't retried: only an ExternalError, or a class in Policy(retry_on=), is.", ctx={'error': 'ZeroDivisionError'})</pre></div></div><div class="panel" data-i="4" hidden><script type="text/x-python">
 registry = NodeRegistry()
 </script><pre data-lang="py">def ask_if_sure() -&gt; bool:
@@ -1043,7 +1044,7 @@ def confirm_quietly(text: str) -&gt; bool:
     return ask_if_sure()
 
 
-print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='ask_not_declared', loc=('confirm_quietly',), msg="The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node.")</pre></div></div></div>
+print(repr(why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run_sync({"text": "a"}))))</pre><div class="said"><p class="out-label">prints</p><pre class="out">Problem(type='ask_not_declared', loc=('confirm_quietly',), msg="The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node.")</pre></div></div></div>
   </div>
   </div>
 
@@ -1138,7 +1139,7 @@ To fix it, pass the object on each such call: `graph.run(context=HostContext(...
 and `run.stream(context=...)`.
 
 ```python
-refused(lambda: Graph.compile(make_graph(who), registry).run())
+refused(lambda: Graph.compile(make_graph(who), registry).run_sync())
 ```
 
 &gt; The node takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run.
