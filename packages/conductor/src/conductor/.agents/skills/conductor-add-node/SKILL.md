@@ -60,7 +60,8 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 - `SKIPPED` means a way not taken, and `None` means no value. An output that may be missing beside other outputs is `str | None`, not a branch.
 
 **The function.**
-- It's a plain `def` (not `async def`) that returns a value of its declared type.
+- It's a `def`, or an `async def` when it awaits a client. It returns a value of its declared type, and never yields.
+- An `async def` never blocks: no `time.sleep`, no `requests`. It would hold up the host's event loop. A `def` may block, since it is called on a thread.
 
 ## Quick reference
 
@@ -74,8 +75,8 @@ A registry made by `registry.with_titles(...)` holds retitled copies, so there `
 | A branch | give each output the default `SKIPPED`, and return a value on at most one of them. Two independent ways to go are two nodes |
 | To take `None` | `email: str \| None`. Otherwise the node isn't called for that item, and its outputs are `None` there |
 | A person's answer | `raise Ask(prompt)`, and `asks=True` on the `@node`, or `@node` refuses the function. The answer becomes the node's outputs. See "Asking a person" below |
-| A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume(context=HostContext(...))` |
-| To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; `run.resume()` and a direct call drop it. Emit milestones, not tokens |
+| A client, a clock, the caller | the run's context: `def sign(ctx: Context[HostContext], text: str)`. Name the class once with `NodeRegistry(context_type=HostContext)`, and pass the object as `run.resume_sync(context=HostContext(...))` |
+| To say how far it has got | `emit(PageRead(page=2, of=10))` as it works. Name the type once with `NodeRegistry(event_type=PageRead)`. A stream gives each value as a `NodeEmitted`; a run nobody streams checks it and drops it, and a direct call drops it. Emit milestones, not tokens |
 | Retries, a timeout, a concurrency limit | `@node("x", policy=Policy(retries=3, attempt_timeout=10, concurrency=4))` |
 | One failed item mustn't end the run | `policy=Policy(on_failure="skip")`; the host reads `run.failed_calls`, since the run is `complete` though calls failed |
 | A second version | `replaces=node("x")(run_v1), upgrade=Upgrade(renamed_inputs={...})` on `@node`. A port gone with nothing in its place: `Upgrade(dropped_inputs=("old",), dropped_outputs=("old",))`, which removes its value, edges and graph outputs |
@@ -114,7 +115,7 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 - A node's body is only called for a node you give an example (a node may send mail). It's called once per example, through the engine.
 - A body that changes a value it was given, as `items.append(x)` does, is `changed_its_inputs`. Make a new value instead: `[*items, x]`, `dataclasses.replace`, `model_copy(update=...)`, `frame.with_columns(...)`.
 - `("greet", 1)` as a key gives examples for an older version.
-- `context=HostContext(...)` gives the examples the run's context, the same way `graph.run` takes it.
+- `context=HostContext(...)` gives the examples the run's context, the same way `graph.run_sync` takes it.
 - `with emitted(registry) as events: read(doc)` (from `conductor.testing`) collects what a node called directly hands to `emit`, checked against the registry's `event_type`. A refusal the node caught is raised again as the block ends, so wrap the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`.
 - A known failure goes in a test of its own, over `registry.filter(...)`, marked `pytest.mark.xfail(strict=True)`. `python -m conductor.about example-run-failed` shows one.
 - To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: "Keep a released version as it is" in [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md).

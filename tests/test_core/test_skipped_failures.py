@@ -98,7 +98,7 @@ def _failures(run: Run[Any]) -> list[tuple[str, tuple[str | int, ...]]]:
 
 
 def test_a_failed_item_is_left_out_and_the_run_keeps_its_problem_and_goes_on():
-    run = Letters("bd").graph.run({"letters": "abcd"})
+    run = Letters("bd").graph.run_sync({"letters": "abcd"})
 
     assert (run.status, run.cause, run.outputs) == ("complete", None, {"result": "A+C"})
     assert run.results["work"]["result"] == ["A", None, "C", None]
@@ -112,17 +112,20 @@ def test_a_failed_item_is_left_out_and_the_run_keeps_its_problem_and_goes_on():
 
 
 def test_a_run_is_complete_though_every_call_failed():
-    run = Letters("ab").graph.run({"letters": "ab"})
+    run = Letters("ab").graph.run_sync({"letters": "ab"})
 
     assert (run.status, run.cause, len(run.failed_calls)) == ("complete", None, 2)
 
 
 def test_without_the_policy_the_first_failure_ends_the_run_and_is_its_cause_alone():
-    run = Letters("b", Policy()).graph.run({"letters": "abc"})
+    run = Letters("b", Policy()).graph.run_sync({"letters": "abc"})
 
     assert (run.status, run.cause and run.cause.loc) == ("failed", ("work", 1))
     assert run.failed_calls == []
-    assert Letters("b", Policy(on_failure="fail")).graph.run({"letters": "abc"}).cause == run.cause
+    assert (
+        Letters("b", Policy(on_failure="fail")).graph.run_sync({"letters": "abc"}).cause
+        == run.cause
+    )
 
 
 def test_outside_a_loop_what_depends_on_the_failed_call_is_left_out_and_the_rest_runs():
@@ -147,7 +150,7 @@ def test_outside_a_loop_what_depends_on_the_failed_call_is_left_out_and_the_rest
         edges=[("lines.result", "shout.line")],
         outputs={"shouted": "shout.result", "size": "size.result"},
     )
-    run = Graph.compile(record, registry).run({"text": "abc", "word": "abc"})
+    run = Graph.compile(record, registry).run_sync({"text": "abc", "word": "abc"})
 
     assert (run.status, run.outputs) == ("complete", {"shouted": None, "size": 3})
     assert _failures(run) == [("execution_failed", ("lines",))]
@@ -216,7 +219,7 @@ def test_a_value_an_edge_cannot_give_is_a_failure_of_the_call_it_goes_to():
 
     record = make_graph(boxes, ("open", open_box), edges=[("boxes.result.item", "open.item")])
     graph = Graph.compile(record, registry)
-    run = graph.run({"count": 2})
+    run = graph.run_sync({"count": 2})
 
     assert (run.status, _failures(run)) == (
         "complete",
@@ -239,7 +242,7 @@ def test_a_series_over_the_item_limit_stops_the_run_whatever_the_policy():
         return letter
 
     graph = Graph.compile(make_graph(split, work), registry)
-    run = graph.run({"letters": "abcd"}, max_items=3)
+    run = graph.run_sync({"letters": "abcd"}, max_items=3)
 
     assert (run.status, run.cause and run.cause.type) == ("stopped", "item_limit")
     assert run.failed_calls == []
@@ -262,7 +265,9 @@ def test_a_call_that_fails_once_the_host_asked_the_run_to_stop_is_not_skipped(
 
     assert (last.status, last.failed_calls) == (status, [])
     letters.failing.clear()
-    assert (last.again() if stop == "cancel" else last.resume()).outputs == {"result": "A+B+C"}
+    assert (last.again_sync() if stop == "cancel" else last.resume_sync()).outputs == {
+        "result": "A+B+C"
+    }
 
 
 @pytest.mark.parametrize("retries", [0, 1])
@@ -281,7 +286,7 @@ def test_a_call_that_never_got_a_place_is_not_skipped_and_the_next_resume_makes_
     letters = Letters("b", policy, hang)
     began = time.monotonic()
     try:
-        run = letters.graph.run({"letters": "abcde"})
+        run = letters.graph.run_sync({"letters": "abcde"})
         assert time.monotonic() - began < BOUND / 2
     finally:
         release.set()
@@ -292,7 +297,7 @@ def test_a_call_that_never_got_a_place_is_not_skipped_and_the_next_resume_makes_
     assert letters.calls == ["a", "b"]
 
     letters.failing.clear()
-    resumed = run.resume()
+    resumed = run.resume_sync()
     joined = "A+B+C+D+E" if retries else "A+C+D+E"
     assert (resumed.status, resumed.outputs) == ("complete", {"result": joined})
 
@@ -314,8 +319,8 @@ def test_each_skipped_failure_has_a_node_failed_and_its_node_completes():
 
 def test_a_node_with_skipped_failures_is_logged_once(caplog: LogCaptureFixture):
     with caplog.at_level(logging.WARNING, logger="conductor"):
-        run = Letters("bd").graph.run({"letters": "abcd"})
-        run.resume()
+        run = Letters("bd").graph.run_sync({"letters": "abcd"})
+        run.resume_sync()
 
     assert [record.getMessage() for record in caplog.records] == [
         "work failed for 2 items, and the run went on without them. See run.failed_calls."
@@ -328,20 +333,20 @@ def test_a_node_with_skipped_failures_is_logged_once(caplog: LogCaptureFixture):
 @pytest.mark.parametrize("saved", [False, True])
 def test_a_new_run_tries_the_failed_call_again_and_reuses_the_rest(saved: bool):
     letters = Letters("b")
-    run = letters.graph.run({"letters": "abc"})
+    run = letters.graph.run_sync({"letters": "abc"})
     if saved:
         run = Run.from_json(run.to_json(), letters.graph)
     letters.calls.clear()
 
-    still_failing = run.again()
+    still_failing = run.again_sync()
     assert (letters.calls, _failures(still_failing)) == (["b"], [("no_letter", ("work", 1))])
     assert letters.joined == [["A", "C"]]  # its list is the same, so its result is reused
 
     letters.failing.clear()
     for again in (
-        still_failing.again(),
-        still_failing.with_inputs().resume(),
-        letters.graph.run({"letters": "abc"}, previous=still_failing),
+        still_failing.again_sync(),
+        still_failing.with_inputs().resume_sync(),
+        letters.graph.run_sync({"letters": "abc"}, previous=still_failing),
     ):
         assert (again.outputs, again.failed_calls) == ({"result": "A+B+C"}, [])
     assert letters.calls == ["b"] * 4
@@ -349,11 +354,11 @@ def test_a_new_run_tries_the_failed_call_again_and_reuses_the_rest(saved: bool):
 
 def test_resume_never_tries_a_skipped_failure_again():
     letters = Letters("b")
-    run = letters.graph.run({"letters": "abc"})
+    run = letters.graph.run_sync({"letters": "abc"})
     letters.calls.clear()
     letters.failing.clear()
 
-    assert run.resume().outputs == {"result": "A+C"}
+    assert run.resume_sync().outputs == {"result": "A+C"}
     assert letters.calls == []
 
 
@@ -369,7 +374,7 @@ def test_a_failure_inside_a_subgraph_is_named_by_its_path_and_leaves_out_the_sub
     graph = Graph.compile(
         make_graph(letters.registry["split"], inner, letters.registry["join"]), letters.registry
     )
-    run = graph.run({"letters": "abc"})
+    run = graph.run_sync({"letters": "abc"})
 
     assert (run.status, run.outputs) == ("complete", {"result": "A+C"})
     assert _failures(run) == [("no_letter", ("loud", 1, "work"))]
@@ -390,7 +395,7 @@ def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be
     letters.registry.add(loud)
     nodes = (letters.registry["split"], loud, letters.registry["join"])
     graph = Graph.compile(make_graph(*nodes), letters.registry)
-    run = graph.run({"letters": "abc"})
+    run = graph.run_sync({"letters": "abc"})
 
     for each in (run, Run.from_json(run.to_json(), graph)):
         assert each.results["loud/work"] == {"result": ["A", None, "C"]}
@@ -404,9 +409,9 @@ def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be
             (["loud/mark"], ["b", "A", "C"]),
         ):
             for start in (
-                lambda ids, of=each: of.with_inputs(forget=ids).resume(),
-                lambda ids, of=each: of.again(forget=ids),
-                lambda ids, of=each: graph.run(of.inputs, previous=of, forget=ids),
+                lambda ids, of=each: of.with_inputs(forget=ids).resume_sync(),
+                lambda ids, of=each: of.again_sync(forget=ids),
+                lambda ids, of=each: graph.run_sync(of.inputs, previous=of, forget=ids),
             ):
                 letters.calls.clear()
                 again = start(forgotten)
@@ -414,7 +419,7 @@ def test_a_failure_inside_a_subgraph_is_a_gap_in_its_results_and_its_path_can_be
                 assert (again.results, again.failed_calls) == (run.results, run.failed_calls)
 
     letters.failing.clear()
-    mended = run.again(forget=["loud/mark"])
+    mended = run.again_sync(forget=["loud/mark"])
     assert (mended.results["loud/work"], mended.failed_calls) == ({"result": ["A", "B", "C"]}, [])
 
 
@@ -432,16 +437,16 @@ def test_a_node_that_asks_waits_for_its_questions_and_skips_the_call_that_fails(
         raise Ask(f"Approve {letter}?")
 
     graph = Graph.compile(make_graph(split, approve), registry)
-    run = graph.run({"letters": "abc"})
+    run = graph.run_sync({"letters": "abc"})
     assert (run.status, [each.loc for each in run.waiting]) == (
         "waiting",
         [("approve", 0), ("approve", 2)],
     )
-    run = run.with_answers({waiting.id: True for waiting in run.waiting}).resume()
+    run = run.with_answers({waiting.id: True for waiting in run.waiting}).resume_sync()
     assert (run.status, run.outputs) == ("complete", {"result": [True, None, True]})
 
     broken.clear()
-    again = run.again()
+    again = run.again_sync()
     assert (again.status, [each.loc for each in again.waiting]) == ("waiting", [("approve", 1)])
 
 
@@ -471,7 +476,7 @@ def test_a_saved_run_keeps_its_skipped_failures_and_a_checkpoint_does_too():
 
 def test_a_run_without_a_skipped_failure_is_saved_with_no_key_for_one():
     """A conductor that doesn't know the key refuses it, so it is there only where it has something to say."""
-    saved = json.loads(Letters().graph.run({"letters": "ab"}).to_json())
+    saved = json.loads(Letters().graph.run_sync({"letters": "ab"}).to_json())
     assert all("failed" not in outcomes for outcomes in saved["outcomes"].values())
 
 
@@ -488,7 +493,7 @@ def test_a_run_without_a_skipped_failure_is_saved_with_no_key_for_one():
 )
 def test_a_saved_run_with_a_failure_no_run_writes_is_refused(failed: object):
     letters = Letters("b")
-    saved = json.loads(letters.graph.run({"letters": "abc"}).to_json())
+    saved = json.loads(letters.graph.run_sync({"letters": "abc"}).to_json())
     saved["outcomes"]["work"]["failed"] = failed
 
     with pytest.raises(InvalidCallError) as refused:
@@ -534,4 +539,4 @@ def test_every_branch_of_a_node_that_may_fail_may_be_left_out_and_so_may_what_jo
     graph = Graph.compile(record, registry)
 
     assert not graph.outputs["result"].required
-    assert [graph.run({"n": n}).outputs["result"] for n in (0, 1, 20)] == [None, "1", "20"]
+    assert [graph.run_sync({"n": n}).outputs["result"] for n in (0, 1, 20)] == [None, "1", "20"]

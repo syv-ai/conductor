@@ -51,7 +51,7 @@ from .node import (
 )
 from .order import node_order
 from .type import Definitions, Graph
-from .validator import INPUTS_MAPPING, InstanceValidator, LimitsValidator, check_limits
+from .validator import INPUTS_MAPPING, InstanceValidator, Limits, LimitsValidator, check_limits
 
 __all__ = [
     "GRAPH",
@@ -70,6 +70,7 @@ __all__ = [
     "Input",
     "InputSource",
     "InstanceValidator",
+    "Limits",
     "LimitsValidator",
     "MissingInput",
     "NodeInputDescription",

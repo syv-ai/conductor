@@ -92,10 +92,10 @@ def send(body: str) -> str:
 
 
 graph = Graph.compile(make_graph(fetch, shorten, send), registry)
-kept = graph.run({"url": "example.com"}, up_to=["shorten"])  # no mail is sent
+kept = graph.run_sync({"url": "example.com"}, up_to=["shorten"])  # no mail is sent
 print(kept.status, kept.results["shorten"])  # ready {'result': 'the page'}
 
-again = kept.again(forget=["fetch"], up_to=["shorten"])  # fetches again, though the url is the same
+again = kept.again_sync(forget=["fetch"], up_to=["shorten"])  # fetches again, though the url is the same
 print(again.status)  # ready
 ```
 

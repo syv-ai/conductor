@@ -225,7 +225,7 @@ def test_a_subgraph_node_has_the_seconds_of_the_nodes_inside_it():
 
 
 def test_a_reused_call_counts_nothing():
-    first = _calling(lambda line: time.sleep(0.01) or line, Policy()).resume()
+    first = _calling(lambda line: time.sleep(0.01) or line, Policy()).resume_sync()
 
     events = _streamed(first.graph.with_inputs({"text": "0"}, previous=first))
 

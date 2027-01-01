@@ -59,6 +59,7 @@ OWN_ERRORS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "not_a_node": (),
         "not_a_table": (),
         "not_a_type": ("text",),
+        "not_awaited": (),
         "not_in_registry": ("key",),
         "not_the_class": ("cls", "got"),
         "number_is_not_a_date": (),

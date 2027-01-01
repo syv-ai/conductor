@@ -33,7 +33,7 @@ JSON.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 
 from annotated_types import Ge
@@ -101,7 +101,8 @@ class ReturnValidator(Validator[Any, dict[str, Any]]):
     """A validator for what a node's function returns.
 
     It checks the returned value against the node's outputs, and returns the outputs by name. A node that returns
-    ``SKIPPED`` gets ``SKIPPED`` on every output.
+    ``SKIPPED`` gets ``SKIPPED`` on every output. A coroutine is refused whatever the outputs' types take, ``Any`` too: it is
+    a value nobody awaited, never an output.
 
     One is built for each node of a compiled graph, on the node's first call.
 
@@ -142,6 +143,14 @@ class ReturnValidator(Validator[Any, dict[str, Any]]):
         Raises:
             InvalidCallError: See the class.
         """
+        if isinstance(returned, Coroutine):
+            raise _refused_shape(
+                conductor_error(
+                    "not_awaited",
+                    "the node returned a coroutine, and nothing awaited it. Write the node as an async def that awaits it",
+                    {},
+                )
+            )
         if returned is SKIPPED:
             return dict.fromkeys(self._outputs, SKIPPED)
         try:

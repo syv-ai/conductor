@@ -112,7 +112,7 @@ def test_a_constant_is_read_by_the_first_type_that_takes_it_in_the_order_of_the_
     """A ``float`` and a ``Decimal`` take the constant ``5`` equally well, so the first of them reads it."""
     graphs = [_joined(share, price, labelled), _joined(price, share, labelled)]
 
-    assert [graph.run().outputs["result"] for graph in graphs] == ["float", "Decimal"]
+    assert [graph.run_sync().outputs["result"] for graph in graphs] == ["float", "Decimal"]
 
 
 @dataclass
@@ -298,7 +298,7 @@ def compiled(first, second):
 # one of the processes has compiled another graph first, as a worker that serves several has
 if os.environ["PYTHONHASHSEED"] == "2":
     compiled("text.result", "number.result")
-paused = compiled("number.result", "text.result").run()
+paused = compiled("number.result", "text.result").run_sync()
 print(json.dumps([paused.waiting[0].id, json.loads(paused.to_json())["outcomes"]]))
 """
 

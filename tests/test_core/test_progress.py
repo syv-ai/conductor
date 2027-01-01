@@ -84,7 +84,7 @@ def test_an_estimate_calls_only_the_free_nodes_and_leaves_the_run_as_it_was() ->
     CALLS.clear()
     run = _invoices().with_inputs({"files": ["d2", "d1"]})
     before = run.progress
-    estimated = run.estimate()
+    estimated = run.estimate_sync()
 
     assert CALLS == ["upload"]
     assert estimated.nodes["read"] == CallCount(
@@ -92,19 +92,19 @@ def test_an_estimate_calls_only_the_free_nodes_and_leaves_the_run_as_it_was() ->
     )
     assert estimated.nodes["approve"].total is None
     assert run.progress == before and run.status == "ready"
-    run.resume()
+    run.resume_sync()
     assert CALLS == ["upload", "upload", "read", "read"]
 
 
 def test_the_total_is_a_floor_then_exact_with_the_waiting_calls_counted() -> None:
-    run = _invoices().with_inputs({"files": ["d2", "d1"]}).resume()
+    run = _invoices().with_inputs({"files": ["d2", "d1"]}).resume_sync()
 
     assert run.status == "waiting"
     assert run.progress.nodes["approve"] == CallCount(
         finished=0, waiting=3, skipped=0, none_input=0, known=3, total=3
     )
     assert (run.progress.finished, run.progress.waiting, run.progress.total) == (3, 3, 6)
-    answered = run.with_answers(run.waiting[0], True).resume()
+    answered = run.with_answers(run.waiting[0], True).resume_sync()
     assert answered.progress.nodes["approve"] == CallCount(
         finished=1, waiting=2, skipped=0, none_input=0, known=3, total=3
     )
@@ -124,7 +124,7 @@ def test_known_grows_while_a_series_above_is_missing_somewhere() -> None:
         edges=[("upload.result", "read.document"), ("read.result", "approve.invoice")],
     )
     # one document is read, and the other fails
-    run = graph.with_inputs({"files": ["d2", "d1"]}).resume()
+    run = graph.with_inputs({"files": ["d2", "d1"]}).resume_sync()
 
     assert run.cause is not None and run.cause.loc == ("read", 1)
     assert run.progress.nodes["approve"] == CallCount(
@@ -134,7 +134,7 @@ def test_known_grows_while_a_series_above_is_missing_somewhere() -> None:
 
 def test_a_run_read_back_has_the_same_progress_and_saves_none() -> None:
     graph = _invoices()
-    run = graph.with_inputs({"files": ["d2", "d1"]}).resume()
+    run = graph.with_inputs({"files": ["d2", "d1"]}).resume_sync()
 
     assert "progress" not in run.to_json()
     assert Run.from_json(run.to_json(), graph).progress == run.progress
@@ -152,9 +152,9 @@ def test_an_estimate_needs_no_context_though_a_node_it_never_calls_takes_one() -
     record = make_graph(upload, mail, edges=[("upload.result", "mail.document")])
     run = Graph.compile(record, registry).with_inputs({"files": ["d2", "d1"]})
 
-    assert run.estimate().nodes["mail"].total == 2
+    assert run.estimate_sync().nodes["mail"].total == 2
     with pytest.raises(InvalidCallError) as refused:
-        run.resume()
+        run.resume_sync()
     assert refused.value.problems[0].type == "context_missing"
 
 
@@ -172,10 +172,10 @@ def test_an_estimate_starts_no_call_once_its_timeout_has_passed() -> None:
     )
     run = graph.with_inputs({"files": ["d2"]})
 
-    assert run.estimate(timeout=0.01).nodes["read"].total is None
-    assert run.estimate(timeout=60).nodes["read"].total == 1
+    assert run.estimate_sync(timeout=0.01).nodes["read"].total is None
+    assert run.estimate_sync(timeout=60).nodes["read"].total == 1
     with pytest.raises(InvalidCallError) as refused:
-        run.estimate(timeout=0)
+        run.estimate_sync(timeout=0)
     assert refused.value.problems[0].type == "invalid_limit"
 
 
@@ -191,14 +191,14 @@ def test_a_free_node_that_asks_or_fails_ends_an_estimate_with_what_is_known(
 
     run = _graph(pick, read, edges=[("pick.result", "read.document")]).with_inputs({"files": []})
 
-    assert run.estimate() == run.resume().progress
-    assert run.estimate().nodes["pick"] == CallCount(
+    assert run.estimate_sync() == run.resume_sync().progress
+    assert run.estimate_sync().nodes["pick"] == CallCount(
         finished=0, waiting=waiting, skipped=0, none_input=0, known=1, total=1
     )
 
 
 def test_an_estimate_of_free_nodes_only_finishes_every_call() -> None:
-    progress = _graph(upload, edges=[]).with_inputs({"files": ["a"]}).estimate()
+    progress = _graph(upload, edges=[]).with_inputs({"files": ["a"]}).estimate_sync()
 
     assert (progress.finished, progress.total) == (1, 1)
 
@@ -206,7 +206,7 @@ def test_an_estimate_of_free_nodes_only_finishes_every_call() -> None:
 def test_an_estimate_counts_the_items_of_a_series_over_the_item_limit() -> None:
     run = _invoices().with_inputs({"files": ["d2", "d1", "d3"]}, max_items=2)
 
-    assert run.estimate().nodes["read"].total == 3
+    assert run.estimate_sync().nodes["read"].total == 3
 
 
 def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
@@ -223,7 +223,7 @@ def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
         make_graph(numbers, twice, edges=[("numbers.result", "twice.value")]),
         registry_of(numbers, twice, double),
     )
-    progress = graph.with_inputs({"count": 3}).estimate()
+    progress = graph.with_inputs({"count": 3}).estimate_sync()
 
     assert list(progress.nodes) == ["numbers", "twice/double-1", "twice/double-2", "twice"]
     assert progress.nodes["twice"] == CallCount(
@@ -233,7 +233,7 @@ def test_a_subgraph_node_counts_the_calls_of_the_nodes_inside_it() -> None:
 
 
 def test_progress_is_json_a_host_reads_back() -> None:
-    progress = _invoices().with_inputs({"files": ["d1"]}).estimate()
+    progress = _invoices().with_inputs({"files": ["d1"]}).estimate_sync()
 
     assert RunProgress.model_validate_json(progress.model_dump_json()) == progress
 

@@ -1055,7 +1055,7 @@ def _over_an_edge_from_any(value: Any) -> Run:
         return [str(cell) for cell in table["cell"].to_list()]
 
     record = make_graph(fetch, cells, edges=[("fetch.result", "cells.table")])
-    return Graph.compile(record, registry_of(fetch, cells)).run({"text": "x"})
+    return Graph.compile(record, registry_of(fetch, cells)).run_sync({"text": "x"})
 
 
 def test_an_edge_from_any_reads_a_tables_json_laxly_but_never_a_yes_or_no_as_a_number():
@@ -1124,7 +1124,7 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
 
     graph = Graph.compile(record, registry)
     moment = "2030-05-05T05:05:05"
-    saved = graph.run({"table": _written("datetime", moment)}).to_json()
+    saved = graph.run_sync({"table": _written("datetime", moment)}).to_json()
     cells = json.dumps(table["columns"][0]["values"], separators=(",", ":"))
     edited = saved.replace(f'["{moment}"]', cells)
     assert edited != saved
@@ -1248,7 +1248,7 @@ def _given_to_a_graph(hint: Any, value: Any) -> Any:
         return 1
 
     taking = node("takes", title="Takes", description="For a test.")(takes)
-    Graph.compile(make_graph(taking), registry_of(taking)).run({"given": value})
+    Graph.compile(make_graph(taking), registry_of(taking)).run_sync({"given": value})
     return received[0]
 
 
@@ -1393,12 +1393,12 @@ def _answered_with(hint: Any, value: Any, *, queued: bool) -> Any:
         raise Ask("Which?")
 
     asking = node("asks", title="Asks", description="For a test.", asks=True)(asks)
-    run = Graph.compile(make_graph(asking), registry_of(asking)).run({"text": "x"})
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run_sync({"text": "x"})
     (waiting,) = run.waiting
     answers = {waiting.id: value}
     if queued:
         answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
-    return run.with_answers(answers).resume().results["asks"]["result"]
+    return run.with_answers(answers).resume_sync().results["asks"]["result"]
 
 
 #: Every way a caller or a person gives a value.
@@ -1963,7 +1963,7 @@ def test_a_saved_run_with_a_table_of_no_rows_reads_back(hint: Any):
         make_graph(making, passing, edges=[("makes.result", "passes.table")]),
         registry_of(making, passing),
     )
-    run = graph.run({"count": 1})
+    run = graph.run_sync({"count": 1})
 
     read = Run.from_json(run.to_json(), graph)
 
@@ -2121,14 +2121,14 @@ def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
     def which(text: str) -> Table:
         raise Ask("Which rows?")
 
-    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    run = Graph.compile(make_graph(which), registry_of(which)).run_sync({"text": "x"})
     (waiting,) = run.waiting
 
     def answered(*cells: Any) -> Run[None]:
         answers = {waiting.id: _rows(*cells)}
         if queued:
             answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
-        return run.with_answers(answers).resume()
+        return run.with_answers(answers).resume_sync()
 
     assert answered(DAY, None).results["which"]["result"]["cell"].to_list() == [DAY, None]
     with pytest.raises(InvalidCallError) as refused:
@@ -2168,7 +2168,7 @@ def test_a_column_named_by_an_empty_text_keeps_its_name(hint: Any, form: str):
         "frame": pl.DataFrame({"": [1, 2], "column": ["a", "b"]}),
     }[form]
 
-    run = Graph.compile(make_graph(same), registry_of(same)).run({"table": given})
+    run = Graph.compile(make_graph(same), registry_of(same)).run_sync({"table": given})
 
     for read in (run, Run.from_json(run.to_json(), run.graph)):
         assert read.outputs["result"].to_dicts() == UNNAMED_ROWS
@@ -2192,11 +2192,11 @@ def test_a_column_named_by_an_empty_text_keeps_its_name_in_a_queued_answer():
     def which(text: str) -> Table:
         raise Ask("Which rows?")
 
-    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    run = Graph.compile(make_graph(which), registry_of(which)).run_sync({"text": "x"})
     (waiting,) = run.waiting
     queued = run.graph.answers_as_json({waiting.id: UNNAMED_ROWS})
 
-    assert run.with_answers(queued).resume().outputs["result"].to_dicts() == UNNAMED_ROWS
+    assert run.with_answers(queued).resume_sync().outputs["result"].to_dicts() == UNNAMED_ROWS
 
 
 #: The most lists and objects a table keeps inside one another in a cell.

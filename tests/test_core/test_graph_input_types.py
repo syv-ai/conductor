@@ -91,7 +91,7 @@ def test_a_graph_input_binds_a_type_variable_to_the_type_another_input_says(node
     graph = _sharing(*nodes)
 
     assert _types(graph) == ("int", {"whole": "int", "same": "int"})
-    assert graph.run({"x": 5}).outputs == {"whole": 5, "same": 5}
+    assert graph.run_sync({"x": 5}).outputs == {"whole": 5, "same": 5}
 
 
 @pytest.mark.parametrize("nodes", [(pair, same), (same, pair)])
@@ -156,7 +156,7 @@ def test_a_series_given_as_a_graph_input_is_looped_over_by_a_node_that_takes_one
         {"mode": "item", "series": "x"},
     ]
     assert graph.outputs["half"].loops == ["x"]
-    assert graph.run({"x": [1, 2]}).outputs == {
+    assert graph.run_sync({"x": [1, 2]}).outputs == {
         "total": 3,
         "first": 1,
         "half": [0.5, 1.0],
@@ -226,8 +226,8 @@ def test_a_none_a_caller_gives_reaches_an_input_of_a_type_variable_that_the_grap
     record = graph.record.model_dump(mode="json")
     record["inputs"]["x"]["default"] = None
 
-    assert graph.run({"x": None}).outputs == {"maybe": 0, "same": None}
-    assert Graph.compile(record, registry_of(letters, maybe, same)).run().status == "complete"
+    assert graph.run_sync({"x": None}).outputs == {"maybe": 0, "same": None}
+    assert Graph.compile(record, registry_of(letters, maybe, same)).run_sync().status == "complete"
 
 
 def test_a_limit_is_the_same_beside_none() -> None:
@@ -243,7 +243,7 @@ def test_a_limit_is_the_same_beside_none() -> None:
 
     assert _types(_sharing(either, one))[0] == "int"
     with pytest.raises(InvalidCallError):
-        _sharing(either, one).run({"x": -1})
+        _sharing(either, one).run_sync({"x": -1})
 
 
 def test_a_choice_keeps_the_registrys_title_beside_an_input_with_no_choices() -> None:
@@ -341,7 +341,7 @@ def test_a_value_an_input_may_refuse_is_checked_on_an_edge_and_never_shared(
     gives.__annotations__ = {"return": given}
     source = node("gives", title="Gives", description="For a test.")(gives)
     narrow, wide = _taking("narrow", given), _taking("wide", taken)
-    run = Graph.compile(make_graph(source, wide), registry_of(source, wide)).run()
+    run = Graph.compile(make_graph(source, wide), registry_of(source, wide)).run_sync()
 
     assert (run.cause.type if run.cause else run.outputs["result"]) == outcome
     assert [p.type for p in _sharing(narrow, wide).problems] == ["graph_input_used_two_ways"]
@@ -353,13 +353,13 @@ def test_a_datetime_that_has_to_have_a_time_zone_is_the_narrower_and_an_edge_che
         return datetime(2020, 1, 1)
 
     aware, plain = _taking("aware", AwareDatetime), _taking("plain", datetime)
-    run = Graph.compile(make_graph(clock, aware), registry_of(clock, aware)).run()
+    run = Graph.compile(make_graph(clock, aware), registry_of(clock, aware)).run_sync()
 
     assert run.cause is not None and run.cause.type == "invalid_edge_value"
     shared = _sharing(plain, aware)
     assert shared.problems == []
     with pytest.raises(InvalidCallError):
-        shared.run({"x": datetime(2020, 1, 1)})
+        shared.run_sync({"x": datetime(2020, 1, 1)})
 
 
 # -- a subgraph node's input has one type, which reads what arrives for every node inside -----------
@@ -429,7 +429,7 @@ def test_each_node_inside_a_subgraph_gets_the_value_the_narrowest_of_their_types
         ),
         registry,
     )
-    expected, run = alone.run(), graph.run()
+    expected, run = alone.run_sync(), graph.run_sync()
 
     assert graph.problems == []
     assert (run.status, run.cause and run.cause.type) == (
@@ -469,7 +469,7 @@ def test_a_node_inside_a_subgraph_is_called_per_item_of_a_list_its_node_is_given
     )
 
     assert graph.outputs["a"].loops == ["used.x"]
-    assert graph.run().outputs == {
+    assert graph.run_sync().outputs == {
         "a": ["dict {'a': 1}", "dict {'a': 2}"],
         "b": "list [{'a': 1}, {'a': 2}]",
     }
@@ -509,7 +509,7 @@ def test_a_hook_inside_a_subgraph_is_told_the_type_of_the_value_its_node_gets() 
         ),
         registry_of(one, hooked, real, inner),
     )
-    run = graph.run()
+    run = graph.run_sync()
 
     assert graph.outputs["passed"].type == "float"
     assert run.status == "complete" and type(run.outputs["passed"]) is float
@@ -605,7 +605,7 @@ def test_each_input_of_a_graph_input_reads_the_value_by_its_own_type(
         record = make_graph(used, inputs={"x": f"{used.id}.x"}, outputs=ports)
     graph = Graph.compile(record, registry)
     alone = Graph.compile(make_graph(a), registry)
-    run = graph.run({"x": value})
+    run = graph.run_sync({"x": value})
 
     assert graph.problems == []
     assert graph.inputs["x"].type == alone.inputs["value"].type
@@ -634,7 +634,11 @@ def test_a_table_with_more_columns_goes_to_inputs_that_name_fewer() -> None:
     rows = [{"region": "n", "amount": 3}]
 
     assert graph.inputs["x"].type == "Table[region: str, amount: int]"
-    assert graph.run({"x": rows}).outputs == {"regions": ["region"], "sales": 1, "amounts": 1.5}
+    assert graph.run_sync({"x": rows}).outputs == {
+        "regions": ["region"],
+        "sales": 1,
+        "amounts": 1.5,
+    }
     assert [p.type for p in _sharing(regions, amounts).problems] == ["graph_input_used_two_ways"]
 
 
@@ -648,7 +652,7 @@ def test_a_none_calls_no_node_whose_input_does_not_take_it() -> None:
         return value / 2
 
     graph = _sharing(maybe, half)
-    run = graph.run({"x": None})
+    run = graph.run_sync({"x": None})
 
     assert graph.inputs["x"].json_schema == {"anyOf": [{"type": "integer"}, {"type": "null"}]}
     assert (graph.outputs["maybe"].required, graph.outputs["half"].required) == (True, False)
@@ -663,7 +667,7 @@ def test_lists_that_come_from_one_graph_input_keep_the_same_items() -> None:
 
     graph = _sharing(both, others={"both": {"other": {"graph_input": "x"}}})
 
-    assert graph.run({"x": [1, None, 3]}).outputs == {"both": "[1, 3] [1.0, 3.0]"}
+    assert graph.run_sync({"x": [1, None, 3]}).outputs == {"both": "[1, 3] [1.0, 3.0]"}
 
 
 def test_a_run_keeps_what_the_caller_gave_and_reuses_a_call_by_it() -> None:
@@ -679,26 +683,26 @@ def test_a_run_keeps_what_the_caller_gave_and_reuses_a_call_by_it() -> None:
         raise Ask("Right?")
 
     graph = _sharing(whole, half, ask)
-    run = Run.from_json(graph.run({"x": 3}).to_json(), graph)
+    run = Run.from_json(graph.run_sync({"x": 3}).to_json(), graph)
     (waiting,) = run.waiting
 
     assert (waiting.inputs, run.inputs) == ({"value": 3}, {"x": 3})
-    done = run.with_answers({waiting.id: "yes"}).resume()
+    done = run.with_answers({waiting.id: "yes"}).resume_sync()
     assert done.outputs == {"whole": 3, "half": 1.5, "ask": "yes"}
-    assert done.again().outputs == done.outputs
+    assert done.again_sync().outputs == done.outputs
     assert calls == ["half"]
 
 
 def test_a_list_a_caller_gives_is_held_to_the_item_limit() -> None:
     graph = _sharing(total, same)
-    run = graph.run({"x": [1, 2, 3]}, max_items=2)
+    run = graph.run_sync({"x": [1, 2, 3]}, max_items=2)
 
     assert run.status == "stopped" and run.cause is not None
     assert (run.cause.type, run.cause.loc) == ("item_limit", ("inputs", "x"))
     assert run.cause.ctx is not None and run.cause.ctx["series"] == "x"
-    assert run.with_max_items(3).resume().outputs == {"total": 6, "same": [1, 2, 3]}
+    assert run.with_max_items(3).resume_sync().outputs == {"total": 6, "same": [1, 2, 3]}
     # nothing loops over it here
-    assert _sharing(total).run({"x": [1, 2, 3]}, max_items=2).outputs == {"total": 6}
+    assert _sharing(total).run_sync({"x": [1, 2, 3]}, max_items=2).outputs == {"total": 6}
 
 
 def test_a_graph_input_a_node_loops_over_is_needed_to_run_up_to_that_node() -> None:
@@ -706,9 +710,9 @@ def test_a_graph_input_a_node_loops_over_is_needed_to_run_up_to_that_node() -> N
 
     assert list(graph.inputs_up_to(["n1"])) == ["x"]
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({}, up_to=["n1"])
+        graph.run_sync({}, up_to=["n1"])
     assert refused.value.problems[0].type == "missing_input"
-    assert graph.run({}, up_to=["letters"]).results["n1"] == {"result": None}
+    assert graph.run_sync({}, up_to=["letters"]).results["n1"] == {"result": None}
 
 
 def test_a_subgraph_node_given_a_constant_list_calls_a_node_inside_per_item() -> None:
@@ -729,10 +733,10 @@ def test_a_subgraph_node_given_a_constant_list_calls_a_node_inside_per_item() ->
         make_graph(used, constants={"used.x": [1, 2]}, outputs={"b": "used.b"}),
         registry_of(a, b, used),
     )
-    run = graph.run()
+    run = graph.run_sync()
 
     assert run.outputs == {"a": "list [1, 2]", "b": ["float 1.0", "float 2.0"]}
-    assert graph.run(max_items=1).cause == Problem(
+    assert graph.run_sync(max_items=1).cause == Problem(
         type="item_limit",
         loc=("used", "x"),
         msg="used.x has 2 items, more than this run's max_items of 1. Raise max_items and resume the run.",
@@ -773,7 +777,7 @@ def test_a_constant_list_inside_a_loop_is_gone_through_for_each_item_of_it() -> 
     )
 
     assert graph.outputs["b"].loops == ["lines.result", "used.x"]
-    assert graph.run().outputs["b"] == [["float 1.0", "float 2.0"]] * 2
+    assert graph.run_sync().outputs["b"] == [["float 1.0", "float 2.0"]] * 2
 
 
 def test_a_field_an_item_lacks_fails_the_call_for_that_item_inside_a_subgraph() -> None:
@@ -792,7 +796,7 @@ def test_a_field_an_item_lacks_fails_the_call_for_that_item_inside_a_subgraph() 
         make_graph(people, used, edges=[("people.result.name", "used.x")]),
         registry_of(people, a, b, used),
     )
-    run = graph.run(up_to=["used"])
+    run = graph.run_sync(up_to=["used"])
 
     assert run.cause is not None
     assert run.cause.type == "invalid_edge_value_no_such_field"
@@ -869,8 +873,8 @@ def test_what_an_edge_checks_on_the_call_is_checked_on_the_call_for_a_declared_t
     graph = _declared({"type": "int"}, few, half)
 
     assert graph.problems == []
-    assert graph.run({"x": 2}).outputs == {"few": 2, "half": 1.0}
-    cause = graph.run({"x": 5}).cause
+    assert graph.run_sync({"x": 2}).outputs == {"few": 2, "half": 1.0}
+    cause = graph.run_sync({"x": 5}).cause
     assert cause is not None
     assert (cause.type, cause.loc) == ("invalid_edge_value", ("few",))
 
@@ -882,7 +886,7 @@ def test_a_declared_table_names_its_columns() -> None:
     assert graph.problems == []
     assert graph.inputs["x"].type == "Table[region: str, amount: float | None]"
     rows = [{"region": "b", "amount": 2}, {"region": "a", "amount": 1}]
-    assert graph.run({"x": rows}).outputs["sort"].rows() == [("a", 1.0), ("b", 2.0)]
+    assert graph.run_sync({"x": rows}).outputs["sort"].rows() == [("a", 1.0), ("b", 2.0)]
     [problem] = _declared(declared, sort, by={"constant": "amont"}).problems
     assert (problem.type, problem.loc) == ("invalid_value", ("sort", "by"))
 
@@ -961,8 +965,8 @@ def test_the_graph_says_whether_a_caller_gives_one_of_a_hosts_type_or_a_series()
     assert (one.problems, several.problems) == ([], [])
     assert (one.inputs["x"].type, one.inputs["x"].is_series) == ("document", False)
     assert (several.inputs["x"].type, several.inputs["x"].is_series) == ("document", True)
-    assert one.run({"x": {"text": "a"}}).outputs == {"read": "a"}
-    run = several.run({"x": [{"text": "a"}, Document(text="b")]})
+    assert one.run_sync({"x": {"text": "a"}}).outputs == {"read": "a"}
+    run = several.run_sync({"x": [{"text": "a"}, Document(text="b")]})
     assert run.outputs == {"read": ["a", "b"]}
     assert Run.from_json(run.to_json(), several).outputs == run.outputs
 
@@ -1000,9 +1004,9 @@ def test_a_generic_models_id_is_declared_as_the_registry_lists_it(
 
     assert (graph.problems, graph.inputs["x"].type) == ([], type_id)
     value = {"a": a, "b": "x"}
-    assert graph.run({"x": [value]}).outputs == {"same": [of(**value)]}
+    assert graph.run_sync({"x": [value]}).outputs == {"same": [of(**value)]}
     with pytest.raises(InvalidCallError):
-        graph.run({"x": [value | {"a": wrong}]})
+        graph.run_sync({"x": [value | {"a": wrong}]})
 
 
 def test_two_ids_that_differ_by_a_space_are_two_types() -> None:
@@ -1039,10 +1043,10 @@ def test_a_column_may_be_of_a_hosts_type() -> None:
 
     assert graph.problems == []
     assert graph.inputs["x"].type == "Table[status: status.v2-draft, of: document]"
-    run = graph.run({"x": [{"status": "open", "of": {"text": "a"}}]})
+    run = graph.run_sync({"x": [{"status": "open", "of": {"text": "a"}}]})
     assert run.outputs["same"].rows() == [("open", {"text": "a"})]
     with pytest.raises(InvalidCallError):
-        graph.run({"x": [{"status": "shut", "of": {"text": "a"}}]})
+        graph.run_sync({"x": [{"status": "shut", "of": {"text": "a"}}]})
 
 
 @pytest.mark.parametrize(
@@ -1118,10 +1122,10 @@ def test_a_graph_whose_type_is_unknown_runs_up_to_the_nodes_that_do_not_take_it(
     )
 
     assert [problem.type for problem in graph.problems] == ["unknown_type"]
-    assert graph.run({"y": 1}, up_to=["other"]).results["other"] == {"result": 1}
+    assert graph.run_sync({"y": 1}, up_to=["other"]).results["other"] == {"result": 1}
     for stopped in ("n", "m"):
         with pytest.raises(InvalidCallError) as refused:
-            graph.run({"y": 1}, up_to=[stopped])
+            graph.run_sync({"y": 1}, up_to=[stopped])
         assert [problem.type for problem in refused.value.problems] == ["unknown_type"]
 
 
@@ -1146,7 +1150,7 @@ def test_a_subgraph_finds_its_types_in_the_registry_the_graph_is_compiled_with()
     ]
     graph = Graph.compile(record, registry)
     assert graph.problems == []
-    assert graph.run({"x": [{"text": "a"}]}).outputs == {"same": [Document(text="a")]}
+    assert graph.run_sync({"x": [{"text": "a"}]}).outputs == {"same": [Document(text="a")]}
 
 
 def test_one_id_is_another_class_in_another_registry() -> None:
@@ -1168,8 +1172,8 @@ def test_one_id_is_another_class_in_another_registry() -> None:
         graphs.append(Graph.compile(record, registry))
 
     assert graphs[0].fingerprint == graphs[1].fingerprint
-    assert graphs[0].run({"x": [{"of": {"text": "a"}}]}).status == "complete"
-    assert graphs[1].run({"x": [{"of": {"page": 1}}]}).status == "complete"
+    assert graphs[0].run_sync({"x": [{"of": {"text": "a"}}]}).status == "complete"
+    assert graphs[1].run_sync({"x": [{"of": {"page": 1}}]}).status == "complete"
 
 
 def test_a_declared_type_is_in_the_fingerprint_however_it_is_spaced() -> None:
@@ -1197,9 +1201,9 @@ def test_a_declared_graph_input_that_nothing_takes_is_one_a_caller_gives() -> No
         "later": "int",
     }
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"x": 1})
+        graph.run_sync({"x": 1})
     assert [problem.loc for problem in refused.value.problems] == [("inputs", "later")]
-    assert graph.run({"x": 1, "later": 2}).status == "complete"
+    assert graph.run_sync({"x": 1, "later": 2}).status == "complete"
 
 
 @pytest.mark.parametrize(
@@ -1233,10 +1237,10 @@ def test_a_subgraph_that_declares_a_type_lets_a_none_in_to_the_nodes_that_take_i
     def maybe_none() -> int | None:
         return None
 
-    assert used({}).run().outputs == {"fill": None, "whole": None}
+    assert used({}).run_sync().outputs == {"fill": None, "whole": None}
     graph = used({"type": "int | None"})
     assert graph.describe().nodes["used"].inputs[0].port.json_schema["anyOf"][1] == {"type": "null"}
-    assert graph.run().outputs == {"fill": 0, "whole": None}
+    assert graph.run_sync().outputs == {"fill": 0, "whole": None}
 
 
 def test_a_run_with_a_declared_type_is_read_back_and_reuses_its_calls() -> None:
@@ -1248,13 +1252,13 @@ def test_a_run_with_a_declared_type_is_read_back_and_reuses_its_calls() -> None:
         return value
 
     graph = _declared({"type": "Table", "columns": _REGION_AND_AMOUNT}, same)
-    run = graph.run({"x": [{"region": "a", "amount": 1}]})
+    run = graph.run_sync({"x": [{"region": "a", "amount": 1}]})
 
     compiled_again = _declared({"type": "Table", "columns": _REGION_AND_AMOUNT}, same)
     back = Run.from_json(run.to_json(), compiled_again)
 
     assert back.outputs["same"].rows() == [("a", 1.0)]
-    assert back.again().status == "complete"
+    assert back.again_sync().status == "complete"
     assert called == [1]
 
 
@@ -1328,12 +1332,14 @@ def test_a_list_stays_paired_with_what_a_node_made_of_its_items() -> None:
     registry = registry_of(number, zipped, inner, around, give)
     given = ["1", "x", "3"]
 
-    assert Graph.compile(_ZIPPED, registry).run({"texts": given}).outputs == {"zipped": "1=1, 3=3"}
+    assert Graph.compile(_ZIPPED, registry).run_sync({"texts": given}).outputs == {
+        "zipped": "1=1, 3=3"
+    }
     for used in (inner, around):
         by_constant = make_graph(used, constants={f"{used.id}.texts": given})
-        assert Graph.compile(by_constant, registry).run().outputs == {"zipped": "1=1, 3=3"}
+        assert Graph.compile(by_constant, registry).run_sync().outputs == {"zipped": "1=1, 3=3"}
         by_edge = make_graph(give, used)
-        assert Graph.compile(by_edge, registry).run().outputs == {"zipped": "1=1, 3=3"}
+        assert Graph.compile(by_edge, registry).run_sync().outputs == {"zipped": "1=1, 3=3"}
 
 
 def test_a_none_item_a_subgraph_leaves_out_keeps_its_place_inside() -> None:
@@ -1381,7 +1387,7 @@ def test_a_none_item_a_subgraph_leaves_out_keeps_its_place_inside() -> None:
     )
 
     assert graph.problems == []
-    run = graph.run()
+    run = graph.run_sync()
     assert run.outputs["half"] == [0.5, None, 1.5]
     assert run.outputs["both"] == run.outputs["across"] == "[1, 3] [0.5, 1.5]"
     assert ("inner", "half", 1) in [call.loc for call in run.none_input_calls]
@@ -1430,7 +1436,7 @@ def test_the_items_of_a_list_only_a_switched_off_node_runs_over_are_not_limited(
         registry_of(total, whole),
     )
 
-    run = graph.run({"x": [1, 2, 3]}, max_items=2)
+    run = graph.run_sync({"x": [1, 2, 3]}, max_items=2)
 
     assert run.status == "complete"
     assert run.results["total"] == {"result": 6}
@@ -1462,7 +1468,7 @@ def test_the_first_input_that_got_a_none_is_named_wherever_it_came_from() -> Non
         registry_of(add, nothing),
     )
 
-    assert [call.input for call in graph.run({"b": None}).none_input_calls] == ["a"]
+    assert [call.input for call in graph.run_sync({"b": None}).none_input_calls] == ["a"]
 
 
 @pytest.mark.parametrize("other", ["Table | None", "Series[Table]"])
@@ -1525,7 +1531,7 @@ def test_what_collects_from_a_subgraph_switched_off_is_skipped() -> None:
         registry_of(whole, total, inner),
     )
 
-    run = graph.run()
+    run = graph.run_sync()
 
     assert run.status == "complete"
     assert run.outputs == {"result": None}
@@ -1596,7 +1602,7 @@ def test_a_subgraph_called_per_item_pairs_a_whole_list_with_what_was_made_of_it(
     )
 
     assert graph.problems == []
-    run = graph.run({"scores": [1, None, 3]})
+    run = graph.run_sync({"scores": [1, None, 3]})
     assert run.outputs == {"paired": ["1:ann1 3:ann3", "1:bo1 3:bo3"]}
 
 
@@ -1646,7 +1652,7 @@ def test_a_branch_inside_a_subgraph_that_reads_a_list_that_may_be_none_is_not_re
 
     assert graph.problems == []
     assert not graph.outputs["p"].required
-    assert graph.run().outputs["p"] is None
+    assert graph.run_sync().outputs["p"] is None
 
 
 @pytest.mark.parametrize("from_a_node", [False, True])
@@ -1675,4 +1681,4 @@ def test_a_list_whose_items_only_a_switched_off_node_reads_is_not_limited(
         registry_of(returned, whole),
     )
 
-    assert graph.run({"x": [1, 2, 3]}, max_items=2).status == "complete"
+    assert graph.run_sync({"x": [1, 2, 3]}, max_items=2).status == "complete"

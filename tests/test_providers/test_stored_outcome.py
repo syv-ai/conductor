@@ -320,7 +320,7 @@ async def test_a_waiting_run_2_x_saved_shows_its_question_and_no_progress_until_
     """A cancel doesn't load the run, so its progress stays unknown."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
-    run = Graph.compile(graph, registry).run(inputs)
+    run = Graph.compile(graph, registry).run_sync(inputs)
     row = _saved_by_2_x(left_running("run", graph, run, owner=None), run)
     state = {**json.loads(row.state), "status": "waiting"}
     store = MemoryStore()

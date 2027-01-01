@@ -25,7 +25,7 @@ def shout(line: str) -> str:
 
 
 graph = Graph.compile(make_graph(lines, shout), registry)
-print(graph.run({"text": "hello\nada"}).outputs)  # {'result': ['HELLO', 'ADA']}
+print(graph.run_sync({"text": "hello\nada"}).outputs)  # {'result': ['HELLO', 'ADA']}
 ```
 
 A node's type hints are its interface. `lines` returns a `Series`, and `shout` takes one text, so conductor calls `shout` once per line.

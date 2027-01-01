@@ -116,7 +116,7 @@ def test_a_float_reads_back_bit_for_bit():
     def make_floats(text: str) -> Series[float]:
         return floats
 
-    run = Graph.compile(make_graph(make_floats), registry_of(make_floats)).run({"text": "x"})
+    run = Graph.compile(make_graph(make_floats), registry_of(make_floats)).run_sync({"text": "x"})
 
     read_back = _round_trip(run).results["floats"]["result"]
 
@@ -128,7 +128,7 @@ def test_a_text_that_spells_the_skipped_sentinel_reads_back_as_text():
     def spelled(text: str) -> Series[str]:
         return ["__skipped__", "SKIPPED", ""]
 
-    run = Graph.compile(make_graph(spelled), registry_of(spelled)).run({"text": "x"})
+    run = Graph.compile(make_graph(spelled), registry_of(spelled)).run_sync({"text": "x"})
 
     assert _round_trip(run).results["spelled"]["result"] == ["__skipped__", "SKIPPED", ""]
 
@@ -183,13 +183,13 @@ def test_a_float_that_is_not_finite_reads_back_as_a_float_and_the_downstream_nod
 
     for text in ("nan", "inf", "-inf"):
         graph, seen = _waiting_after(ratio)
-        paused = graph.run({"text": text})
+        paused = graph.run_sync({"text": text})
         saved = paused.to_json()
         _strict(saved)
 
         read_back = Run.from_json(saved, graph)
         value = read_back.results["m"]["result"]
-        done = read_back.with_answers("c", "yes").resume()
+        done = read_back.with_answers("c", "yes").resume_sync()
 
         assert isinstance(value, float) and (
             math.isnan(value) if text == "nan" else value == float(text)
@@ -206,7 +206,7 @@ def test_a_series_of_floats_keeps_the_ones_that_are_not_finite():
     def readings(text: str) -> Series[float]:
         return [math.nan, math.inf, -math.inf]
 
-    run = Graph.compile(make_graph(readings), registry_of(readings)).run({"text": "x"})
+    run = Graph.compile(make_graph(readings), registry_of(readings)).run_sync({"text": "x"})
 
     assert _is_nan_inf_minus_inf(_round_trip(run).results["readings"]["result"])
 
@@ -217,7 +217,7 @@ def test_floats_returned_per_item_keep_the_ones_that_are_not_finite():
         return float(text)
 
     graph, _ = _waiting_after(per_item, per_item=True)
-    paused = graph.run({"text": "nan,inf,-inf"})
+    paused = graph.run_sync({"text": "nan,inf,-inf"})
 
     assert _is_nan_inf_minus_inf(Run.from_json(paused.to_json(), graph).results["m"]["result"])
 
@@ -231,7 +231,7 @@ def test_a_float_column_keeps_nan_infinity_and_null():
     def table(text: str) -> Table[Reading]:
         return pl.DataFrame({"value": [math.nan, math.inf, -math.inf, None]})
 
-    run = Graph.compile(make_graph(table), registry_of(table)).run({"text": "x"})
+    run = Graph.compile(make_graph(table), registry_of(table)).run_sync({"text": "x"})
 
     column = _round_trip(run).results["table"]["result"]["value"].to_list()
 
@@ -283,7 +283,7 @@ def test_results_to_json_writes_every_nodes_results_by_type_with_null_where_resu
         ),
         registry_of(cut, measure, encode, vouch, tally),
     )
-    run = graph.run({"text": "a,bc"})
+    run = graph.run_sync({"text": "a,bc"})
 
     assert run.status == "waiting"
     columns = [
@@ -308,7 +308,7 @@ def test_none_returned_for_an_output_typed_series_or_none_reads_back_as_none():
     run = Graph.compile(
         make_graph(("m", maybe_readings)),
         registry_of(maybe_readings),
-    ).run({"text": "x"})
+    ).run_sync({"text": "x"})
 
     assert run.status == "complete"
     assert _round_trip(run).results["m"]["result"] is None
@@ -341,7 +341,7 @@ def test_a_float_that_is_not_finite_in_a_tuple_reads_back_by_the_type_declared_a
         outputs={"pair": "pair.result", "point": "point.result"},
     )
     graph = Graph.compile(record, registry_of(pair, point))
-    results = _round_trip(graph.run({"text": "x"})).results
+    results = _round_trip(graph.run_sync({"text": "x"})).results
 
     assert (
         math.isnan(results["pair"]["result"]["a"][0]) and results["pair"]["result"]["a"][1] == 1.5
@@ -387,7 +387,7 @@ def test_a_float_that_is_not_finite_where_its_type_does_not_say_float_reads_back
         outputs={n: f"{n}.result" for n in names},
     )
     graph = Graph.compile(record, registry_of(loose, mapping, anything, maybe_mapping))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     _strict(run.to_json())
     results = _round_trip(run).results
 
@@ -414,10 +414,10 @@ def test_a_float_or_text_field_reads_a_float_that_is_not_finite_back_as_the_text
     graph = Graph.compile(
         make_graph(up, down, edges=[("up.result", "down.x")]), registry_of(up, down)
     )
-    read_back = _round_trip(graph.run({"k": 1}))
+    read_back = _round_trip(graph.run_sync({"k": 1}))
 
     assert read_back.results["up"]["result"] == ["NaN", "NaN", 1.5]
-    assert read_back.with_inputs(forget=["down"]).resume().outputs["result"] == [
+    assert read_back.with_inputs(forget=["down"]).resume_sync().outputs["result"] == [
         "str",
         "str",
         "float",
@@ -485,12 +485,12 @@ def test_every_column_type_reads_back_exactly_and_the_downstream_node_gets_the_s
         ),
         registry_of(everything, check_table, take),
     )
-    paused = graph.run({"text": "x"})
+    paused = graph.run_sync({"text": "x"})
     before = paused.results["e"]["result"]
 
     read_back = Run.from_json(paused.to_json(), graph)
     after = read_back.results["e"]["result"]
-    read_back.with_answers("c", "yes").resume()
+    read_back.with_answers("c", "yes").resume_sync()
 
     assert after.to_dict(as_series=False) == before.to_dict(as_series=False) == _EVERYTHING
     assert after.schema == before.schema
@@ -509,7 +509,7 @@ def test_a_table_with_no_row_type_keeps_its_list_struct_time_and_decimal_columns
     def bare(text: str) -> pl.DataFrame:
         return pl.DataFrame(columns)
 
-    run = Graph.compile(make_graph(bare), registry_of(bare)).run({"text": "x"})
+    run = Graph.compile(make_graph(bare), registry_of(bare)).run_sync({"text": "x"})
 
     read_back = _round_trip(run).results["bare"]["result"]
 
@@ -582,7 +582,7 @@ def test_a_returned_table_column_is_kept_as_the_type_a_saved_run_reads_it_back_a
     graph = Graph.compile(
         make_graph(narrow, take, edges=[("narrow.result", "take.rows")]), registry_of(narrow, take)
     )
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     kept, read_back = run.results["narrow"]["result"], _round_trip(run).results["narrow"]["result"]
 
     assert kept.schema == read_back.schema == received[0].schema == {"a": kept_as}
@@ -608,7 +608,7 @@ def test_a_returned_table_column_a_saved_run_reads_back_changed_is_refused(
     def odd(text: str) -> Table:
         return pl.DataFrame({"a": column})
 
-    run = Graph.compile(make_graph(odd), registry_of(odd)).run({"text": "x"})
+    run = Graph.compile(make_graph(odd), registry_of(odd)).run_sync({"text": "x"})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("odd",))
     assert (
@@ -682,7 +682,7 @@ def test_a_returned_table_cell_a_saved_run_reads_back_otherwise_is_refused(
         return pl.DataFrame({"count": column})
 
     for returns in (any_columns, declared_columns):
-        run = Graph.compile(make_graph(returns), registry_of(returns)).run({"text": "x"})
+        run = Graph.compile(make_graph(returns), registry_of(returns)).run_sync({"text": "x"})
 
         assert (run.cause.type, run.cause.loc) == ("invalid_output", (returns.id,))
         assert (
@@ -704,11 +704,11 @@ def test_a_struct_column_with_a_float_that_is_not_finite_is_refused_and_a_whole_
 
     assert (
         "column 'point' has a float that isn't finite (nan or inf) inside a list or struct"
-        in graph.run({"text": "nan"}).cause.msg
+        in graph.run_sync({"text": "nan"}).cause.msg
     )
     assert (
         "column 'big' is List(UInt64), and has a whole number too big for an Int64"
-        in graph.run({"text": "big"}).cause.msg
+        in graph.run_sync({"text": "big"}).cause.msg
     )
 
 
@@ -719,11 +719,11 @@ def test_a_frame_given_as_a_graph_input_is_kept_as_a_saved_run_reads_it_back():
 
     graph = Graph.compile(make_graph(rows), registry_of(rows))
 
-    run = graph.run({"table": pl.DataFrame({"a": pl.Series([1], dtype=pl.Int32)})})
+    run = graph.run_sync({"table": pl.DataFrame({"a": pl.Series([1], dtype=pl.Int32)})})
     assert run.results["rows"]["result"].schema == {"a": pl.Int64}
 
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"table": pl.DataFrame({"a": [[dt.date(2026, 1, 1)]]})})
+        graph.run_sync({"table": pl.DataFrame({"a": [[dt.date(2026, 1, 1)]]})})
     (problem,) = refused.value.problems
     assert problem.type == "invalid_input" and "column 'a' is List(Date)" in problem.msg
 
@@ -743,7 +743,7 @@ def test_rows_given_for_a_table_get_one_type_per_column_and_a_blank_for_a_key_le
     def rows(table: Table) -> Table:
         return table
 
-    run = Graph.compile(make_graph(rows), registry_of(rows)).run({"table": records})
+    run = Graph.compile(make_graph(rows), registry_of(rows)).run_sync({"table": records})
 
     assert (
         run.results["rows"]["result"].to_dict(as_series=False)
@@ -766,7 +766,7 @@ def test_a_nested_column_whose_first_cells_have_less_in_them_is_loaded_back_unch
     def nested(text: str) -> Table:
         return pl.DataFrame({"a": column})
 
-    run = Graph.compile(make_graph(nested), registry_of(nested)).run({"text": "x"})
+    run = Graph.compile(make_graph(nested), registry_of(nested)).run_sync({"text": "x"})
     read_back = _round_trip(run).results["nested"]["result"]
 
     assert read_back.schema == {"a": column.dtype} and read_back["a"].to_list() == column.to_list()
@@ -782,9 +782,12 @@ def test_a_json_column_of_a_table_given_as_json_takes_a_type_that_keeps_every_ce
     def given(*values: Any) -> Any:
         return {"table": {"columns": [{"name": "a", "type": "json", "values": list(values)}]}}
 
-    assert graph.run(given([1], [1.5])).results["rows"]["result"]["a"].to_list() == [[1.0], [1.5]]
+    assert graph.run_sync(given([1], [1.5])).results["rows"]["result"]["a"].to_list() == [
+        [1.0],
+        [1.5],
+    ]
     with pytest.raises(InvalidCallError) as refused:
-        graph.run(given({"x": 1}, {"y": 2}))
+        graph.run_sync(given({"x": 1}, {"y": 2}))
     (problem,) = refused.value.problems
     assert (
         problem.type == "invalid_input" and "two objects in it have different keys" in problem.msg
@@ -809,7 +812,7 @@ def test_a_table_answer_is_refused_where_a_returned_table_is(answer: pl.DataFram
     def ask_table(text: str) -> Table:
         raise Ask("Which rows?")
 
-    run = Graph.compile(make_graph(ask_table), registry_of(ask_table)).run({"text": "x"})
+    run = Graph.compile(make_graph(ask_table), registry_of(ask_table)).run_sync({"text": "x"})
     (waiting,) = run.waiting
 
     with pytest.raises(InvalidCallError) as refused:
@@ -824,11 +827,11 @@ def test_a_table_answer_is_kept_as_a_returned_table_is():
     def ask_table(text: str) -> Table:
         raise Ask("Which rows?")
 
-    run = Graph.compile(make_graph(ask_table), registry_of(ask_table)).run({"text": "x"})
+    run = Graph.compile(make_graph(ask_table), registry_of(ask_table)).run_sync({"text": "x"})
     (waiting,) = run.waiting
     answered = run.with_answers(
         waiting.id, pl.DataFrame({"a": pl.Series([1], dtype=pl.Int32)})
-    ).resume()
+    ).resume_sync()
 
     assert (
         answered.results["ask-table"]["result"].schema
@@ -842,7 +845,7 @@ def test_a_series_of_records_returned_as_a_frame_is_kept_as_a_saved_run_reads_it
     def records(text: str) -> Series[_Count]:
         return pl.DataFrame({"count": pl.Series([1, 2], dtype=pl.Int32)})  # type: ignore[return-value]  # a frame is a Series of records
 
-    run = Graph.compile(make_graph(records), registry_of(records)).run({"text": "x"})
+    run = Graph.compile(make_graph(records), registry_of(records)).run_sync({"text": "x"})
 
     assert (
         run.results["records"]["result"]
@@ -866,7 +869,7 @@ def test_a_returned_table_reads_back_with_the_same_column_types_and_cells():
     def kept(text: str) -> Table:
         return pl.DataFrame(columns)
 
-    run = Graph.compile(make_graph(kept), registry_of(kept)).run({"text": "x"})
+    run = Graph.compile(make_graph(kept), registry_of(kept)).run_sync({"text": "x"})
     before, after = run.results["kept"]["result"], _round_trip(run).results["kept"]["result"]
 
     assert after.schema == before.schema == pl.DataFrame(columns).schema
@@ -933,7 +936,7 @@ def test_tables_of_two_nodes_read_back_each_as_itself():
             outputs={"a_result": "a.result", "n_result": "n.result"},
         ),
         registry_of(names, ages),
-    ).run({"n_text": "x", "a_text": "y"})
+    ).run_sync({"n_text": "x", "a_text": "y"})
 
     read_back = _round_trip(run)
 
@@ -948,7 +951,7 @@ def test_two_identical_runs_save_byte_identical_json():
 
     graph = Graph.compile(make_graph(mixed), registry_of(split, mixed))
 
-    assert graph.run({"text": "x"}).to_json() == graph.run({"text": "x"}).to_json()
+    assert graph.run_sync({"text": "x"}).to_json() == graph.run_sync({"text": "x"}).to_json()
 
 
 # -- bytes are base64 in JSON ---------------------------------------------------------------
@@ -991,14 +994,14 @@ def test_a_binary_input_is_given_as_its_base64_text_or_as_bytes_and_other_text_i
     flipped = bytes(255 - byte for byte in _BINARY)
 
     for given in (_BINARY, _BINARY_TEXT, "//4AQfs="):
-        run = graph.run({"data": given})
+        run = graph.run_sync({"data": given})
         assert run.results["checksum"]["result"] == flipped, given
         assert _round_trip(run).results["checksum"]["result"] == flipped
     assert json.loads(run.outputs_to_json()) == {"result": "AAH_vgQ="}
     assert json.loads(run.to_json())["inputs"] == {"data": _BINARY_TEXT}
 
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"data": "not base64!"})
+        graph.run_sync({"data": "not base64!"})
     (problem,) = refused.value.problems
     assert (problem.type, problem.ctx["errors"][0]["type"]) == (
         "invalid_input",
@@ -1012,7 +1015,7 @@ def test_bytes_a_node_returns_are_saved_as_base64_and_read_back_in_a_record_too(
         (attach, {"data": "__4AQfth"}, {"data": _BINARY + b"a"}),
         (attach_all, [{"data": "__4AQfth"}], [{"data": _BINARY + b"a"}]),
     ):
-        run = Graph.compile(make_graph(returning), registry_of(returning)).run({"text": "a"})
+        run = Graph.compile(make_graph(returning), registry_of(returning)).run_sync({"text": "a"})
 
         outcomes = json.loads(run.to_json())["outcomes"]
         assert outcomes[returning.id]["outputs"]["result"] == [saved]
@@ -1027,19 +1030,19 @@ def test_a_record_given_with_a_bytes_field_reads_the_field_from_base64():
     graph = Graph.compile(make_graph(attached_size), registry_of(attached_size))
 
     for given in (_BINARY, _BINARY_TEXT):
-        run = graph.run({"file": {"data": given}})
+        run = graph.run_sync({"file": {"data": given}})
         assert run.results["attached-size"]["result"] == len(_BINARY), given
 
 
 def test_a_person_answers_a_binary_question_with_base64_text_and_a_queued_answer_is_its_base64():
     graph = Graph.compile(make_graph(checksum, approve_file), registry_of(checksum, approve_file))
-    run = graph.run({"data": _BINARY})
+    run = graph.run_sync({"data": _BINARY})
     (waiting,) = run.waiting
 
     assert waiting.inputs == {"data": "AAH_vgQ="}
     assert run.graph.answers_as_json({waiting.id: _BINARY}) == {waiting.id: _BINARY_TEXT}
     for answer in (_BINARY, _BINARY_TEXT):
-        answered = run.with_answers(waiting, answer).resume()
+        answered = run.with_answers(waiting, answer).resume_sync()
         assert answered.results["approve-file"]["result"] == _BINARY, answer
         assert _round_trip(answered).results["approve-file"]["result"] == _BINARY
 
@@ -1048,8 +1051,8 @@ def test_a_call_on_bytes_is_matched_by_their_base64_text_given_as_bytes_or_as_te
     """A call's arguments are hashed by their JSON text, so bytes and their base64 text make one waiting id."""
     graph = Graph.compile(make_graph(approve_file), registry_of(approve_file))
 
-    (as_bytes,) = graph.run({"data": _BINARY}).waiting
-    (as_text,) = graph.run({"data": _BINARY_TEXT}).waiting
+    (as_bytes,) = graph.run_sync({"data": _BINARY}).waiting
+    (as_text,) = graph.run_sync({"data": _BINARY_TEXT}).waiting
 
     assert as_bytes.id == as_text.id
 
@@ -1062,7 +1065,7 @@ def test_a_binary_constant_and_default_are_written_as_base64_and_described_so():
     record = make_graph(padded_size, constants={"padded-size.data": _BINARY})
 
     assert record.nodes["padded-size"].inputs["data"].constant == _BINARY_TEXT
-    assert Graph.compile(record, registry_of(padded_size)).run({}).results == {
+    assert Graph.compile(record, registry_of(padded_size)).run_sync({}).results == {
         "padded-size": {"result": len(_BINARY)}
     }
     (described,) = padded_size.describe().inputs
@@ -1080,9 +1083,9 @@ def test_binary_choices_are_written_and_compared_as_base64():
     graph = Graph.compile(make_graph(pick_bytes), registry_of(pick_bytes))
 
     assert pick_bytes.describe().inputs[0].json_schema["enum"] == ["_w==", "YQ=="]
-    assert graph.run({"data": "_w=="}).results["pick-bytes"]["result"] == b"\xff"
+    assert graph.run_sync({"data": "_w=="}).results["pick-bytes"]["result"] == b"\xff"
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"data": b"b"})
+        graph.run_sync({"data": b"b"})
     assert refused.value.problems[0].type == "invalid_input"
 
 
@@ -1133,7 +1136,7 @@ def blob_size(blob: _Blob) -> int:
 def test_a_binary_column_a_node_returns_is_saved_as_base64_and_reads_back_as_bytes():
     """Each cell is the base64 text ``JSON_CONFIG`` writes for the same bytes alone, ``"__4AQfs="`` for ``_BINARY``."""
     graph = Graph.compile(make_graph(blobs, blob_sizes), registry_of(blobs, blob_sizes))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     stored = run.results["blobs"]["result"]
     assert (stored.schema["data"], stored.to_dict(as_series=False)) == (pl.Binary, _BLOBS)
@@ -1156,18 +1159,18 @@ def test_a_table_with_a_bytes_field_is_given_as_base64_by_a_caller_and_a_person(
     given = Graph.compile(make_graph(blob_sizes), registry_of(blob_sizes))
     rows = [{"name": "a", "data": _BINARY_TEXT}, {"name": "b", "data": "aGk="}]
     for table in (rows, {"columns": _BLOBS_WRITTEN}, pl.DataFrame(_BLOBS)):
-        run = given.run({"table": table})
+        run = given.run_sync({"table": table})
         assert run.results["blob-sizes"]["result"] == [5, 2], table
         assert run.inputs["table"].to_dict(as_series=False) == _BLOBS
         assert json.loads(run.to_json())["inputs"] == {"table": {"columns": _BLOBS_WRITTEN}}
 
-    asked = Graph.compile(make_graph(pick_blobs), registry_of(pick_blobs)).run({"text": "x"})
+    asked = Graph.compile(make_graph(pick_blobs), registry_of(pick_blobs)).run_sync({"text": "x"})
     (waiting,) = asked.waiting
     assert asked.graph.answers_as_json({waiting.id: pl.DataFrame(_BLOBS)}) == {
         waiting.id: {"columns": _BLOBS_WRITTEN}
     }
     for answer in (rows, pl.DataFrame(_BLOBS)):
-        answered = asked.with_answers(waiting, answer).resume()
+        answered = asked.with_answers(waiting, answer).resume_sync()
         assert answered.results["pick-blobs"]["result"].to_dict(as_series=False) == _BLOBS
         assert (
             _round_trip(answered).results["pick-blobs"]["result"].to_dict(as_series=False) == _BLOBS
@@ -1189,7 +1192,7 @@ def test_a_table_row_is_read_by_its_own_config_as_the_same_typed_dict_alone_is()
 
     graph = Graph.compile(make_graph(trimmed), registry_of(trimmed))
     row = {"name": "  a ", "data": _BINARY_TEXT}
-    run = graph.run({"table": [row], "alone": row})
+    run = graph.run_sync({"table": [row], "alone": row})
 
     assert run.results["trimmed"]["result"] == [{"name": "a", "data": _BINARY}] * 2
 
@@ -1202,7 +1205,7 @@ def test_a_blank_cell_of_an_optional_bytes_field_reads_back_blank():
     def maybe_blobs(text: str) -> Table[MaybeBlob]:
         return pl.DataFrame({"data": [_BINARY, None]})
 
-    run = Graph.compile(make_graph(maybe_blobs), registry_of(maybe_blobs)).run({"text": "x"})
+    run = Graph.compile(make_graph(maybe_blobs), registry_of(maybe_blobs)).run_sync({"text": "x"})
 
     (column,) = json.loads(run.to_json())["outcomes"]["maybe-blobs"]["outputs"]["result"][0][
         "columns"
@@ -1232,7 +1235,7 @@ def test_a_table_with_a_bytes_field_is_described_as_base64url_cells():
 
 def test_a_series_of_rows_with_a_bytes_field_returned_as_a_frame_is_saved_as_base64():
     graph = Graph.compile(make_graph(blob_rows, blob_size), registry_of(blob_rows, blob_size))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     assert run.results["blob-size"]["result"] == [5, 2]
     saved = json.loads(run.to_json())["outcomes"]
@@ -1262,7 +1265,7 @@ def count(table: Table[Blob]) -> int:
 
 registry = NodeRegistry()
 registry.add(blobs, count)
-print(Graph.compile(make_graph(blobs, count), registry).run({"text": "x"}).to_json())
+print(Graph.compile(make_graph(blobs, count), registry).run_sync({"text": "x"}).to_json())
 """
 
 
@@ -1415,17 +1418,17 @@ def test_a_host_model_that_reads_its_bytes_as_base64_takes_them_at_every_door():
     returned = _BinaryAttachment(data=_BINARY + _BINARY)
 
     for given in ({"data": _BINARY}, {"data": _BINARY_TEXT}, _BinaryAttachment(data=_BINARY)):
-        run = graph.run({"files": [given, given]})
+        run = graph.run_sync({"files": [given, given]})
         assert run.results["attachment-size"]["result"] == returned, given
         assert _round_trip(run).results["attachment-size"]["result"] == returned
     record = make_graph(attachment_size, constants={"attachment-size.files": [{"data": _BINARY}]})
     assert record.nodes["attachment-size"].inputs["files"].constant == [{"data": _BINARY_TEXT}]
-    assert Graph.compile(record, registry).run({}).results["attachment-size"]["result"] == (
+    assert Graph.compile(record, registry).run_sync({}).results["attachment-size"]["result"] == (
         _BinaryAttachment(data=_BINARY)
     )
-    waiting_run = graph.run({"files": [{"data": b"ask"}]})
+    waiting_run = graph.run_sync({"files": [{"data": b"ask"}]})
     (waiting,) = waiting_run.waiting
-    answered = waiting_run.with_answers(waiting, {"data": _BINARY_TEXT}).resume()
+    answered = waiting_run.with_answers(waiting, {"data": _BINARY_TEXT}).resume_sync()
     assert _round_trip(answered).results["attachment-size"]["result"] == _BinaryAttachment(
         data=_BINARY
     )
@@ -1453,7 +1456,7 @@ def test_saving_a_run_with_an_output_that_has_no_json_form_raises_naming_the_out
     run = Graph.compile(
         make_graph(("o", opaque)),
         registry_of(opaque),
-    ).run({"text": "x"})
+    ).run_sync({"text": "x"})
 
     with pytest.raises(RunError) as refused:
         run.to_json()
@@ -1510,7 +1513,7 @@ def test_a_run_whose_node_error_has_half_an_emoji_is_saved_with_its_escape(
         "fails", title="Fails", description="For a test.", policy=Policy(on_failure=on_failure)
     )(raises.function)
     graph = Graph.compile(make_graph(fails), registry_of(fails))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     back = Run.from_json(run.to_json(), graph)
 
     problems = [run.cause] if on_failure == "fail" else run.failed_calls
@@ -1522,7 +1525,7 @@ def test_a_run_whose_node_error_has_half_an_emoji_is_saved_with_its_escape(
 def test_saving_a_run_whose_ask_has_no_json_form_blames_no_output():
     """Every input and output can be written, so the fix is in what the node says, not in what it returns."""
     asks = _asks_with_half_an_emoji
-    run = Graph.compile(make_graph(asks), registry_of(asks)).run({"text": "x"})
+    run = Graph.compile(make_graph(asks), registry_of(asks)).run_sync({"text": "x"})
 
     with pytest.raises(RunError) as refused:
         run.to_json()
@@ -1555,7 +1558,7 @@ def test_saving_a_run_whose_node_has_outcomes_and_reusable_outcomes_names_the_ou
     graph = Graph.compile(
         make_graph(split, odd, edges=[("split.result", "odd.word")]), registry_of(split, odd)
     )
-    second = graph.run({"text": "a,c,q"}).with_inputs({"text": "b,q"}).resume()
+    second = graph.run_sync({"text": "a,c,q"}).with_inputs({"text": "b,q"}).resume_sync()
 
     with pytest.raises(RunError) as refused:
         second.to_json()
@@ -1572,7 +1575,7 @@ def test_a_graph_input_a_node_changed_is_named_and_the_message_is_true_of_it():
         given["held"] = _Opaque()
         return len(given)
 
-    run = Graph.compile(make_graph(fill), registry_of(fill)).run({"given": {}})
+    run = Graph.compile(make_graph(fill), registry_of(fill)).run_sync({"given": {}})
     with pytest.raises(RunError) as refused:
         run.to_json()
 
@@ -1592,7 +1595,7 @@ def test_an_input_with_no_json_form_is_refused_where_it_is_given_so_every_run_ca
     )
 
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"value": _Opaque()})
+        graph.run_sync({"value": _Opaque()})
 
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx["reason"]) == (
@@ -1675,7 +1678,7 @@ def test_a_date_time_decimal_or_bytes_inside_a_declared_tables_struct_or_list_re
         make_graph(readings, take_readings, edges=[("readings.result", "take-readings.rows")]),
         registry_of(readings, take_readings),
     )
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     kept, read_back = (
         run.results["readings"]["result"],
         _round_trip(run).results["readings"]["result"],
@@ -1736,7 +1739,7 @@ def test_a_time_a_saved_run_cant_hold_inside_a_declared_tables_list_or_struct_is
     def far(text: str) -> Table[row]:  # type: ignore[valid-type]
         return pl.DataFrame([column])
 
-    run = Graph.compile(make_graph(far), registry_of(far)).run({"text": "x"})
+    run = Graph.compile(make_graph(far), registry_of(far)).run_sync({"text": "x"})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("far",))
     assert f"column '{column.name}' {fault}" in run.cause.msg
@@ -1764,7 +1767,7 @@ def test_a_saved_tables_text_is_no_bool_after_a_deploy_that_makes_its_column_one
         definition = node("answers", title="Answers", description="For a test.")(answers)
         graphs.append(Graph.compile(make_graph(definition), registry_of(definition)))
     before, after = graphs
-    saved = before.run({"text": "x"}).to_json().replace(before.fingerprint, after.fingerprint)
+    saved = before.run_sync({"text": "x"}).to_json().replace(before.fingerprint, after.fingerprint)
 
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(saved, after)
@@ -1787,7 +1790,7 @@ def _saved_echoes() -> tuple[Any, dict[str, Any]]:
         return text
 
     graph = Graph.compile(make_graph(split, echo), registry_of(split, echo))
-    return graph, json.loads(graph.run({"text": "secret-a,secret-b,secret-c"}).to_json())
+    return graph, json.loads(graph.run_sync({"text": "secret-a,secret-b,secret-c"}).to_json())
 
 
 def test_a_saved_value_its_type_does_not_read_is_refused_naming_where_and_quoting_nothing():
@@ -1857,7 +1860,7 @@ def test_a_yes_or_no_saved_for_a_number_is_refused_with_the_reason_a_caller_gets
         },
         registry_of(whole, many, one, table),
     )
-    saved = json.loads(graph.run({"x": 1, "f": 1.0}).to_json())
+    saved = json.loads(graph.run_sync({"x": 1, "f": 1.0}).to_json())
     outputs = {
         name: saved["outcomes"][name]["outputs"]["result"]
         for name in ("whole", "many", "one", "table")
@@ -1982,7 +1985,7 @@ def test_a_null_item_in_a_saved_series_listed_skipped_as_a_whole_reads_back_skip
     """A Series output listed under ``skipped`` was ``SKIPPED`` as a whole, so the items saved beside it aren't read
     as what the node returned, and a ``null`` among them is no ``None`` its items refuse."""
     graph = Graph.compile(make_graph(split), registry_of(split))
-    saved = json.loads(graph.run({"text": "a,b"}).to_json())
+    saved = json.loads(graph.run_sync({"text": "a,b"}).to_json())
     saved["outcomes"]["split"]["outputs"]["result"] = [["a", None]]
     saved["outcomes"]["split"]["skipped"] = {"result": [0]}
 
@@ -2012,7 +2015,7 @@ def test_a_null_item_a_node_may_return_reads_back(item: Any) -> None:
         return ["a", None]
 
     graph = Graph.compile(make_graph(make), registry_of(make))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     assert run.status == "complete"
     assert Run.from_json(run.to_json(), graph).results["make"]["result"] == ["a", None]
@@ -2025,7 +2028,7 @@ def test_a_null_output_a_node_may_return_reads_back(whole: Any) -> None:
         return None
 
     graph = Graph.compile(make_graph(one), registry_of(one))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     assert run.status == "complete"
     assert Run.from_json(run.to_json(), graph).results["one"]["result"] is None
@@ -2037,7 +2040,7 @@ def test_a_null_item_a_node_may_not_return_is_refused_on_reading_as_its_own_chec
         return ["a", "b"]
 
     graph = Graph.compile(make_graph(make), registry_of(make))
-    saved = json.loads(graph.run({"text": "x"}).to_json())
+    saved = json.loads(graph.run_sync({"text": "x"}).to_json())
     saved["outcomes"]["make"]["outputs"]["result"][0][1] = None
 
     assert _refused(graph, saved).ctx["where"] == "outcomes.make"
@@ -2059,7 +2062,7 @@ def _saved_table() -> tuple[Any, dict[str, Any]]:
         make_graph(("n", names), ("c", count)),
         registry_of(names, count),
     )
-    return graph, json.loads(graph.run({"text": "ida,bo"}).to_json())
+    return graph, json.loads(graph.run_sync({"text": "ida,bo"}).to_json())
 
 
 def test_a_malformed_table_is_refused():
@@ -2087,7 +2090,7 @@ def test_a_saved_run_is_refused_by_an_edited_graph_but_not_by_a_change_of_displa
         )
 
     record = with_default("a")
-    saved = Graph.compile(record, registry_of(shout)).run().to_json()
+    saved = Graph.compile(record, registry_of(shout)).run_sync().to_json()
     edited, moved = with_default("b"), with_default("a", x=1)
 
     with pytest.raises(InvalidCallError) as refused:
@@ -2127,8 +2130,8 @@ def test_relabelling_a_graphs_own_ports_keeps_its_fingerprint_so_a_saved_run_sti
 
     plain = labelled()
     relabelled = labelled(title="Tekst", description="Det der råbes.", display={"x": 1})
-    saved = Graph.compile(plain, registry_of(shout)).run({"text": "a"}).to_json()
-    saved_outer = outer(plain).run({"text": "a"}).to_json()
+    saved = Graph.compile(plain, registry_of(shout)).run_sync({"text": "a"}).to_json()
+    saved_outer = outer(plain).run_sync({"text": "a"}).to_json()
 
     assert (
         Graph.compile(relabelled, registry_of(shout)).fingerprint
@@ -2164,7 +2167,7 @@ def test_another_graphs_saved_run_quotes_its_graph_only_when_it_is_a_fingerprint
         return text.upper()
 
     graph = Graph.compile(make_graph(shout), registry_of(shout))
-    saved = json.loads(graph.run({"text": "a"}).to_json())
+    saved = json.loads(graph.run_sync({"text": "a"}).to_json())
     saved["graph"] = saved_graph
 
     with pytest.raises(InvalidCallError) as refused:
@@ -2187,7 +2190,7 @@ def test_a_saved_run_of_another_format_is_refused_before_its_graph_and_keys_are_
         return text
 
     graph = Graph.compile(make_graph(echo_format), registry_of(echo_format))
-    saved = json.loads(graph.run({"text": "a"}).to_json())
+    saved = json.loads(graph.run_sync({"text": "a"}).to_json())
     assert saved["format"] == 1
     later = {**saved, "format": 2, "graph": "0123456789abcdef", "a_later_key": []}
 
@@ -2221,7 +2224,7 @@ def test_a_saved_run_is_refused_by_a_graph_whose_subgraph_was_edited():
         "inputs": {"text": {}},
         "nodes": {"e": {"node": "inner", "inputs": {"text": {"graph_input": "text"}}}},
     }
-    saved = Graph.compile(outer, with_inner(shout)).run({"text": "a"}).to_json()
+    saved = Graph.compile(outer, with_inner(shout)).run_sync({"text": "a"}).to_json()
 
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(saved, Graph.compile(outer, with_inner(quiet)))
@@ -2320,10 +2323,10 @@ def test_a_graph_record_and_saved_run_whose_keys_a_store_reordered_compile_read_
         "outputs": {"result": {"node": "o", "output": "result"}},
     }
     graph = Graph.compile(record, registry)
-    first = graph.run({"text": "ccc,a,bb"})
+    first = graph.run_sync({"text": "ccc,a,bb"})
     ids = [w.id for w in first.waiting]  # what a host stores when the run waits
     answers = {call_id: f"yes {i}" for i, call_id in enumerate(ids)}
-    straight = first.with_answers(answers).resume()
+    straight = first.with_answers(answers).resume_sync()
     assert straight.results["o"]["result"] == "zeta,alpha,mid|yes 0,yes 1,yes 2"
 
     stored = Graph.compile(
@@ -2332,7 +2335,7 @@ def test_a_graph_record_and_saved_run_whose_keys_a_store_reordered_compile_read_
     assert stored.fingerprint == graph.fingerprint
     read_back = Run.from_json(reorder(first.to_json()), stored)
     assert [w.id for w in read_back.waiting] == ids
-    resumed = read_back.with_answers(answers).resume()
+    resumed = read_back.with_answers(answers).resume_sync()
     assert (
         resumed.results["o"] == straight.results["o"]
         and resumed.results["q"] == straight.results["q"]
@@ -2343,7 +2346,7 @@ def test_a_graph_record_and_saved_run_whose_keys_a_store_reordered_compile_read_
     _CALLS.clear()
     again = Run.from_json(
         reorder(resumed.to_json()), stored
-    ).again()  # a dict constant with its keys in another order is the same value, so nothing is called again
+    ).again_sync()  # a dict constant with its keys in another order is the same value, so nothing is called again
     assert again.results["o"] == straight.results["o"] and _CALLS == []
 
 
@@ -2365,7 +2368,7 @@ def test_a_saved_run_read_into_a_graph_missing_a_node_definition_is_refused_with
 
     full = registry_of(first, middle, ask)
     record = make_graph(first, middle, ask)
-    saved = Graph.compile(record, full).run({"x": 1}).to_json()
+    saved = Graph.compile(record, full).run_sync({"x": 1}).to_json()
     narrow = Graph.compile(record, full.filter(lambda d: d.id != gone))
 
     with pytest.raises(InvalidCallError) as refused:
@@ -2403,7 +2406,7 @@ def test_a_float_that_is_not_finite_in_a_model_reads_back_by_the_type_of_its_fie
         outputs={"reading": "reading.result", "readings": "readings.result"},
     )
     graph = Graph.compile(record, registry_of(reading, readings))
-    run = graph.run({"x": 1})
+    run = graph.run_sync({"x": 1})
     _strict(run.to_json())
     back = _round_trip(run)
 
@@ -2426,7 +2429,7 @@ def test_a_saved_run_missing_a_key_is_refused_naming_the_key_not_with_a_python_e
     problem = _refused(graph, {})
     # the format is read first, to check that this conductor reads the saved run
     assert problem.ctx["where"] == "format" and "KeyError" not in problem.msg
-    saved = json.loads(graph.run({"text": "x"}).to_json())
+    saved = json.loads(graph.run_sync({"text": "x"}).to_json())
     del saved["inputs"]
     assert _refused(graph, saved).ctx["where"] == "inputs"
 
@@ -2610,7 +2613,7 @@ def test_a_saved_waiting_run_damaged_in_shape_is_refused_where_it_is_damaged(
         make_graph(split, ("upper", upper_word), ("ok", ok_word)),
         registry_of(split, upper_word, ok_word),
     )
-    run = graph.run({"text": "a,b"})
+    run = graph.run_sync({"text": "a,b"})
     assert run.status == "waiting"
     saved = json.loads(run.to_json())
     damaged(saved)
@@ -2637,7 +2640,7 @@ def test_a_none_input_and_a_skipped_call_read_back_and_the_resumed_run_lists_the
         make_graph(("a", addresses), ("s", short_or_skipped), ("c", confirm)),
         registry_of(addresses, short_or_skipped, confirm),
     )
-    run = graph.run({"text": "ab,,long,cd"})
+    run = graph.run_sync({"text": "ab,,long,cd"})
     assert run.status == "waiting" and [w.loc for w in run.waiting] == [("c", 0), ("c", 3)]
     saved = json.loads(run.to_json())["outcomes"]
     # s is not called for the empty address and returns SKIPPED for the long one
@@ -2660,7 +2663,7 @@ def test_a_none_input_and_a_skipped_call_read_back_and_the_resumed_run_lists_the
     read_back = Run.from_json(run.to_json(), graph)
     assert read_back.waiting == run.waiting
     assert (
-        read_back.resume().none_input_calls
+        read_back.resume_sync().none_input_calls
         == run.none_input_calls
         == [
             NoneInputCall(loc=("s", 1), input="email"),
@@ -2680,7 +2683,7 @@ def check(kind: str) -> str:
 
 registry = NodeRegistry()
 registry.add(check)
-print(Graph.compile(make_graph(check), registry).run({"kind": "invoice"}).waiting[0].id)
+print(Graph.compile(make_graph(check), registry).run_sync({"kind": "invoice"}).waiting[0].id)
 """
 
 
@@ -2711,7 +2714,7 @@ def d(text: str) -> str:
 
 registry = NodeRegistry()
 registry.add(a, b, c, d)
-print(Graph.compile(make_graph(a, b, c, d), registry).run({"text": "x"}).to_json())
+print(Graph.compile(make_graph(a, b, c, d), registry).run_sync({"text": "x"}).to_json())
 """
 
 
@@ -2732,8 +2735,8 @@ def _failed_and_complete() -> tuple[Graph, dict[str, Any], dict[str, Any]]:
     graph = Graph.compile(make_graph(blast), registry_of(blast))
     return (
         graph,
-        json.loads(graph.run({"text": "x"}).to_json()),
-        json.loads(graph.run({"text": "y"}).to_json()),
+        json.loads(graph.run_sync({"text": "x"}).to_json()),
+        json.loads(graph.run_sync({"text": "y"}).to_json()),
     )
 
 
@@ -2821,7 +2824,7 @@ def test_a_saved_value_is_read_strictly_by_the_type_a_deploy_gives_its_output(
 
         return Graph.compile(make_graph(verdict), registry_of(verdict))
 
-    saved = graph_returning(before).run({"text": "a"}).to_json()
+    saved = graph_returning(before).run_sync({"text": "a"}).to_json()
 
     problem = _refused(graph_returning(after), json.loads(saved))
     assert problem.ctx["where"] == "outcomes.verdict.outputs.result.0"
@@ -2849,7 +2852,7 @@ def test_a_saved_float_a_deploy_s_limit_refuses_is_refused_by_that_limit(
 
         return Graph.compile(make_graph(measure), registry_of(measure))
 
-    saved = graph_returning(float).run({"text": "a"}).to_json()
+    saved = graph_returning(float).run_sync({"text": "a"}).to_json()
 
     problem = _refused(graph_returning(Annotated[float, limit]), json.loads(saved))
     assert (problem.ctx["where"], problem.ctx["errors"][0]["type"]) == (
@@ -2901,7 +2904,7 @@ def test_a_host_type_with_aliased_fields_reads_back_from_its_save_as_it_was(
         return value
 
     graph = Graph.compile(make_graph(aliased), registry_of(aliased))
-    saved = graph.run({"text": "a"}).to_json()
+    saved = graph.run_sync({"text": "a"}).to_json()
 
     back = Run.from_json(saved, graph)
 
@@ -2995,11 +2998,11 @@ def test_a_value_with_aliased_fields_enters_at_every_door_and_comes_out_as_itsel
     defaulted = node("echo", title="Echo", description="For a test.")(echo_default)
     by_default = Graph.compile(make_graph(defaulted), registry_of(defaulted))
 
-    given = as_input.run({"x": value})
+    given = as_input.run_sync({"x": value})
     assert given.outputs["result"] == value
     as_json = json.loads(given.outputs_to_json())["result"]
-    assert as_constant.run({}).outputs["result"] == value
-    assert by_default.run({}).outputs["result"] == value
+    assert as_constant.run_sync({}).outputs["result"] == value
+    assert by_default.run_sync({}).outputs["result"] == value
 
     for proposed in ({"default": value}, {"choices": [value]}):
 
@@ -3009,7 +3012,7 @@ def test_a_value_with_aliased_fields_enters_at_every_door_and_comes_out_as_itsel
         ask.__annotations__ = {"text": str, "return": hint}
         asking = node("ask", title="Ask", description="For a test.", asks=True)(ask)
         graph = Graph.compile(make_graph(asking), registry_of(asking))
-        run = graph.run({"text": "a"})
+        run = graph.run_sync({"text": "a"})
 
         assert run.status == "waiting"
         (question,) = run.waiting[0].questions.values()
@@ -3051,7 +3054,7 @@ def test_a_table_cell_with_aliased_fields_round_trips_by_its_field_names():
     }
     for nodes in ((make,), (listed,), (make, same)):
         graph = Graph.compile(make_graph(*nodes), registry_of(*nodes))
-        run = graph.run({"n": 1})
+        run = graph.run_sync({"n": 1})
         assert run.status == "complete"
         written = json.loads(run.outputs_to_json())["result"]
         assert written in (as_json, [{"who": {"first_name": "Ida", "last_name": 1.5}}])
@@ -3064,10 +3067,10 @@ def test_a_table_cell_with_aliased_fields_round_trips_by_its_field_names():
         pl.DataFrame({"who": [{"first_name": "Ida", "last_name": 1.5}]}),
         as_json,
     ):
-        run = passing.run({"table": given})
+        run = passing.run_sync({"table": given})
         assert json.loads(run.outputs_to_json())["result"] == as_json
     with pytest.raises(InvalidCallError) as refused:
-        passing.run({"table": pl.DataFrame({"who": [{"firstName": "Ida", "lastName": 1.5}]})})
+        passing.run_sync({"table": pl.DataFrame({"who": [{"firstName": "Ida", "lastName": 1.5}]})})
     assert [problem.type for problem in refused.value.problems] == ["invalid_input"]
 
 
@@ -3081,7 +3084,7 @@ def test_a_host_sees_a_value_with_aliased_fields_under_its_field_names_and_gives
         raise Ask("Who?", default=who)
 
     graph = Graph.compile(make_graph(camel), registry_of(camel))
-    run = graph.run({"who": {"first_name": "Ida", "last_name": 1.5}})
+    run = graph.run_sync({"who": {"first_name": "Ida", "last_name": 1.5}})
 
     assert graph.inputs["who"].json_schema["properties"].keys() == {"first_name", "last_name"}
     assert run.waiting[0].model_dump(mode="json")["inputs"] == {
@@ -3091,5 +3094,5 @@ def test_a_host_sees_a_value_with_aliased_fields_under_its_field_names_and_gives
         run.with_answers(run.waiting[0], {"first_name": "Bo", "last_name": 2}).outputs_to_json()
     ) == {"result": {"first_name": "Bo", "last_name": 2.0}}
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"who": {"firstName": "Ida", "lastName": 1.5}})
+        graph.run_sync({"who": {"firstName": "Ida", "lastName": 1.5}})
     assert [problem.type for problem in refused.value.problems] == ["invalid_input"]

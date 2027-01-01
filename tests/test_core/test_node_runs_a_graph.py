@@ -62,7 +62,7 @@ TOOL = Graph.compile(make_graph(lookup), _registry(lookup))
 def agent(ctx: Context[Agent], words: list[str]) -> list[str]:
     results = []
     for word in words:
-        run = TOOL.run({"word": word}, context=ctx, timeout=_BOUND)
+        run = TOOL.run_sync({"word": word}, context=ctx, timeout=_BOUND)
         assert run.status == "complete", run.cause
         results.append(run.outputs["result"])
     return results
@@ -72,7 +72,7 @@ def test_a_node_runs_another_graph_several_times_and_the_outer_run_saves_and_rea
     graph = Graph.compile(make_graph(agent), _registry(agent))
     context = Agent()
 
-    run = graph.run({"words": ["a", "b", "c"]}, context=context)
+    run = graph.run_sync({"words": ["a", "b", "c"]}, context=context)
 
     assert run.status == "complete", run.cause
     assert run.outputs == {"result": ["A", "B", "C"]}
@@ -83,7 +83,7 @@ def test_the_inner_run_gets_the_outer_runs_context_object_so_a_host_adds_its_cos
     graph = Graph.compile(make_graph(agent), _registry(agent))
     context = Agent()
 
-    graph.run({"words": ["a", "b"]}, context=context)
+    graph.run_sync({"words": ["a", "b"]}, context=context)
 
     assert context.costs == ["a", "b"]
     assert all(seen is context for seen in context.seen)
@@ -106,7 +106,7 @@ INNER_RUNS: list[Run[Agent]] = []
 
 @node("cancellable_agent", title="Cancellable agent", description="For a test.")
 def cancellable_agent(ctx: Context[Agent], word: str) -> str:
-    run = WAITING_TOOL.run({"word": word}, context=ctx, cancel=ctx.cancel, timeout=_BOUND)
+    run = WAITING_TOOL.run_sync({"word": word}, context=ctx, cancel=ctx.cancel, timeout=_BOUND)
     INNER_RUNS.append(run)
     if run.cause is not None:
         raise NodeError(
@@ -122,7 +122,7 @@ def test_a_cancel_event_in_the_context_stops_the_inner_run_and_the_outer_run_end
     outer: list[Run[Agent]] = []
     thread = Thread(
         target=lambda: outer.append(
-            graph.run({"word": "a"}, context=context, cancel=context.cancel, timeout=_BOUND)
+            graph.run_sync({"word": "a"}, context=context, cancel=context.cancel, timeout=_BOUND)
         )
     )
 
@@ -156,7 +156,7 @@ def _graphs(limited_policy: Policy, agent_policy: Policy) -> Graph[Agent]:
 
     @node("tool_agent", title="Tool agent", description="For a test.", policy=agent_policy)
     def tool_agent(text: str) -> str:
-        run = limited_tool.run({"text": text}, timeout=_BOUND)
+        run = limited_tool.run_sync({"text": text}, timeout=_BOUND)
         assert run.status == "complete", run.cause
         return run.outputs["result"]
 
@@ -196,7 +196,7 @@ def test_a_node_with_concurrency_used_in_the_outer_graph_and_in_the_inner_graph_
     graph = _graphs(limited_policy, agent_policy)
     assert not graph.problems, graph.problems
 
-    run = graph.run({"text": "a b c d"}, timeout=_BOUND)
+    run = graph.run_sync({"text": "a b c d"}, timeout=_BOUND)
 
     assert run.status == "complete", run.cause
     assert run.outputs == {"limited": ["a!", "b!", "c!", "d!"], "tool": ["a!", "b!", "c!", "d!"]}
@@ -212,7 +212,7 @@ def test_a_node_with_concurrency_used_in_the_outer_graph_and_in_the_inner_graph_
     policy=Policy(retries=1, retry_delay=0),
 )
 def flaky_agent(ctx: Context[Agent], word: str) -> str:
-    run = TOOL.run({"word": word}, context=ctx, timeout=_BOUND)
+    run = TOOL.run_sync({"word": word}, context=ctx, timeout=_BOUND)
     if len(ctx.costs) == 1:
         raise ExternalError("The service was busy.")
     return run.outputs["result"]
@@ -222,7 +222,7 @@ def test_a_retried_outer_call_runs_its_inner_graph_again():
     graph = Graph.compile(make_graph(flaky_agent), _registry(flaky_agent))
     context = Agent()
 
-    run = graph.run({"word": "a"}, context=context)
+    run = graph.run_sync({"word": "a"}, context=context)
 
     assert run.status == "complete", run.cause
     assert run.outputs == {"result": "A"}

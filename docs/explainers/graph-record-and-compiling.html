@@ -665,7 +665,7 @@ print(dumps(data))
       <p>Each input's entry, an <code>InputEntry</code>, is one of three kinds, and the one key it has says which (the full shape is in <code>python -m conductor.about the-graph-record</code>):</p>
       <ul class="muted" style="display:grid;gap:.4rem;padding-left:1.1rem">
         <li><code>{"constant": "?"}</code>: the same value on every call of every run.</li>
-        <li><code>{"graph_input": "text"}</code>: the caller gives it when a run starts, as <a href="running-and-streaming.html#start"><code>graph.run({"text": ...})</code></a>. The name is one the record declares in <code>inputs</code>, with the default for when the caller gives none. Several inputs may name one graph input and share its value and its one default. The record may also declare its type, as <code>{"text": {"type": "str"}}</code>. Without one, it has the type of the inputs it feeds.</li>
+        <li><code>{"graph_input": "text"}</code>: the caller gives it when a run starts, as <a href="running-and-streaming.html#start"><code>graph.run_sync({"text": ...})</code></a>. The name is one the record declares in <code>inputs</code>, with the default for when the caller gives none. Several inputs may name one graph input and share its value and its one default. The record may also declare its type, as <code>{"text": {"type": "str"}}</code>. Without one, it has the type of the inputs it feeds.</li>
         <li><code>{"sources": [...]}</code>: the outputs whose edges lead into this input. Several sources are alternatives, from different <a href="nodes-and-types.html#outputs">branches</a> of one node.</li>
       </ul>
     </div>
@@ -797,7 +797,7 @@ print(half)
 for p in half.problems:
     print(p.type, p.loc, p.msg)
 try:
-    half.run()
+    half.run_sync()
 except InvalidCallError as error:
     print([p.type for p in error.problems])</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
@@ -909,7 +909,7 @@ print(list(graph.inputs), {name: port.type for name, port in graph.outputs.items
 for node_id, n in graph.describe().nodes.items():
     print(node_id, n.per_item_of,
           [(i.port.name, i.source.mode, i.source.series) for i in n.inputs])
-print(graph.run({"text": "a\nb"}).outputs)</pre>
+print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
       <pre class="out labelled">&lt;Graph of 3 nodes, runnable&gt;
 ['text'] {'result': 'str'}
@@ -1061,7 +1061,7 @@ Person -&gt; Named []
   </div>
       <pre data-lang="py">record = make_graph(lines, shout, join)
 print(dumps(json.loads(record.model_dump_json())))
-print(Graph.compile(record, registry).run({"text": "a\nb"}).outputs)
+print(Graph.compile(record, registry).run_sync({"text": "a\nb"}).outputs)
 
 print(list(make_graph(lines, shout, shout, join).nodes))
 
@@ -1181,7 +1181,7 @@ graph = Graph.compile(make_graph(count, route,
     edges=[("count.result", "route.value")], constants={"route.names": "small,big"}), registry)
 print(calls)
 print([(f.name, f.type, f.required) for f in graph.describe().nodes["route"].outputs])
-print(graph.run({"text": "hello", "chosen": "big"}).outputs)
+print(graph.run_sync({"text": "hello", "chosen": "big"}).outputs)
 </pre>
       <pre class="out">[('small,big', &lt;class 'int'&gt;), ('small,big', &lt;class 'int'&gt;)]
 [('small', 'int', False), ('big', 'int', False)]
@@ -1245,10 +1245,10 @@ saved = GraphRecord.model_validate({"inputs": {"text": {}}, "nodes": {"s": {"nod
     "text": {"graph_input": "text"}, "mark": {"constant": "?"}}}},
     "outputs": {"result": {"node": "s", "output": "result"}}})
 graph = Graph.compile(saved, versions)
-print(graph.problems == [], graph.run({"text": "hi"}).outputs)
+print(graph.problems == [], graph.run_sync({"text": "hi"}).outputs)
 moved = versions.upgrade(saved)
 print(dumps(json.loads(moved.model_dump_json())))
-print(Graph.compile(moved, versions).run({"text": "hi"}).outputs)
+print(Graph.compile(moved, versions).run_sync({"text": "hi"}).outputs)
 print(versions.upgrade(moved) == moved)</pre>
   </div>
 </section>

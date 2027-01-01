@@ -16,7 +16,7 @@ import uuid
 from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping
-from contextlib import asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
 from threading import Event
@@ -111,7 +111,7 @@ class Worker(Generic[M, X]):
         store: RunStore,
         *,
         nodes_for: Callable[[M], NodeRegistry[X]],
-        context: Callable[[str, M, Event], X] | None = None,
+        context: Callable[[str, M, Event], AbstractAsyncContextManager[X]] | None = None,
         # mypy can't tie a parameter's default to the TypeVar's default, so it asks for this one ignore
         metadata_type: type[M] = dict[str, str],  # type: ignore[assignment]
         max_items: int | None = None,
@@ -130,13 +130,19 @@ class Worker(Generic[M, X]):
                 registry`` for one registry, or one per team. It is called on every call and every resume, so let it
                 cache what it builds. It is called on a thread, so it may read a database; several calls can run at
                 once, so a cache it keeps must be safe to use from several threads.
-            context: The run's context, an instance of the registry's ``context_type``, as ``context(run_id,
-                metadata, stop)``: the run's id, as ``RunView.id`` has it, its metadata and a stop event. It is called
-                on a thread on every resume, so it may read a database. The worker sets the stop event when that
-                resume call stops early: the run was cancelled, a decline of a question that waits was queued, another
-                worker took it over, or the store failed. A slow node reads it and raises; it is not set when the
-                worker shuts down, since the calls going on then are kept. Leave it out for a registry with no
-                ``context_type``.
+            context: The run's context, an instance of the registry's ``context_type``. It is a function that returns an
+                async context manager, as FastAPI's ``lifespan`` is: an ``async def`` that yields the context, with
+                ``contextlib.asynccontextmanager`` above it. It is called as ``context(run_id, metadata, stop)``: the
+                run's id, as ``RunView.id`` has it, its metadata and a stop event. The worker enters it on its event
+                loop on every resume, and leaves it once the resume call's nodes are done with it. So it can open a
+                session for the call and close it after. For I/O that blocks, use ``asyncio.to_thread`` in it. With
+                nothing to close, a plain function may return ``contextlib.nullcontext(HostContext(...))``.
+
+                The worker sets the stop event when that resume call stops early: the run was cancelled, a decline of a
+                question that waits was queued, another worker took it over, or the store failed. The calls of
+                ``async def`` nodes are cancelled then, and a slow ``def`` node reads the event and raises. It is not set
+                when the worker shuts down, since the calls going on then are kept. Leave ``context`` out for a registry
+                with no ``context_type``.
             metadata_type: The type of a run's metadata: a pydantic model of yours, or ``dict[str, str]``.
             max_items: The item limit a run starts with, for any one Series; ``None`` for none. A resume may raise
                 it for one run.
@@ -336,7 +342,8 @@ class Worker(Generic[M, X]):
         """How many calls the run ``create`` would start will make, from ``run.estimate()``, which calls only the nodes
         that cost nothing; nothing is stored.
 
-        The run has this worker's ``timeout`` and ``max_items``. ``context`` isn't called, since no such node takes one.
+        The run has this worker's ``timeout`` and ``max_items``, and its calls are made on this event loop, as a stored
+        run's are. ``context`` isn't entered, since no such node takes one.
 
         Args:
             graph: The graph record, as a ``GraphRecord``, as its JSON text or as the plain data a caller sent.
@@ -354,13 +361,10 @@ class Worker(Generic[M, X]):
         """
         lends = await self._previous(previous, allows)
 
-        def estimated() -> RunProgress:
-            _, run = new_run(
-                self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
-            )
-            return run.estimate(timeout=self._settings.timeout)
-
-        return await asyncio.to_thread(estimated)
+        _, run = await asyncio.to_thread(
+            new_run, self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
+        )
+        return await run.estimate(timeout=self._settings.timeout)
 
     async def again(
         self,

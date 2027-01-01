@@ -144,7 +144,7 @@ def test_a_constant_is_one_of_the_arriving_tables_columns() -> None:
     right = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amount"}}})
     wrong = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amuont"}}})
 
-    assert right.problems == [] and right.run().status == "complete"
+    assert right.problems == [] and right.run_sync().status == "complete"
     assert _faults(wrong) == [("invalid_value", ("sort", "by"))]
     assert "'region' or 'amount'" in wrong.problems[0].msg
 
@@ -155,7 +155,7 @@ def test_the_columns_of_a_bare_table_are_not_known_so_a_wrong_name_fails_in_the_
     graph = _graph(
         {"unknown": {}, "sort": {"table": _from("unknown"), "by": {"constant": "amuont"}}}
     )
-    run = graph.run()
+    run = graph.run_sync()
 
     assert graph.problems == [] and _port(graph, "sort", "by").choices is None
     assert (run.status, run.cause and run.cause.type) == ("failed", "execution_failed")
@@ -182,7 +182,7 @@ def test_a_graph_input_that_gives_a_column_takes_and_describes_the_columns() -> 
     assert [choice.id for choice in graph.inputs["by"].choices or ()] == ["region", "amount"]
     schema: Any = graph.schemas.inputs_schema()
     assert schema["properties"]["by"]["enum"] == ["region", "amount"]
-    assert graph.run({"by": "region"}).status == "complete"
+    assert graph.run_sync({"by": "region"}).status == "complete"
     with pytest.raises(Exception, match="'region' or 'amount'"):
         graph.with_inputs({"by": "amuont"})
 
@@ -251,7 +251,7 @@ def test_a_column_inside_another_type_is_checked_there(hint: Any, right: Any, wr
             {"sales": {}, "use": {"table": _from("sales"), "by": {"constant": value}}}, used
         )
 
-    assert given(right).problems == [] and given(right).run().status == "complete"
+    assert given(right).problems == [] and given(right).run_sync().status == "complete"
     assert _faults(given(wrong)) == [("invalid_value", ("use", "by"))]
 
 
@@ -282,13 +282,13 @@ def test_an_edge_lands_on_a_column_as_on_any_literal() -> None:
     def page() -> Literal["page"]:
         return "page"
 
-    from_text = wired("text").run()
+    from_text = wired("text").run_sync()
     assert (from_text.status, from_text.cause and from_text.cause.type) == (
         "failed",
         "invalid_edge_value",
     )
-    assert wired("first-column", "sales").run().status == "complete"
-    assert wired("first-column", "visits").run().status == "complete"
+    assert wired("first-column", "sales").run_sync().status == "complete"
+    assert wired("first-column", "visits").run_sync().status == "complete"
     assert _faults(wired("page")) == [("type_mismatch", ("sort", "by"))]
 
 
@@ -297,7 +297,7 @@ def test_a_returned_column_is_one_the_table_has() -> None:
     def liar[R](table: Table[R]) -> Column[R]:
         return "amuont"
 
-    run = _graph({"sales": {}, "liar": {"table": _from("sales")}}, liar).run()
+    run = _graph({"sales": {}, "liar": {"table": _from("sales")}}, liar).run_sync()
 
     assert (run.status, run.cause and run.cause.type) == ("failed", "invalid_output")
 
@@ -317,7 +317,7 @@ def test_an_edge_still_binds_a_variable_that_stands_beside_a_column() -> None:
         rename,
     )
 
-    assert graph.problems == [] and graph.run().status == "complete"
+    assert graph.problems == [] and graph.run_sync().status == "complete"
     assert graph.describe().nodes["rename"].outputs[0].type == "int"
 
 
@@ -365,7 +365,7 @@ def test_a_table_collected_from_rows_has_no_known_columns() -> None:
         {"rows": {}, "sort": {"table": _from("rows"), "by": {"constant": "amount"}}}, rows
     )
 
-    assert graph.run().status == "complete"
+    assert graph.run_sync().status == "complete"
     assert _port(graph, "sort", "by").choices is None
 
 
@@ -636,7 +636,7 @@ def test_a_hook_reads_the_names_and_makes_columns() -> None:
             choose,
         )
 
-    assert compiled(["amount"], "amount").run().status == "complete"
+    assert compiled(["amount"], "amount").run_sync().status == "complete"
     assert _faults(compiled(["amount"], "region")) == [("invalid_value", ("sort", "by"))]
     assert ("invalid_value", ("choose", "columns")) in _faults(compiled(["amuont"], "amount"))
 
@@ -654,7 +654,7 @@ def test_a_hook_adds_an_input_that_is_a_column() -> None:
             {"keyed": {"columns": {"constant": ["a", "b"]}, "key": {"constant": key}}}, keyed
         )
 
-    assert compiled("b").run().status == "complete"
+    assert compiled("b").run_sync().status == "complete"
     assert _faults(compiled("c")) == [("invalid_value", ("keyed", "key"))]
 
 

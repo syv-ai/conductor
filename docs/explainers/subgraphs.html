@@ -635,7 +635,7 @@ graph = Graph.compile(make_graph(lines, loud, join, edges=[
     ("lines.result", "loud.line"), ("loud.result", "join.texts")]), registry)
 print(graph)
 print(graph.describe().nodes["loud"].per_item_of)
-print(graph.run({"text": " a \nb "}).outputs)</pre>
+print(graph.run_sync({"text": " a \nb "}).outputs)</pre>
 <pre class="out">SubgraphDefinition ['line'] ['result']
 &lt;Graph of 3 nodes, runnable&gt;
 lines.result
@@ -659,7 +659,7 @@ print([i.port.name for i in d.inputs], [o.name for o in d.outputs], d.per_item_o
 <div class="view-code" data-s="c" hidden>
 <p class="label">Run it</p>
 <div class="pair">
-<pre data-lang="py">run = graph.run({"text": " a \nb "})
+<pre data-lang="py">run = graph.run_sync({"text": " a \nb "})
 print(list(run.progress.nodes))
 print(list(json.loads(run.to_json())["outcomes"]))</pre>
 <pre class="out">['lines', 'loud/strip', 'loud/shout', 'loud', 'join']
@@ -763,13 +763,13 @@ registry.add(review)
 graph = Graph.compile(make_graph(lines, review,
     edges=[("lines.result", "review.line")]), registry)
 
-run = graph.run({"text": "a\n \nc"})
+run = graph.run_sync({"text": "a\n \nc"})
 for w in run.waiting:
     print(w.id, w.loc, w.prompt)
 for n in run.none_input_calls:
     print("none input:", n.loc, n.input)
 run2 = run.with_answers({"review@0/check": True,
-                         run.waiting[1].id: False}).resume()
+                         run.waiting[1].id: False}).resume_sync()
 print(run2.status, run2.outputs)</pre>
     </div>
     <div class="stack">
@@ -886,7 +886,7 @@ registry.add(per_line)
 </script>
 <pre data-lang="py">g = Graph.compile(make_graph(per_line, join,
     edges=[("per-line.result", "join.texts")]), registry)
-run = g.run({"text": "a,b;c"})
+run = g.run_sync({"text": "a,b;c"})
 print(run.results["per-line"]["result"], run.results["join"]["result"])
 print(g.describe().nodes["join"].per_item_of)
 out = g.describe().nodes["per-line"].outputs[0]
