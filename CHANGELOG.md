@@ -6,11 +6,17 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes` and `syv-conductor
 
 [Upgrading from 4.x to 5.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-5.0.md) says what to do in a host, step by step, with a function that rewrites stored graphs and a check that finds the stored runs it concerns. The entries below have the details.
 
+- **A description says what its value is made of (additive).** An input or a question whose type is a pydantic model, a dataclass or a `TypedDict` has `fields`, and one whose type is a union of them has `one_of`. Each is a list of `PortDescription`, so an editor draws a form, or a follow-up question, with the code that draws one port.
+  - A field takes its title, widget, choices and suggestions from its `Param`, as a port does. What it takes, its default and whether it is required are the port's `json_schema`'s own.
+  - Both are `null` for any other type, for a port with choices, for a field whose type leads back to the type it is in, and for a model with a field that couldn't be an input.
+  - The JSON schema of a union told apart by a field says that the field is `required`, also when the models give it a default. A value without it was always refused.
+  - A registry of large models describes itself in more JSON: 200 nodes with a small model each came to 2.4 times as much, and with models three deep 6 times, or 46 kB compressed.
+- **Each name in a `json_schema`'s `$defs` says what a type is (fix).** A type that holds itself, in a list or beside `None`, could have a definition `Fields` that isn't the host's and only led to another, and the `mapping` of a `discriminator` led to it. A `type` alias for one class had such a definition too. Both are gone, and each `$ref` leads to the class.
 - **An input or a question suggests values and still takes any other (additive).** `Param(suggestions=["pg", "lite"])` and `Ask("Which?", suggestions=options)` are written as `choices` are, each a value or a `Choice`, and by output name for several outputs. Choices limit the value, and suggestions don't: an editor shows them beside a box for an answer of the person's own.
   - `PortDescription.suggestions` has them, in an input, a graph input and a question, and is `null` in the JSON when there are none, as `choices` is. Inside a type they are the `examples` of its `json_schema`.
   - Each is a value the type takes. One that isn't is the new problem `suggestions_invalid` where it is written, and `invalid_ask` in an `Ask`. An empty list means none.
   - They change no fingerprint and no edge. `registry.with_titles` titles one by its id under `choices`.
-  - `docs/writing-nodes.md` shows how to ask a person for a file, and for a reason only when the answer is no.
+  - `docs/writing-nodes.md` shows how to ask a person for a file, and for a reason only when the answer is no, with a union of models.
 - **A choice has a description (additive).** `Choice("pg", "Postgres", description="One server, SQL")` gives an editor a longer text to show under the title. It is shown wherever the title is: in the description of an input or a graph input, in a question and in `run.asked`.
   - It is text or `None`, and `null` in the JSON when there is none. A saved run leaves it out then, and reads back as before.
   - A `Choice` keeps any other keyword too, so a `description` was kept before, whatever it was. **What may stop working:** one that isn't text is refused, in a saved run too.

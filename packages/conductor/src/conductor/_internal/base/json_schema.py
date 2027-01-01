@@ -88,11 +88,30 @@ def _with_refs(part: Any, change: Callable[[str], str], *, by_name: bool = False
     return changed
 
 
-def without_aliases(written: JsonSchemaValue) -> JsonSchemaValue:
+def part_of(whole: JsonSchemaValue, part: JsonSchemaValue) -> JsonSchemaValue:
+    """Returns ``part``, a schema inside ``whole``, as a schema of its own, with the definitions of ``whole`` it uses."""
+    definitions = whole.get("$defs", {})
+    used: dict[str, Any] = {}
+    waiting = [part]
+
+    def noted(ref: str) -> str:
+        name = ref.removeprefix(_DEFINITIONS)
+        if name in definitions and name not in used:
+            used[name] = definitions[name]
+            waiting.append(definitions[name])
+        return ref
+
+    while waiting:
+        _with_refs(waiting.pop(), noted)
+    return {"$defs": used, **part} if used else part
+
+
+def _without_aliases(written: JsonSchemaValue) -> JsonSchemaValue:
     """Returns the JSON schema ``written`` without each definition that is only a ``$ref`` to another.
 
     ``{"Boss": {"$ref": "#/$defs/Person"}}`` says nothing that ``Person`` doesn't, so each ``$ref`` to ``Boss``
-    becomes one to ``Person``. Pydantic writes such a definition for a type alias.
+    becomes one to ``Person``. Pydantic writes such a definition for a type alias, a host's and the one conductor hands
+    it a class under.
     """
     definitions = written.get("$defs", {})
     leads_to = {
@@ -134,10 +153,20 @@ class JsonSchemaOfParts(GenerateJsonSchema):
     """
 
     def generate(self, schema: CoreSchema, mode: JsonSchemaMode = "validation") -> JsonSchemaValue:
-        """Returns the JSON schema of ``schema``, with each ``$ref`` pydantic can't follow as the host wrote it."""
-        written: JsonSchemaValue = _with_refs(
-            super().generate(schema, mode), lambda ref: ref.removeprefix(_KEPT)
+        """Returns the JSON schema of ``schema``, with each ``$ref`` pydantic can't follow as the host wrote it, and no
+        definition that is only another name for one.
+
+        A type that holds itself is one of its own definitions, and its schema a ``$ref`` to that. Where it holds itself
+        through another type, pydantic may write it out in both places, and here it is the ``$ref`` too.
+        """
+        written = _without_aliases(
+            _with_refs(super().generate(schema, mode), lambda ref: ref.removeprefix(_KEPT))
         )
+        definitions = written.get("$defs", {})
+        itself = {key: value for key, value in written.items() if key != "$defs"}
+        for name, definition in definitions.items():
+            if definition == itself:
+                return {"$defs": definitions, "$ref": f"{_DEFINITIONS}{name}"}
         return written
 
     def generate_inner(self, schema: Any) -> JsonSchemaValue:

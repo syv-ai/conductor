@@ -306,6 +306,11 @@ class Port:
         else:
             default = MISSING
         widget = self.param.widget
+        # built on Port, so it is imported here
+        from .parts import parts_of
+
+        # a value with choices is picked whole, and isn't filled in part by part
+        parts = {} if choices is not None else parts_of(self.type, mode)
         return PortDescription(
             name=self.name,
             title=self.titles.get("title", self.param.title),
@@ -321,6 +326,7 @@ class Port:
             widget=None if widget is None else widget.model_dump(mode="json"),
             constant_only=self.param.constant_only is True,
             takes_any=self.whole.takes_any,
+            **parts,
             display=dict(self.display),
         )
 

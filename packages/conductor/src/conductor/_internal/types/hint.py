@@ -54,7 +54,13 @@ from pydantic import (
 )
 from typing_extensions import Format, ReadOnly
 
-from conductor._internal.base import annotated, forget_built_hints, union_of, with_arguments
+from conductor._internal.base import (
+    annotated,
+    fields_of_model,
+    forget_built_hints,
+    union_of,
+    with_arguments,
+)
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
 
 #: The qualifiers a ``TypedDict``'s field may be written in. They say whether a value may leave the field out, or
@@ -275,17 +281,16 @@ def field_hints(hint: Any) -> dict[str, Any]:
     # a field written as text is built here, in the order it is written
     forget_built_hints()
     if issubclass(origin, BaseModel):
-        # pydantic finds a field written as text when the model is first used, so it is asked to do that now, in
-        # the namespaces of the model's own module and of where it was defined, never this function's
+        names = field_names(origin)
         try:
-            origin.model_rebuild(_parent_namespace_depth=0)
+            declared = fields_of_model(origin)
         except (NameError, TypeError, AttributeError) as error:
             raise unreadable_type(origin.__qualname__, error) from None
         # pydantic keeps a field's Annotated metadata apart from its type, and its discriminator apart from both,
         # so they are put back together
         fields = {}
-        for name in field_names(origin):
-            field = origin.model_fields[name]
+        for name in names:
+            field = declared[name]
             metadata = list(field.metadata)
             if isinstance(field.discriminator, str):
                 metadata.append(Discriminator(field.discriminator))
