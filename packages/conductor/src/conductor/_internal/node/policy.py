@@ -1,8 +1,4 @@
-"""Settings a node's author gives beside the function: ``Policy`` and ``Deprecation``.
-
-``Policy`` says how the engine calls the node: how many calls may run at once, and whether a failed call is tried
-again. ``Deprecation`` is a notice, shown in an editor, that a version of the node is going away.
-"""
+"""``Policy``, how the engine calls a node: how many calls may run at once, and whether a failed call is tried again."""
 
 from __future__ import annotations
 
@@ -12,8 +8,6 @@ from typing import Final, Literal
 from pydantic import ConfigDict
 from pydantic import Field as PydanticField
 from pydantic.dataclasses import dataclass
-
-from conductor._internal.base import ConductorModel
 
 #: The longest wait, in seconds, a policy may set and the scheduler makes: ``threading.TIMEOUT_MAX``, the most a
 #: thread can wait for anything, about 292 years. A retry's delay, doubled at each retry, stops growing there.
@@ -43,11 +37,11 @@ class Policy:
     call that never began is not skipped: see ``attempt_timeout``.
 
     ``reuse_when_inputs_match=False`` is for a node that reads the outside world, not only its inputs. A run made
-    from a previous one (``run.again``, ``run.with_inputs`` or ``graph.with_inputs(previous=)``) then calls it again for
+    from a previous one (``run.again``, or ``Run(graph, previous=)``) then calls it again for
     every item. A ``resume(up_to=[...])`` that doesn't need the node never calls it.
 
     ``costs_nothing=True`` is for a cheap node that touches nothing outside the run, like one that splits a table.
-    ``run.resume(only_costs_nothing=True)`` calls only such nodes, so a host can see how many calls the costly nodes
+    ``run.estimate()`` calls only such nodes, so a host can see how many calls the costly nodes
     will make before any of them runs.
 
     Only a function node has a policy. A subgraph is never called itself, and each node inside it has its own. The
@@ -65,9 +59,9 @@ class Policy:
         retry_delay: How many seconds the first retry waits. Each later retry waits twice as long, up to
             ``LONGEST_WAIT``. An ``ExternalError`` with a ``retry_after`` waits that long instead.
         attempt_timeout: How many seconds one attempt may take, or ``None`` for no limit. An attempt that runs over
-            is given up, and the call is tried again if it has ``retries`` left. Python can't stop a thread, so the
-            attempt is abandoned, not killed: it runs on until its function returns, and the next attempt may run
-            beside it. A node with side effects guards against that itself. ``concurrency``, when set, counts the
+            is given up, and the call is tried again if it has ``retries`` left. A call of an ``async def`` is
+            cancelled. Python can't stop a thread, so an attempt of a ``def`` is abandoned, not killed: it runs on until
+            its function returns, and the next attempt may run beside it. A node with side effects guards against that itself. ``concurrency``, when set, counts the
             abandoned attempt until it returns, so with ``concurrency=1`` no two ever run at once. What it returns
             is still used if the next attempt hasn't begun. When abandoned attempts hold every place, the run ends
             ``failed`` once a call has waited this long for one.
@@ -75,10 +69,10 @@ class Policy:
         reuse_when_inputs_match: Whether a run made from a previous one reuses a result when a call gets the same
             inputs as before. It is checked when the new run is made, and again by ``Run.from_json``, which drops
             the outcomes a saved run could still reuse for a node that says ``False`` now.
-        costs_nothing: Whether a call is cheap enough for ``run.resume(only_costs_nothing=True)`` to make. A node
+        costs_nothing: Whether a call is cheap enough for ``run.estimate()`` to make. A node
             that takes the run's context can't set it.
         on_failure: What a call that failed for good does to the run. ``"fail"`` ends the run as ``failed``.
-            ``"skip"`` leaves the call out, as after a branch not taken: its item inside a loop, and what depends on it
+            ``"skip"`` skips the call, as after a branch not taken: its item inside a loop, and what depends on it
             outside one. ``run.failed_calls`` keeps its problem, and a run made from this one tries it again.
     """
 
@@ -90,21 +84,3 @@ class Policy:
     reuse_when_inputs_match: bool = True
     costs_nothing: bool = False
     on_failure: Literal["fail", "skip"] = "fail"
-
-
-class Deprecation(ConductorModel):
-    """A notice that a version of a node is going away, for an editor to show beside the node.
-
-    A graph that uses a deprecated node still works, so this is never a ``Problem``. Every part is optional text.
-
-    Attributes:
-        header: The notice in one line, for a badge or a title, like ``"Use version 2"``.
-        description: Why the version is going away, in a sentence or two.
-        alternative: The id of the node to use instead.
-        migration: How to move a graph off this version.
-    """
-
-    header: str | None = None
-    description: str | None = None
-    alternative: str | None = None
-    migration: str | None = None

@@ -52,14 +52,14 @@ def ask_not_declared(*loc: str | int) -> str:
             return ask_if_sure()
 
 
-        why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run({"text": "a"}))
+        why_it_stopped(Graph.compile(make_graph(confirm_quietly), registry).run_sync({"text": "a"}))
     """
     return "The node raises Ask, but its @node doesn't say it may. Add asks=True to its @node."
 
 
 @RUN_PROBLEMS.problem
 def answer_declined(*loc: str | int, reason: str | None = None) -> str:
-    """A person declined to answer a node's question, with ``run.with_decline``, and so ended the run for good.
+    """A person declined to answer a node's question, with ``run.decline``, and so ended the run for good.
 
     The run is ``declined``. Every call made before the decline keeps its outcome, so the run's results show what
     ran. No call is made any more, and nothing waits.
@@ -68,16 +68,16 @@ def answer_declined(*loc: str | int, reason: str | None = None) -> str:
 
     Args:
         loc: The call that asked.
-        reason: The reason the host gave to ``run.with_decline``. It is left out when the host gave none. The message
+        reason: The reason the host gave to ``run.decline``. It is left out when the host gave none. The message
             doesn't quote it.
 
     Example:
-        waiting = Graph.compile(make_graph(approve), registry).run({"amount": 5000})
-        why_it_stopped(waiting.with_decline(waiting.waiting[0], reason="Over budget"))
+        waiting = Graph.compile(make_graph(approve), registry).run_sync({"amount": 5000})
+        why_it_stopped(waiting.decline(waiting.waiting[0], reason="Over budget"))
     """
     return (
         "A person declined to answer, so the run ended here. The calls made before keep their results. "
-        "Call run.again() to start a new run that asks again."
+        "Start a new run from it to ask again."
     )
 
 
@@ -103,11 +103,11 @@ def execution_failed(*loc: str | int, error: str) -> str:
             return 1 / n
 
 
-        why_it_stopped(Graph.compile(make_graph(divide), registry).run({"n": 0}))
+        why_it_stopped(Graph.compile(make_graph(divide), registry).run_sync({"n": 0}))
     """
     return (
-        f"The node raised {error}, which isn't retried: only an ExternalError, or a class in Policy(retry_on=), is."
-        " Its developer can find the details in the conductor log."
+        f"The node raised {error}. Its developer can find the details in the conductor log. It isn't retried: only an"
+        " ExternalError, or a class in Policy(retry_on=), is."
     )
 
 
@@ -116,7 +116,7 @@ def external_failed(*loc: str | int, error: str | None = None) -> str:
     """A node kept raising an exception that its ``Policy(retry_on=)`` names, on every attempt.
 
     This means the outside world failed, with a network error, a rate limit or a server error. An ``ExternalError`` the
-    node raises itself gets this code too, with the node's own message and ``ctx``.
+    node raises itself gets this type too, with the node's own message and ``ctx``.
 
     To fix it, call ``resume()`` to try again. For more attempts each time, increase ``Policy(retries=)``.
 
@@ -130,19 +130,19 @@ def external_failed(*loc: str | int, error: str | None = None) -> str:
             raise ConnectionError(url)
 
 
-        why_it_stopped(Graph.compile(make_graph(fetch), registry).run({"url": "https://example.com"}))
+        why_it_stopped(Graph.compile(make_graph(fetch), registry).run_sync({"url": "https://example.com"}))
     """
     return "A call to an outside service failed."
 
 
 @RUN_PROBLEMS.problem
 def node_error(*loc: str | int) -> str:
-    """A node raised a ``NodeError`` without a code of its own.
+    """A node raised a ``NodeError`` without a type of its own.
 
     The problem's message and ``ctx`` are the ones the node gave its ``NodeError``. The message below is only a fallback,
-    for a host that has no message of its own for this code.
+    for a host that has no message of its own for this type.
 
-    A node gives a code of its own with ``NodeError(message, code=...)``. It gives the values a host can make its own
+    A node gives a type of its own with ``NodeError(message, type=...)``. It gives the values a host can make its own
     message from with ``ctx=``, which takes JSON values only.
 
     Args:
@@ -154,24 +154,25 @@ def node_error(*loc: str | int) -> str:
             raise NodeError("The document could not be read.")
 
 
-        why_it_stopped(Graph.compile(make_graph(read_pdf), registry).run({"path": "a.pdf"}))
+        why_it_stopped(Graph.compile(make_graph(read_pdf), registry).run_sync({"path": "a.pdf"}))
     """
     return "The node reported a failure."
 
 
 @RUN_PROBLEMS.problem
 def invalid_ask(*loc: str | int, reason: str, errors: list[dict[str, Any]]) -> str:
-    """A node raised an ``Ask`` whose prompt isn't text or is blank, or whose choices or default don't fit the node's
-    outputs.
+    """A node raised an ``Ask`` whose prompt isn't text or is blank, or whose choices, suggestions or default don't
+    fit the node's outputs.
 
-    The prompt is what a person reads, so it is text with a character other than whitespace. The answer to an ``Ask`` becomes the node's outputs. So its choices and its default must be values the outputs'
-    types take, and the default an answer a person could give. In the example, ``confirm`` returns a ``bool``, and
+    The prompt is what a person reads, so it is text with a character other than whitespace. The answer to an ``Ask`` becomes the node's outputs. So its choices, its suggestions and its default must be values the outputs'
+    types take, and a suggestion or the default an answer a person could give. In the example, ``confirm`` returns a ``bool``, and
     ``"maybe"`` isn't one. Every fault is reported at once, in ``ctx.errors``, each ``loc`` starting with
-    ``prompt``, ``choices`` or ``default``, then the output's name, then a choice's index. A key of the mapping that is no output
+    ``prompt``, ``choices``, ``suggestions`` or ``default``, then the output's name, then the index of a choice or a suggestion. A key of the mapping that is no output
     is ``"[key]"`` there, never quoted, since data may have built it.
 
     To fix it, fix the ``Ask``. ``ctx.reason`` says which part doesn't fit first. A node of several outputs takes
-    ``choices=`` and ``default=`` as mappings by output name; a node of one output takes a list and a value.
+    ``choices=``, ``suggestions=`` and ``default=`` as mappings by output name; a node of one output takes a list, a
+    list and a value.
 
     Args:
         loc: The call that asked.
@@ -184,7 +185,7 @@ def invalid_ask(*loc: str | int, reason: str, errors: list[dict[str, Any]]) -> s
             raise Ask("Sure?", default="maybe")
 
 
-        why_it_stopped(Graph.compile(make_graph(confirm), registry).run({"text": "a"}))
+        why_it_stopped(Graph.compile(make_graph(confirm), registry).run_sync({"text": "a"}))
     """
     return f"The node's Ask is wrong: {reason.rstrip('.')}. Fix the Ask."
 
@@ -205,6 +206,9 @@ def invalid_edge_value(
     - a limit or choices on the input,
     - a host type's own check,
     - a table whose columns are only known once it is made.
+
+    A graph input is held to the same rules, so a value a caller gives may be refused here too: by an input that takes
+    less than the type the graph record declares.
 
     An edge that reads a field the value doesn't have is ``invalid_edge_value_no_such_field``, and one that reads a
     ``SKIPPED`` field is ``invalid_edge_value_field_skipped``.
@@ -231,11 +235,11 @@ def invalid_edge_value(
             return n
 
 
-        why_it_stopped(Graph.compile(make_graph(letters, small), registry).run({"text": "many letters"}))
+        why_it_stopped(Graph.compile(make_graph(letters, small), registry).run_sync({"text": "many letters"}))
     """
     return (
-        f"The value an edge gave '{input}' isn't one it takes: {reason.rstrip('.')}. "
-        "Fix the node upstream, or put a node in between that converts the value."
+        f"'{input}' doesn't take the value it was given: {reason.rstrip('.')}. "
+        "Give it another value upstream, or put a node in between that converts it."
     )
 
 
@@ -262,7 +266,7 @@ def invalid_edge_value_no_such_field(*loc: str | int, input: str, field: str) ->
 
         why_it_stopped(Graph.compile(
             make_graph(read_card, upper, edges=[("read-card.result.email", "upper.text")]), registry
-        ).run({"text": "Ida"}))
+        ).run_sync({"text": "Ida"}))
     """
     return (
         f"The edge into '{input}' reads a field of a value, and the value has no field '{field}'. Read a field it "
@@ -293,7 +297,7 @@ def invalid_edge_value_field_skipped(*loc: str | int, input: str, field: str) ->
 
         why_it_stopped(Graph.compile(
             make_graph(read_note, upper, edges=[("read-note.result.note", "upper.text")]), registry
-        ).run({"text": ""}))
+        ).run_sync({"text": ""}))
     """
     return (
         f"The edge into '{input}' reads the field '{field}' of a value, and that field is SKIPPED, which only a whole "
@@ -319,8 +323,8 @@ def invalid_output(
     returned mapping is pydantic's ``missing`` at the output's name, as an answer gives it, and a branch may be left
     out of the mapping. A key that is no output is pydantic's ``extra_forbidden``, or ``invalid_key`` for one that
     isn't text, at ``"[key]"``, with no ``ctx.output``: a key may be built from data, so it is never quoted. The others have
-    ``loc`` ``[]`` and conductor's code, since pydantic has none: ``not_the_class`` (not the node's dataclass),
-    ``not_a_mapping``, ``skipped_not_a_branch``, ``several_branches_given`` (as an answer's and an ``Ask``'s
+    ``loc`` ``[]`` and conductor's type, since pydantic has none: ``not_the_class`` (not the node's dataclass),
+    ``not_a_mapping``, ``not_awaited`` (the node returned a coroutine), ``skipped_not_a_branch``, ``several_branches_given`` (as an answer's and an ``Ask``'s
     default's) and ``none_required`` (a node with no outputs returned something).
 
     Return values are checked strictly, so ``"12"`` is never an ``int``. The node's branches are checked too: two
@@ -346,7 +350,7 @@ def invalid_output(
             return text  # type: ignore[return-value]
 
 
-        why_it_stopped(Graph.compile(make_graph(guess), registry).run({"text": "12"}))
+        why_it_stopped(Graph.compile(make_graph(guess), registry).run_sync({"text": "12"}))
     """
     return f"The node's return doesn't fit its outputs: {reason.rstrip('.')}. Fix what the node returns."
 
@@ -359,7 +363,7 @@ def invalid_event(
 
     A registry made with ``NodeRegistry(event_type=X)`` checks each value a node hands to ``emit`` against ``X``,
     strictly, as it checks what a node returns. So a reader of the run's events can count on every emitted value
-    being an ``X``. The value is checked only where it counts, in a stream: elsewhere ``emit`` drops it unchecked.
+    being an ``X``. The value is checked in every run, also in one that nobody streams, where ``emit`` then drops it.
     The call fails even if the node catches the error ``emit`` raises, and it isn't retried.
 
     To fix it, make the node emit an ``X``. To emit values of several classes, make ``event_type`` their union.
@@ -371,7 +375,7 @@ def invalid_event(
         column: For a table, the column of the first value refused.
 
     Example:
-        @dataclass(frozen=True)
+        @dataclass
         class PageRead:
             page: int
 
@@ -386,7 +390,7 @@ def invalid_event(
 
 
         async def streamed() -> Run:
-            async for event in Graph.compile(make_graph(read), reading).with_inputs({"text": "a"}).stream():
+            async for event in Graph.compile(make_graph(read), reading).stream({"text": "a"}):
                 if event.type == "run_end":
                     return event.run
             raise AssertionError("the stream ended without a run_end event")
@@ -403,16 +407,17 @@ def item_limit(*loc: str | int, series: str, items: int, max_items: int) -> str:
 
     Only a series that a node loops over counts. A series that is collected, or passed on whole, costs no calls.
 
-    To fix it, call ``run.with_max_items(n).resume()``. It goes on with a higher limit, and calls nothing again.
+    To fix it, call ``run = run.resume_sync(max_items=n)``. It goes on with a higher limit, and calls nothing again.
 
     Args:
-        loc: The call that returned the series.
-        series: The series, written as its source, like ``"lines.result"``.
+        loc: The call that returned the series. For a list no call returned, its path in the graph record: ``("inputs",
+            name)`` for one the caller gave, or the input of a subgraph node with a constant.
+        series: The series, written as its source, like ``"lines.result"``, or as its graph input, ``"texts"``.
         items: How many items it has.
         max_items: The run's item limit.
 
     Example:
-        why_it_stopped(Graph.compile(make_graph(words, upper), registry).run({"text": "a b c"}, max_items=2))
+        why_it_stopped(Graph.compile(make_graph(words, upper), registry).run_sync({"text": "a b c"}, max_items=2))
     """
     return f"{series} has {items} items, more than this run's max_items of {max_items}. Raise max_items and resume the run."
 
@@ -424,6 +429,9 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
     A question carries the arguments of the call that asked, so the person answering can see them. Those must be JSON.
     Why the argument can't be written might quote it, so the exception's text and its traceback go to the
     ``conductor`` logger, and ``ctx.error`` only has the exception's class name.
+
+    A node may also put such a value into the argument once the call waits or is answered. Then the run goes on, and
+    ``run.waiting`` or ``run.asked`` raises this in a ``RunError``.
 
     To fix it, give the input a type that pydantic can write as JSON. Or ask in a node that takes such a type.
 
@@ -443,7 +451,7 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
             raise Ask("Send this text?")
 
 
-        why_it_stopped(Graph.compile(make_graph(half_emoji, approve_text), registry).run({"name": "a"}))
+        why_it_stopped(Graph.compile(make_graph(half_emoji, approve_text), registry).run_sync({"name": "a"}))
     """
     return (
         f"The node asked a person, but its input '{input}' can't be written as JSON to show them: writing it raised {error}. "
@@ -455,7 +463,7 @@ def question_unwritable(*loc: str | int, error: str, input: str) -> str:
 def run_cancelled(*, reason: str | None = None) -> str:
     """The host cancelled the run, and so ended it for good.
 
-    It set the ``cancel`` event it gave ``resume``, ``graph.run`` or ``stream``, or called ``run.with_cancel``. Calls
+    It set the ``cancel`` event it gave ``resume``, ``graph.run`` or ``stream``, or called ``run.cancel``. Calls
     that returned before the cancel are kept, so the run's results show what ran. No call is made any more, and
     nothing waits.
 
@@ -463,14 +471,14 @@ def run_cancelled(*, reason: str | None = None) -> str:
     later, use ``run.stream(hand_back=)``.
 
     Args:
-        reason: The reason ``run.with_cancel`` was given, or a server that runs the graph. It is left out when none was
+        reason: The reason ``run.cancel`` was given, or a server that runs the graph. It is left out when none was
             given, and always by a ``cancel`` event. The message doesn't quote it.
 
     Example:
         async def cancelled() -> Run:
             stop = asyncio.Event()
             stop.set()
-            async for event in Graph.compile(make_graph(upper), registry).with_inputs({"text": "a"}).stream(cancel=stop):
+            async for event in Graph.compile(make_graph(upper), registry).stream({"text": "a"}, cancel=stop):
                 if event.type == "run_end":
                     return event.run
             raise AssertionError("the stream ended without a run_end event")
@@ -480,7 +488,7 @@ def run_cancelled(*, reason: str | None = None) -> str:
     """
     return (
         "The run was cancelled, so it ended here. The calls made before keep their results. "
-        "Call run.again() to start a new run from it."
+        "Start a new run from it to go on."
     )
 
 
@@ -501,7 +509,7 @@ def run_timed_out(*, timeout: float) -> str:
             return text
 
 
-        why_it_stopped(Graph.compile(make_graph(slow, upper), registry).run({"text": "a"}, timeout=0.05))  # upper is never called
+        why_it_stopped(Graph.compile(make_graph(slow, upper), registry).run_sync({"text": "a"}, timeout=0.05))  # upper is never called
     """
     return f"The run took longer than its timeout of {timeout} seconds, so it stopped. Resume it to go on from where it stopped."
 
@@ -528,7 +536,7 @@ def timeout(*loc: str | int, seconds: float) -> str:
             return text
 
 
-        why_it_stopped(Graph.compile(make_graph(stuck), registry).run({"text": "a"}))
+        why_it_stopped(Graph.compile(make_graph(stuck), registry).run_sync({"text": "a"}))
     """
     return (
         f"The node didn't return within {seconds} seconds, or this call couldn't begin in that time, since calls that "

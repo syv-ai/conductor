@@ -8,11 +8,12 @@ The example graph used in this file::
     shout(line: str, mark: str = "!") -> str   # wired to lines.result: called once per line
     join(texts: Series[str]) -> str            # wired to shout.result: called once, with ["A!", "B!"]
 
-Each input of a compiled node is an ``Input``, which is one of five kinds:
+Each input of a compiled node is an ``Input``, which is one of four kinds:
 
-- ``lines.text`` is a ``GraphInput``. The caller gives its value when a run starts.
 - ``shout.mark`` is a ``ConstantInput``. It's ``"!"`` on every call.
 - ``shout.line`` is an ``EdgeInput``. Each call gets one value through an edge, here one item of ``lines.result``.
+  ``lines.text`` is one too. A graph input is an output whose value the caller gives, and to the nodes of the graph it
+  is an output of the graph itself, whose path is ``GRAPH``.
 - ``join.texts`` is a ``CollectingInput``. A call gets one value per item of a loop, as a list. Here, that's what
   ``shout`` returned for each line.
 - A ``MissingInput`` gets no value, because the graph has a problem there. Such a graph never runs.
@@ -22,7 +23,7 @@ Every kind has ``port``, ``sources`` and ``loops``, so code that only needs thos
 
 A loop means a node is called once per item of a list. A loop is named by that list: the path of the function
 node that returns it, and the output's name. That's so even when the list comes out of a subgraph node, as in
-``(("loud", "split"), "result")``.
+``(("loud", "split"), "result")``. A list the caller gives is named by its graph input, as in ``(GRAPH, "texts")``.
 
 A compiled input writes its paths from the graph its node is in, and a path always names a function node, never a
 subgraph node. A subgraph is never called itself, only the functions inside it. One compiled subgraph may be used as
@@ -38,9 +39,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar, final
 
-from conductor._internal.base import NodePath, Source
+from conductor._internal.base import NodePath, Source, place_text
 from conductor._internal.port import Port
 from conductor._internal.types import Type
+
+#: The path of a graph itself, seen from its nodes. Its outputs there are the graph inputs. From the graph around it, it
+#: is the path of the subgraph node (``path_in_outer_graph``), and they are that node's inputs.
+GRAPH: NodePath = ()
 
 
 @final
@@ -64,9 +69,10 @@ class Edge:
     Attributes:
         wired_to: What the graph record wires the edge to: an output, and the field of the record it returns, or
             ``None`` for the whole output. Problems name the edge by it. It always names the output as the graph the
-            edge is drawn in does, even in an edge that ``in_outer_graph`` names from another graph.
+            edge is drawn in does, even in an edge that ``in_outer_graph`` names from another graph. ``None`` for an
+            edge from a graph input, which is always read whole.
         node: The path of the function node that returns the output. That's ``("shout",)``, or
-            ``("loud", "shout")`` for an output of the subgraph node ``loud``.
+            ``("loud", "shout")`` for an output of the subgraph node ``loud``. ``GRAPH`` for a graph input.
         output: The output's name on that function node.
         loops: The loops that function node is in, outermost first. Each is the node path and output of the list
             it loops over.
@@ -75,12 +81,32 @@ class Edge:
             edge leads to is inside the loop over it, ``(node, output)``.
     """
 
-    wired_to: Source
+    wired_to: Source | None
     node: NodePath
     output: str
     loops: tuple[tuple[NodePath, str], ...]
     type: Type
     per_item: bool
+
+    @classmethod
+    def from_graph_input(cls, name: str, port: Port) -> Edge:
+        """Returns the edge that reads the graph input ``name``, as it reads an output of the type of ``port``."""
+        return cls(None, GRAPH, name, (), port.type, per_item=port.is_series)
+
+    @property
+    def is_from_graph_input(self) -> bool:
+        """Whether the edge reads a graph input, of the graph it is drawn in."""
+        return self.wired_to is None
+
+    @property
+    def field(self) -> str | None:
+        """The field of the output's value the edge reads, or ``None`` for the whole value."""
+        return None if self.wired_to is None else self.wired_to.field
+
+    @property
+    def text(self) -> str:
+        """What the edge is wired to, as text: ``"lines.result"``, or ``"text"`` for a graph input."""
+        return place_text(GRAPH, self.output) if self.wired_to is None else str(self.wired_to)
 
     @property
     def loops_of_value(self) -> tuple[tuple[NodePath, str], ...]:
@@ -205,31 +231,11 @@ class MissingInput:
 
 @final
 @dataclass(frozen=True, slots=True)
-class GraphInput:
-    """An input whose value the caller gives when a run starts.
-
-    In the example, ``lines.text`` is ``GraphInput(text, "text")``.
-
-    Attributes:
-        port: The input, as its node declares it.
-        name: The graph input's name. The caller gives the value by this name, and the run stores it under it.
-        sources: Always empty, since no edge leads to the input.
-        loops: Always empty, since the value isn't made in a loop.
-    """
-
-    port: Port
-    name: str
-    sources: ClassVar[tuple[Edge, ...]] = ()
-    loops: ClassVar[tuple[tuple[NodePath, str], ...]] = ()
-
-
-@final
-@dataclass(frozen=True, slots=True)
 class EdgeInput:
     """An input that gets one value through its edges on each call.
 
     In the example, ``shout.line`` gets one item of ``lines.result`` per call, so its ``loops`` is the loop over
-    ``lines.result``.
+    ``lines.result``. ``lines.text`` gets the value of the graph input ``text``, in no loop.
 
     Attributes:
         port: The input, as its node declares it.
@@ -308,5 +314,14 @@ class CollectingInput:
         )
 
 
-#: One input of a compiled node: one of the five kinds above.
-Input = ConstantInput | MissingInput | GraphInput | EdgeInput | CollectingInput
+#: One input of a compiled node: one of the four kinds above.
+Input = ConstantInput | MissingInput | EdgeInput | CollectingInput
+
+
+def reads_whole_graph_input(node_input: EdgeInput | CollectingInput) -> bool:
+    """Whether an input gets the whole value of a graph input on every call.
+
+    A ``Series`` graph input is read whole by a ``Series`` or a ``Table`` input, and one item per call by any other.
+    """
+    edge = node_input.sources[0]
+    return edge.is_from_graph_input and edge.per_item == isinstance(node_input, CollectingInput)

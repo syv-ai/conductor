@@ -12,6 +12,7 @@ from typing import Annotated, Any
 
 from pydantic import (
     AfterValidator,
+    BeforeValidator,
     ConfigDict,
     Field,
     JsonValue,
@@ -23,14 +24,16 @@ from pydantic import (
 )
 from pydantic_core import PydanticSerializationError, to_json
 
-from conductor._internal.base import ConductorModel, Name, Source
+from conductor._internal.base import ConductorModel, GraphInputEntry, Name, Source
 from conductor._internal.problem import (
+    RECORD_SENTENCES,
+    ConstantMessage,
     conductor_error,
     in_conductors_words,
     no_json_form,
     value_free_errors,
 )
-from conductor._internal.types import KindByKey
+from conductor._internal.types import KindByKey, not_a_bool
 
 
 def empty(value: Mapping[str, Any]) -> bool:
@@ -89,12 +92,12 @@ def _sorted_once(sources: tuple[Source, ...]) -> tuple[Source, ...]:
         PydanticCustomError: ``no_sources`` if the list is empty, ``repeated_source`` if a source is listed twice.
     """
     if not sources:
-        raise conductor_error("no_sources", "an input's sources must list at least one output")
+        raise conductor_error("no_sources", ConstantMessage.NO_SOURCES)
     seen: set[Source] = set()
     for source in sources:
         if source in seen:
             raise conductor_error(
-                "repeated_source", "{source} is listed twice", {"source": str(source)}
+                "repeated_source", RECORD_SENTENCES["repeated_source"], {"source": str(source)}
             )
         seen.add(source)
     return tuple(
@@ -114,22 +117,6 @@ class ConstantEntry(ConductorModel):
     model_config = ConductorModel.model_config | JSON_ONLY
 
     constant: Annotated[JsonValue, CARRIED]
-
-
-class GraphInputEntry(ConductorModel):
-    """An input that gets the value of a graph input, as in ``{"graph_input": "text"}``.
-
-    The caller gives the value when a run starts, as in ``graph.run({"text": "a b"})``. The record declares the graph
-    input, with its default if it has one, under ``GraphRecord.inputs``. Several inputs may name the same graph
-    input, and then they all get the caller's one value.
-
-    Attributes:
-        graph_input: The name of the graph input.
-    """
-
-    model_config = ConductorModel.model_config | JSON_ONLY
-
-    graph_input: Name
 
 
 class SourcesEntry(ConductorModel):
@@ -155,7 +142,7 @@ type InputEntry = Annotated[
     ConstantEntry | GraphInputEntry | SourcesEntry,
     KindByKey(
         "one_of_constant_graph_input_sources",
-        "an input must get exactly one of a constant, a graph input or sources",
+        ConstantMessage.NOT_ONE_KIND_OF_ENTRY,
     ),
 ]
 
@@ -174,7 +161,9 @@ class NodeRecord(ConductorModel):
     node: Annotated[str, WRITABLE]
     #: The version of the node definition, read strictly, as JSON's own number: ``true``, ``1.0`` and ``"2"`` are
     #: refused. Left out of the saved record when it is 1, like each field below when empty.
-    version: StrictInt = Field(default=1, exclude_if=lambda version: version == 1)
+    version: Annotated[StrictInt, BeforeValidator(not_a_bool)] = Field(
+        default=1, exclude_if=lambda version: version == 1
+    )
     #: What each input gets, by the input's name.
     inputs: Mapping[Name, InputEntry] = Field(default_factory=dict, exclude_if=empty)
     #: Whether the node is switched off, read strictly: ``true`` or ``false``, left out of the saved record when

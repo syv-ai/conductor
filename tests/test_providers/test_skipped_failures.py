@@ -28,7 +28,7 @@ def _letters(gate: ThreadEvent, calls: list[str]) -> tuple[NodeRegistry[Any], Gr
     def work(letter: str) -> str:
         calls.append(letter)
         if letter == "b":
-            raise NodeError("No such letter.", code="no_letter")
+            raise NodeError("No such letter.", type="no_letter")
         if letter == "c":
             gate.wait(5)
         return letter.upper()
@@ -43,8 +43,8 @@ def _worker(store: MemoryStore, registry: NodeRegistry[Any]) -> Worker[Any, Any]
     return worker
 
 
-async def _started(worker: Worker[Any, Any], graph: GraphRecord) -> str:
-    return (await worker.create(graph, {"letters": "abc"}, {"user": "anna"}, allows=EVERY_RUN)).id
+async def _started(worker: Worker[Any, Any], graph: GraphRecord, letters: str = "abc") -> str:
+    return (await worker.create(graph, {"letters": letters}, {"user": "anna"}, allows=EVERY_RUN)).id
 
 
 def _failures(view: RunView) -> list[tuple[str, tuple[str | int, ...]]]:
@@ -79,10 +79,10 @@ async def test_a_cancel_of_a_run_no_worker_holds_keeps_its_failed_calls():
     registry, graph = _letters(gate, [])
     worker = _worker(store, registry)
     async with worker.serving():
-        run_id = await _started(worker, graph)
+        run_id = await _started(worker, graph, "abcd")
         await store.until(run_id, lambda row: "no_letter" in row.outcome)
         asyncio.get_running_loop().call_later(0.1, gate.set)
-    # handed back at the shutdown, and free for any worker
+    # handed back at the shutdown with a call left to make, and free for any worker
     assert store.rows[run_id].status == "running"
 
     cancelled = await worker.cancel(run_id, allows=EVERY_RUN)
@@ -97,14 +97,14 @@ async def test_a_skipped_failure_is_not_said_to_be_made_again_after_a_shutdown(
     registry, graph = _letters(gate, calls)
     first = _worker(store, registry)
     async with first.serving():
-        run_id = await _started(first, graph)
+        run_id = await _started(first, graph, "abcd")
         await store.until(run_id, lambda row: "no_letter" in row.outcome)
         asyncio.get_running_loop().call_later(0.1, gate.set)
     assert not [r for r in caplog.records if "as the worker shut down" in r.getMessage()]
 
     async with _worker(store, registry).serving():
         ended = await store.ended(run_id)
-    assert (_failures(ended), calls) == ([("no_letter", ("work", 1))], ["a", "b", "c"])
+    assert (_failures(ended), calls) == ([("no_letter", ("work", 1))], ["a", "b", "c", "d"])
 
 
 def test_an_outcome_stored_without_failed_calls_reads_as_one_with_none():

@@ -11,7 +11,7 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeDeclarationError, NodeError, NodeRegistry, Run, Table
+from conductor import Graph, NodeError, NodeRegistry, Run, Table
 
 #: The kinds of value a test wires into ``logic-compare``, each by the id of a node that returns one.
 _GIVERS = {
@@ -108,7 +108,7 @@ def _compare(value: Any, relation: str, other: Any = None, *, ignore_case: bool 
     }
     graph = Graph.compile(record, REGISTRY)
     assert graph.problems == []
-    return graph.run()
+    return graph.run_sync()
 
 
 def _holds(value: Any, relation: str, other: Any = None, *, ignore_case: bool = False) -> bool:
@@ -261,7 +261,7 @@ def test_is_empty_ignores_other_and_counts_a_table_with_no_rows_as_empty() -> No
         "outputs": {"result": {"node": "compare", "output": "result"}},
     }
 
-    assert Graph.compile(record, REGISTRY).run().outputs == {"result": True}
+    assert Graph.compile(record, REGISTRY).run_sync().outputs == {"result": True}
     assert _holds("x", "is_empty", "anything") is False
 
 
@@ -370,13 +370,13 @@ def test_a_relation_that_isnt_one_of_the_choices_is_refused_when_the_graph_is_co
     }
 
     assert [(p.type, p.loc) for p in Graph.compile(record, REGISTRY).problems] == [
-        ("invalid_value", ("compare", "relation"))
+        ("invalid_value", ("nodes", "compare", "inputs", "relation"))
     ]
 
 
 def test_each_relation_is_a_titled_choice_so_a_host_can_show_and_translate_it() -> None:
-    (described,) = [d for d in conductor_nodes.registry.describe().nodes if d.id == "logic-compare"]
-    (relation,) = [port for port in described.inputs if port.name == "relation"]
+    described = conductor_nodes.registry.describe().nodes["logic-compare"]
+    relation = described.inputs["relation"]
 
     assert relation.choices is not None
     assert [(choice.id, choice.title) for choice in relation.choices] == [
@@ -414,14 +414,14 @@ def test_other_takes_the_type_wired_to_value() -> None:
 
     assert {
         each.port.name: each.port.type
-        for each in graph.describe().nodes["compare"].inputs
+        for each in graph.describe().nodes["compare"].inputs.values()
         if each.port.name != "relation"
     } == {
         "value": "int",
         "other": "int",
         "ignore_case": "bool",
     }
-    assert graph.run().outputs == {"result": True}
+    assert graph.run_sync().outputs == {"result": True}
 
 
 def _joined(node_id: str, values: list[bool]) -> bool:
@@ -435,7 +435,7 @@ def _joined(node_id: str, values: list[bool]) -> bool:
         },
         "outputs": {"result": {"node": "join", "output": "result"}},
     }
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
     answer = run.outputs.get("result")
     assert run.status == "complete" and isinstance(answer, bool), run.cause
     return answer
@@ -471,15 +471,15 @@ def test_count_gives_the_node_one_input_per_value_and_each_must_get_one(node_id:
     }
     graph = Graph.compile(record, REGISTRY)
 
-    assert [each.port.name for each in graph.describe().nodes["join"].inputs] == [
+    assert list(graph.describe().nodes["join"].inputs) == [
         "count",
         "value_1",
         "value_2",
         "value_3",
     ]
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("input_has_no_value", ("join", "value_2")),
-        ("input_has_no_value", ("join", "value_3")),
+        ("input_has_no_value", ("nodes", "join", "inputs", "value_2")),
+        ("input_has_no_value", ("nodes", "join", "inputs", "value_3")),
     ]
 
 
@@ -487,7 +487,7 @@ def test_a_count_below_one_is_refused_when_the_graph_is_compiled() -> None:
     record = {"nodes": {"join": {"node": "logic-all", "inputs": {"count": {"constant": 0}}}}}
 
     assert [(p.type, p.loc) for p in Graph.compile(record, REGISTRY).problems] == [
-        ("invalid_value", ("join", "count"))
+        ("invalid_value", ("nodes", "join", "inputs", "count"))
     ]
 
 
@@ -499,8 +499,8 @@ def test_choose_gives_the_first_value_when_the_switch_is_on_and_the_second_when_
                 "node": "control-choose",
                 "inputs": {
                     "when": {"graph_input": "when"},
-                    "if_true": {"constant": "High"},
-                    "if_false": {"constant": "Low"},
+                    "then": {"constant": "High"},
+                    "otherwise": {"constant": "Low"},
                 },
             }
         },
@@ -508,30 +508,85 @@ def test_choose_gives_the_first_value_when_the_switch_is_on_and_the_second_when_
     }
     graph = Graph.compile(record, REGISTRY)
 
-    assert graph.run({"when": True}).outputs == {"result": "High"}
-    assert graph.run({"when": False}).outputs == {"result": "Low"}
+    assert graph.run_sync({"when": True}).outputs == {"result": "High"}
+    assert graph.run_sync({"when": False}).outputs == {"result": "Low"}
 
 
-def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
+def test_a_none_is_no_yes_to_an_if_and_a_choose_wired_from_one_answer() -> None:
+    """Both take the second way, so the value and the text chosen for its way stay together."""
+    record = {
+        "inputs": {"answer": {}},
+        "nodes": {
+            "way": {
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"graph_input": "answer"}},
+            },
+            "label": {
+                "node": "control-choose",
+                "inputs": {
+                    "when": {"graph_input": "answer"},
+                    "then": {"constant": "High"},
+                    "otherwise": {"constant": "Low"},
+                },
+            },
+        },
+        "outputs": {
+            "then": {"node": "way", "output": "then"},
+            "else": {"node": "way", "output": "else"},
+            "label": {"node": "label", "output": "result"},
+        },
+    }
+    graph = Graph.compile(record, REGISTRY)
+
+    assert graph.problems == []
+    assert graph.run_sync({"answer": True}).outputs == {"then": "x", "else": None, "label": "High"}
+    assert graph.run_sync({"answer": None}).outputs == {"then": None, "else": "x", "label": "Low"}
+
+
+def test_choose_is_skipped_when_its_yes_or_no_is_from_a_branch_not_taken() -> None:
     record = {
         "nodes": {
             "decide": {
-                "node": "control-decide",
-                "inputs": {"value": {"constant": "x"}, "when": {"constant": False}},
+                "node": "control-if",
+                "inputs": {"value": {"constant": True}, "then": {"constant": False}},
             },
             "choose": {
                 "node": "control-choose",
                 "inputs": {
-                    "when": {"constant": True},
-                    "if_true": {"sources": [{"node": "decide", "output": "if_true"}]},
-                    "if_false": {"constant": "y"},
+                    "when": {"sources": [{"node": "decide", "output": "then"}]},
+                    "then": {"constant": "High"},
+                    "otherwise": {"constant": "Low"},
                 },
             },
         },
         "outputs": {"result": {"node": "choose", "output": "result"}},
     }
 
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
+
+    assert run.status == "complete" and run.outputs == {"result": None}
+
+
+def test_choose_wired_from_a_branch_not_taken_is_skipped() -> None:
+    record = {
+        "nodes": {
+            "decide": {
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"constant": False}},
+            },
+            "choose": {
+                "node": "control-choose",
+                "inputs": {
+                    "when": {"constant": True},
+                    "then": {"sources": [{"node": "decide", "output": "then"}]},
+                    "otherwise": {"constant": "y"},
+                },
+            },
+        },
+        "outputs": {"result": {"node": "choose", "output": "result"}},
+    }
+
+    run = Graph.compile(record, REGISTRY).run_sync()
 
     assert run.status == "complete" and run.outputs == {"result": None}
 
@@ -540,13 +595,13 @@ def test_an_operand_from_a_branch_not_taken_skips_the_comparison() -> None:
     record = {
         "nodes": {
             "decide": {
-                "node": "control-decide",
-                "inputs": {"value": {"constant": "x"}, "when": {"constant": False}},
+                "node": "control-if",
+                "inputs": {"value": {"constant": "x"}, "then": {"constant": False}},
             },
             "compare": {
                 "node": "logic-compare",
                 "inputs": {
-                    "value": {"sources": [{"node": "decide", "output": "if_true"}]},
+                    "value": {"sources": [{"node": "decide", "output": "then"}]},
                     "relation": {"constant": "is_empty"},
                 },
             },
@@ -554,7 +609,7 @@ def test_an_operand_from_a_branch_not_taken_skips_the_comparison() -> None:
         "outputs": {"result": {"node": "compare", "output": "result"}},
     }
 
-    run = Graph.compile(record, REGISTRY).run()
+    run = Graph.compile(record, REGISTRY).run_sync()
 
     assert run.status == "complete" and run.outputs == {"result": None}
 
@@ -578,27 +633,27 @@ IF_ELSE = {
             },
         },
         "decide": {
-            "node": "control-decide",
+            "node": "control-if",
             "inputs": {
                 "value": {"graph_input": "title"},
-                "when": {"sources": [{"node": "large", "output": "result"}]},
+                "then": {"sources": [{"node": "large", "output": "result"}]},
             },
         },
         "label": {
             "node": "control-choose",
             "inputs": {
                 "when": {"sources": [{"node": "large", "output": "result"}]},
-                "if_true": {"constant": "High"},
-                "if_false": {"constant": "Low"},
+                "then": {"constant": "High"},
+                "otherwise": {"constant": "Low"},
             },
         },
         "up": {
             "node": "text-uppercase",
-            "inputs": {"text": {"sources": [{"node": "decide", "output": "if_true"}]}},
+            "inputs": {"text": {"sources": [{"node": "decide", "output": "then"}]}},
         },
         "down": {
             "node": "text-lowercase",
-            "inputs": {"text": {"sources": [{"node": "decide", "output": "if_false"}]}},
+            "inputs": {"text": {"sources": [{"node": "decide", "output": "else"}]}},
         },
         "labelled": {
             "node": "text-concat",
@@ -633,7 +688,9 @@ def test_a_comparison_into_a_decision_with_a_fixed_value_per_way_through_choose(
     graph = Graph.compile(IF_ELSE, REGISTRY)
 
     assert graph.problems == []
-    assert graph.run({"invoice": invoice, "title": "Invoice 7"}).outputs == {"result": expected}
+    assert graph.run_sync({"invoice": invoice, "title": "Invoice 7"}).outputs == {
+        "result": expected
+    }
 
 
 def test_two_comparisons_joined_by_all_decide_together() -> None:
@@ -665,19 +722,19 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
                 },
             },
             "decide": {
-                "node": "control-decide",
+                "node": "control-if",
                 "inputs": {
                     "value": {"sources": [{"node": "text", "output": "result"}]},
-                    "when": {"sources": [{"node": "both", "output": "result"}]},
+                    "then": {"sources": [{"node": "both", "output": "result"}]},
                 },
             },
         },
-        "outputs": {"result": {"node": "decide", "output": "if_true"}},
+        "outputs": {"result": {"node": "decide", "output": "then"}},
     }
     graph = Graph.compile(record, REGISTRY)
 
-    assert graph.run({"text": "inv-7"}).outputs == {"result": "inv-7"}
-    assert graph.run({"text": "rcpt-7"}).outputs == {"result": None}
+    assert graph.run_sync({"text": "inv-7"}).outputs == {"result": "inv-7"}
+    assert graph.run_sync({"text": "rcpt-7"}).outputs == {"result": None}
 
 
 @pytest.mark.parametrize(
@@ -723,36 +780,77 @@ def test_a_float_beside_a_decimal_is_compared_by_its_exact_binary_value() -> Non
 
 
 def test_a_hosts_titles_reach_a_relation_of_logic_compare_and_leave_the_module_registry_as_it_was():
-    titled = conductor_nodes.registry.with_titles(
+    titled = conductor_nodes.registry.reword(
         nodes={
             "logic-compare": {
                 "inputs": {
-                    "relation": {"title": "Forhold", "choices": {"greater": "Er større end"}}
+                    "relation": {
+                        "title": "Forhold",
+                        "choices": {"greater": {"title": "Er større end"}},
+                    }
                 }
             }
         }
     )
 
-    compare = next(n for n in titled.describe().nodes if n.id == "logic-compare")
-    relation = next(port for port in compare.inputs if port.name == "relation")
+    compare = titled.describe().nodes["logic-compare"]
+    relation = compare.inputs["relation"]
     titles = {choice.id: choice.title for choice in relation.choices}
     assert (relation.title, titles["greater"], titles["equals"]) == (
         "Forhold",
         "Er større end",
         "Equals",
     )
-    untitled = next(n for n in conductor_nodes.registry.describe().nodes if n.id == "logic-compare")
-    assert next(port for port in untitled.inputs if port.name == "relation").title == "Relation"
+    untitled = conductor_nodes.registry.describe().nodes["logic-compare"]
+    assert untitled.inputs["relation"].title == "Relation"
 
 
-@pytest.mark.parametrize("node_id", ["logic-all", "logic-any"])
-def test_the_inputs_a_hook_adds_to_logic_all_and_any_cant_be_titled(node_id):
-    """``value_1`` and the rest are made by the node's hook when a graph is compiled, so no title can name them."""
-    with pytest.raises(NodeDeclarationError) as refused:
-        conductor_nodes.registry.with_titles(
-            nodes={node_id: {"inputs": {"value_1": {"title": "Første"}}}}
-        )
+def test_a_host_titles_the_ways_of_an_if_and_the_values_of_all():
+    """Only the words change: a case the graph's author titled keeps that title."""
+    danish = conductor_nodes.registry.reword(
+        nodes={
+            "control-if": {
+                "inputs": {"then": {"title": "Hvis"}},
+                "outputs": {"then": {"title": "Så"}, "else": {"title": "Ellers"}},
+            },
+            "logic-all": {"inputs": {"value_1": {"title": "Første"}}},
+        }
+    )
 
-    assert [(e["type"], e["loc"]) for e in refused.value.problems[0].ctx["errors"]] == [
-        ("not_in_registry", ["nodes", node_id, "inputs", "value_1", "[key]"])
+    def titles(cases: list[dict[str, str]] | None) -> list[tuple[str, str | None]]:
+        given = {} if cases is None else {"cases": {"constant": cases}}
+        record = {
+            "nodes": {
+                "both": {
+                    "node": "logic-all",
+                    "inputs": {"value_1": {"constant": True}, "value_2": {"constant": True}},
+                },
+                "if": {
+                    "node": "control-if",
+                    "inputs": {
+                        "value": {"constant": "x"},
+                        "then": {"sources": [{"node": "both", "output": "result"}]},
+                        **given,
+                    },
+                },
+            }
+        }
+        graph = Graph.compile(record, danish)
+        assert graph.problems == []
+        nodes = graph.describe().nodes
+        ports = [
+            *(each.port for name in ("both", "if") for each in nodes[name].inputs.values()),
+            *nodes["if"].outputs.values(),
+        ]
+        return [
+            (p.name, p.title) for p in ports if p.name in ("value_1", "value_2", "then", "else")
+        ]
+
+    values = [("value_1", "Første"), ("value_2", None)]
+    assert titles(None) == [*values, ("then", "Hvis"), ("then", "Så"), ("else", "Ellers")]
+    assert titles([{"name": "then", "title": "Over 1.000"}]) == [
+        *values,
+        ("then", "Over 1.000"),
+        ("then", "Over 1.000"),
+        ("else", "Ellers"),
     ]

@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conductor import Graph, NodeRegistry, Series, make_graph
+from conductor import Graph, NodeRegistry, Series, Source, SubgraphSource, make_graph
 
 REGISTRY = NodeRegistry()
 
@@ -71,16 +71,19 @@ SHOUT_EDGES = [("documents.result", "lines.document"), ("lines.result", "shout.l
 WHISPER_EDGES = [*SHOUT_EDGES, ("lines.result", "whisper.line")]
 
 REGISTRY.subgraph(
-    "shout-lines", title="Shout lines", description="Every line of every document, in capitals."
-)(make_graph(documents, lines, shout, edges=SHOUT_EDGES))
-REGISTRY.subgraph("split-lines", title="Split lines", description="The lines of every document.")(
-    make_graph(documents, lines, edges=SHOUT_EDGES[:1])
+    "shout-lines",
+    make_graph(documents, lines, shout, edges=SHOUT_EDGES),
+    title="Shout lines",
+    description="Every line of every document, in capitals.",
+)
+REGISTRY.subgraph(
+    "split-lines",
+    make_graph(documents, lines, edges=SHOUT_EDGES[:1]),
+    title="Split lines",
+    description="The lines of every document.",
 )
 REGISTRY.subgraph(
     "shout-and-whisper",
-    title="Shout and whisper",
-    description="Every line in capitals, and in small letters.",
-)(
     make_graph(
         documents,
         lines,
@@ -88,11 +91,16 @@ REGISTRY.subgraph(
         whisper,
         edges=WHISPER_EDGES,
         outputs={"loud": "shout.result", "quiet": "whisper.result"},
-    )
+    ),
+    title="Shout and whisper",
+    description="Every line in capitals, and in small letters.",
 )
 REGISTRY.subgraph(
-    "wrapped", title="Wrapped", description="A subgraph whose one node is the subgraph shout-lines."
-)(make_graph(REGISTRY["shout-lines"]))
+    "wrapped",
+    make_graph(REGISTRY["shout-lines"]),
+    title="Wrapped",
+    description="A subgraph whose one node is the subgraph shout-lines.",
+)
 
 
 def results(nodes: list[Any], edges: list[tuple[str, str]], node_id: str, text: str) -> Any:
@@ -101,7 +109,7 @@ def results(nodes: list[Any], edges: list[tuple[str, str]], node_id: str, text: 
         make_graph(*nodes, edges=edges, outputs={"shown": f"{node_id}.result"}), REGISTRY
     )
     assert not graph.problems, graph.problems
-    run = graph.run({"text": text})
+    run = graph.run_sync({"text": text})
     assert run.status == "complete"
     return run.results[node_id]["result"]
 
@@ -117,7 +125,7 @@ def test_a_node_outside_and_a_host_see_the_same_list_per_document() -> None:
         ),
         REGISTRY,
     )
-    run = graph.run({"text": "a,b;;c"})
+    run = graph.run_sync({"text": "a,b;;c"})
     assert (
         run.results["shout-lines"]["result"]
         == run.results["as-given"]["result"]
@@ -126,27 +134,30 @@ def test_a_node_outside_and_a_host_see_the_same_list_per_document() -> None:
 
 
 def test_the_output_is_described_as_a_list_per_loop_of_the_value_returned_inside() -> None:
-    """A document may be ``None``, and then there is ``None`` in place of its list of lines. So the schema takes ``null``."""
+    """A document may be ``None``, and then there is ``None`` in place of its list of lines. So the schema takes ``null`` there."""
     graph = Graph.compile(
         make_graph(REGISTRY["shout-lines"], show, edges=[("shout-lines.result", "show.values")]),
         REGISTRY,
     )
-    described = graph.describe().nodes["shout-lines"].outputs[0]
+    described = graph.describe().nodes["shout-lines"].outputs["result"]
     assert (described.is_series, described.type, described.json_schema) == (
         True,
         "str",
-        {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        {
+            "type": "array",
+            "items": {
+                "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+            },
+        },
     )
     assert described.loops == [
-        "documents.result",
-        "lines.result",
+        Source("documents", "result"),
+        Source("lines", "result"),
     ]  # a list per document of a list per line
-    in_palette = next(
-        entry for entry in REGISTRY.describe().nodes if entry.id == "shout-lines"
-    ).outputs[0]
+    in_palette = REGISTRY.describe().nodes["shout-lines"].outputs["result"]
     assert in_palette == described
-    assert (
-        graph.describe().nodes["show"].per_item_of == "shout-lines/documents.result"
+    assert graph.describe().nodes["show"].loops_over == SubgraphSource(
+        node="shout-lines", inside=Source("documents", "result")
     )  # show is called once per document
 
 
@@ -155,12 +166,12 @@ def test_a_series_returned_once_per_document_is_described_as_a_series_of_series_
         Graph.compile(make_graph(REGISTRY["split-lines"]), REGISTRY)
         .describe()
         .nodes["split-lines"]
-        .outputs[0]
+        .outputs["result"]
     )
     assert (described.is_series, described.type, described.loops) == (
         True,
         "str",
-        ["documents.result", "lines.result"],
+        [Source("documents", "result"), Source("lines", "result")],
     )
 
 
@@ -189,9 +200,6 @@ def label(heading: str, values: Series[str]) -> str:
 TITLE_EDGES = [*WHISPER_EDGES, ("documents.result", "title.document")]
 REGISTRY.subgraph(
     "titled",
-    title="Titled",
-    description="Each document's title, and every line in capitals and in small letters.",
-)(
     make_graph(
         documents,
         lines,
@@ -200,7 +208,9 @@ REGISTRY.subgraph(
         title,
         edges=TITLE_EDGES,
         outputs={"loud": "shout.result", "quiet": "whisper.result", "title": "title.result"},
-    )
+    ),
+    title="Titled",
+    description="Each document's title, and every line in capitals and in small letters.",
 )
 
 

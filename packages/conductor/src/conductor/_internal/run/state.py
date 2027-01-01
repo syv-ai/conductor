@@ -8,7 +8,8 @@ is left to call.
 The rest comes from how the last ``resume()`` ended, which the run stores beside its outcomes. A resume can end
 early in three ways: a call failed (``failed``), a series had more items than the limit (``stopped``), or the
 timeout passed (``timed_out``). The next ``resume()`` goes on from there. A copy of the run made while a resume is
-still going is ``running``. That copy only exists in memory, and a saved run never says ``running``.
+still going is ``running``, unless every call has an outcome. That copy only exists in memory, and a saved run never
+says ``running``.
 
 The run stores in the same place that it was ended for good before it was complete: the host cancelled it
 (``cancelled``), or a person declined to answer (``declined``). Nothing more is called, and nothing waits.
@@ -20,17 +21,19 @@ resume, so once a call is answered, the status comes from the outcomes again.
 
 from __future__ import annotations
 
+import math
+import sys
 import time
 from asyncio import Event as AsyncioEvent
-from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event as ThreadEvent
+from traceback import TracebackException
 from typing import ClassVar, Literal, Self, get_args
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, PrivateAttr, model_validator
 
 from conductor._internal.base import ConductorModel, ItemIndexes, NodePath
-from conductor._internal.problem import Problem, conductor_error, run_problems
+from conductor._internal.problem import Problem, run_problems, saved_lists_disagree
 
 from .blueprint import outcome_loc
 from .outcome import Unanswered
@@ -49,7 +52,7 @@ _EndedForGood = Literal["complete", "cancelled", "declined"]
 
 #: The status of a run, as ``run.status`` gives it. ``ready``, ``waiting`` and ``complete`` come from its outcomes.
 #: ``running`` is a copy made while a ``resume()`` is still going. ``cancelled`` is a run the host cancelled, and
-#: ``declined`` one a person ended with ``run.with_decline``. The other three say how the last ``resume()`` ended the
+#: ``declined`` one a person ended with ``run.decline``. The other three say how the last ``resume()`` ended the
 #: run early. Each status is in one of three groups: ``RUN_GOING_ON``, ``RUN_ENDED_EARLY`` and
 #: ``RUN_ENDED_FOR_GOOD``.
 RunStatus = Literal[_GoingOn, _EndedEarly, _EndedForGood]
@@ -69,7 +72,7 @@ RUN_ENDED_FOR_GOOD: tuple[RunStatus, ...] = get_args(_EndedForGood)
 class Declined:
     """A call a person declined to answer: where it is, what it asked, and the reason they gave.
 
-    ``run.with_decline`` keeps it with the run, so ``run.asked`` can list the decline, and a saved run writes it. Say
+    ``run.decline`` keeps it with the run, so ``run.asked`` can list the decline, and a saved run writes it. Say
     ``approve`` waited for its second line and the person declined it as "Over budget". It is
     ``Declined(("approve",), (1,), Unanswered("Approve b?", fingerprint=None), "Over budget")``.
 
@@ -91,12 +94,12 @@ class Declined:
 
 
 #: The one problem that ends a run early with each of these statuses: a series over the item limit stops it, a cancel
-#: cancels it, and the timeout times it out. A failed run has no such code: it ends with the problem its call failed
-#: with, and a node's ``NodeError`` may give that any code.
+#: cancels it, and the timeout times it out. A failed run has no such type: it ends with the problem its call failed
+#: with, and a node's ``NodeError`` may give that any type.
 _CAUSE_OF_STATUS = {
-    "stopped": run_problems.item_limit.code,
-    "cancelled": run_problems.run_cancelled.code,
-    "timed_out": run_problems.run_timed_out.code,
+    "stopped": run_problems.item_limit.type,
+    "cancelled": run_problems.run_cancelled.type,
+    "timed_out": run_problems.run_timed_out.type,
 }
 
 
@@ -104,7 +107,7 @@ class EndedEarly(ConductorModel):
     """How a run ended before it was complete, and why.
 
     A ``resume()`` ends a run early as ``failed``, ``stopped`` or ``timed_out``, and the next ``resume()`` goes on from
-    where it stopped. A cancel ends it as ``cancelled`` and ``run.with_decline`` as ``declined``, and both are final
+    where it stopped. A cancel ends it as ``cancelled`` and ``run.decline`` as ``declined``, and both are final
     (``for_good``).
 
     A decline keeps the call declined, in ``declined``, and no ``cause``: its ``answer_declined`` is made from the
@@ -120,15 +123,36 @@ class EndedEarly(ConductorModel):
     Attributes:
         status: ``failed`` when a node raised, ``stopped`` when a series had more items than ``max_items``,
             ``cancelled`` when the run's ``cancel`` (given to ``resume``, ``graph.run`` or ``stream``) was set, or by
-            ``run.with_cancel``,
+            ``run.cancel``,
             ``timed_out`` when the ``timeout`` passed, and ``declined`` when a person declined to answer a question.
-        cause: The problem that ended the run, with its ``loc`` and code. ``None`` for a ``declined`` run.
+        cause: The problem that ended the run, with its ``loc`` and type. ``None`` for a ``declined`` run.
         declined: For a ``declined`` run, the call declined. ``None`` for any other status.
     """
 
     status: Literal[_EndedEarly, "cancelled", "declined"]
     cause: Problem | None = None
     declined: Declined | None = None
+    # The traceback of what the failed call raised, as text, for whoever reads the run's outputs in this process. It may
+    # quote any value, so it is in no JSON, repr or problem, and a run read back has none.
+    _traceback: str | None = PrivateAttr(default=None)
+
+    @classmethod
+    def by_failure(cls, cause: Problem, raised: BaseException | None) -> Self:
+        """Returns the early end of a run one of whose calls failed.
+
+        Args:
+            cause: The problem the call failed with.
+            raised: What the node's function raised. Only its traceback is kept, as text. ``None`` when it raised
+                nothing, as when what it returned was refused or it ran past its ``attempt_timeout``.
+        """
+        ended = cls(status="failed", cause=cause)
+        ended._traceback = None if raised is None else _traceback_text(raised)
+        return ended
+
+    @property
+    def traceback(self) -> str | None:
+        """The traceback of what the node's function raised, for a run that failed in this process. Else ``None``."""
+        return self._traceback
 
     @property
     def for_good(self) -> bool:
@@ -148,19 +172,53 @@ class EndedEarly(ConductorModel):
         elif (self.cause is None) != (self.declined is not None):
             wrong = "a declined run keeps no cause, and any other run that ended early keeps one"
         elif self.cause is not None and (
-            self.cause.type != code
-            if (code := _CAUSE_OF_STATUS.get(self.status)) is not None
+            self.cause.type != ended_by
+            if (ended_by := _CAUSE_OF_STATUS.get(self.status)) is not None
             else not self.cause.loc
         ):
             wrong = f"a {self.status} run can't have this cause"
         else:
             return self
-        raise conductor_error("saved_lists_disagree", wrong)
+        raise saved_lists_disagree(wrong)
+
+
+def _traceback_text(raised: BaseException) -> str:
+    """Returns the traceback of ``raised`` as Python prints it, with those of the exceptions it was raised from.
+
+    An exception the host is handling as the run goes on is left out. Python makes it the ``__context__`` of whatever a
+    node raises meanwhile. It is often the ``RunError`` of the try before, which shows that try's text, so each text would
+    hold every one before it.
+
+    Printing a traceback runs code of the host's, such as a ``__getattr__`` Python asks for the name a ``NameError`` may
+    have meant. A fault there mustn't end the run, so the text then says that alone.
+    """
+    handled = sys.exception()
+    try:
+        shown = TracebackException.from_exception(raised)
+        left = [(raised, shown)]
+        while left:
+            error, its = left.pop()
+            if error.__cause__ is handled:
+                its.__cause__ = None
+            if error.__context__ is handled:
+                its.__context__ = None
+            linked = [(error.__cause__, its.__cause__), (error.__context__, its.__context__)]
+            if isinstance(error, BaseExceptionGroup):
+                linked += zip(error.exceptions, its.exceptions or [], strict=False)
+            # an exception reached twice is shown once, so the second time it isn't there
+            left += [
+                (below, its_own)
+                for below, its_own in linked
+                if below is not None and its_own is not None
+            ]
+        return "".join(shown.format())
+    except Exception as error:  # noqa: BLE001  the run ends with its node's failure, not with this one
+        return f"{type(raised).__name__}, whose traceback can't be shown: that raised {type(error).__name__}\n"
 
 
 #: How the last ``resume()`` left a run. ``"running"`` for a copy made while it was still going, such as a
-#: checkpoint or the run a stream hands back. An ``EndedEarly`` when it ended early, or when ``run.with_cancel`` or
-#: ``run.with_decline`` ended it. ``None`` when it made every call that was ready.
+#: checkpoint or the run a stream hands back. An ``EndedEarly`` when it ended early, or when ``run.cancel`` or
+#: ``run.decline`` ended it. ``None`` when it made every call that was ready.
 LastResume = EndedEarly | Literal["running"] | None
 
 
@@ -169,17 +227,17 @@ def status_of(outcomes: RunOutcomes, last_resume: LastResume) -> tuple[RunStatus
 
     ``last_resume`` is how the run's last ``resume()`` left it.
 
-    The checks go in this order. A copy made while a resume is still going is ``running``. A run whose every
-    function node is complete is ``complete``, however the last resume ended, unless its graph has a problem or an input
-    is missing. Then a run the last resume ended
+    The checks go in this order. A run whose every function node is complete is ``complete``, however the last resume
+    ended, unless its graph has a problem or an input is missing. A copy made while a resume is still going, or a run
+    handed back, is ``running``. Then a run the last resume ended
     early has that status and its cause. Otherwise the run is ``waiting`` when a call waits for a person, and
     ``ready`` when none does.
     """
-    if last_resume == "running":
-        return "running", None
     counts = [call_count(outcomes, node) for node in outcomes.blueprint.function_nodes.values()]
     if all(is_complete(count) for count in counts) and not outcomes.is_unfinished:
         return "complete", None
+    if last_resume == "running":
+        return "running", None
     if last_resume is not None:
         return last_resume.status, cause_of(last_resume, outcomes)
     if any(count.waiting for count in counts):
@@ -190,7 +248,7 @@ def status_of(outcomes: RunOutcomes, last_resume: LastResume) -> tuple[RunStatus
 def cause_of(ended_early: EndedEarly, outcomes: RunOutcomes) -> Problem:
     """Returns the problem that ended a run early.
 
-    A decline's is ``answer_declined`` at the call declined, with the reason given, as ``run.with_decline`` makes it.
+    A decline's is ``answer_declined`` at the call declined, with the reason given, as ``run.decline`` makes it.
     Any other is the ``cause`` it keeps.
 
     Raises:
@@ -221,43 +279,42 @@ def kept_by_an_answer(last_resume: LastResume) -> LastResume:
     )
 
 
-def stop_check(
-    timeout: float | None,
-    *cancels: AsyncioEvent | ThreadEvent | None,
-    hand_back: AsyncioEvent | ThreadEvent | None = None,
-) -> Callable[[], LastResume] | None:
-    """Returns the check the scheduler asks before each call: whether the run must stop now, and how it ends.
+class StopCheck:
+    """Whether a run must stop now, and how it ends. The scheduler calls it before each call.
 
-    It says ``cancelled`` once any of ``cancels`` is set, then ``"running"`` once ``hand_back`` is set, so a cancel
-    set as well wins, then ``timed_out`` once ``timeout`` seconds have passed since this was called. Before that it
-    says ``None``. With no event and no timeout there is nothing to check, so it returns ``None`` itself.
+    It says ``"running"`` once ``hand_back`` is set, also when ``cancel`` is set too. Then it says ``cancelled`` once
+    ``cancel`` is set or the stream is closed, and ``timed_out`` once ``timeout`` seconds have passed since it was made.
+    Before that it says ``None``.
+
+    Attributes:
+        closed: Whether the host stopped iterating the run's stream. The stream sets it.
     """
-    events = [event for event in cancels if event is not None]
-    timed_out = _deadline(timeout)
-    if not events and hand_back is None and timed_out is None:
-        return None
 
-    def check() -> LastResume:
-        if any(event.is_set() for event in events):
-            return EndedEarly(status="cancelled", cause=run_problems.run_cancelled())
-        if hand_back is not None and hand_back.is_set():
+    def __init__(
+        self,
+        timeout: float | None,
+        cancel: AsyncioEvent | ThreadEvent | None,
+        hand_back: AsyncioEvent | ThreadEvent | None = None,
+    ) -> None:
+        self._timeout, self._cancel, self._hand_back = timeout, cancel, hand_back
+        self._timed_out_at = math.inf if timeout is None else time.monotonic() + timeout
+        self.closed = False
+
+    def __call__(self) -> LastResume:
+        # read first: a host that stops a run sets hand_back and then cancel, perhaps between these two lines
+        cancels_calls = self.cancels_calls
+        if self._hand_back is not None and self._hand_back.is_set():
             return "running"  # the scheduler stops, and another process goes on with the run
-        return timed_out() if timed_out is not None else None
-
-    return check
-
-
-def _deadline(timeout: float | None) -> Callable[[], EndedEarly | None] | None:
-    """Returns a check that says when ``timeout`` seconds have passed, or ``None`` when there is no timeout.
-
-    The clock starts when this is called. It returns ``EndedEarly(status="timed_out", ...)`` once the time is up, and
-    ``None`` before that.
-    """
-    if timeout is None:
+        if cancels_calls:
+            return EndedEarly(status="cancelled", cause=run_problems.run_cancelled())
+        if self._timeout is not None and time.monotonic() > self._timed_out_at:
+            return EndedEarly(
+                status="timed_out", cause=run_problems.run_timed_out(timeout=self._timeout)
+            )
         return None
-    end = time.monotonic() + timeout
-    return lambda: (
-        EndedEarly(status="timed_out", cause=run_problems.run_timed_out(timeout=timeout))
-        if time.monotonic() > end
-        else None
-    )
+
+    @property
+    def cancels_calls(self) -> bool:
+        """Whether the calls on the event loop are to be cancelled, however the run ends: ``cancel`` is set, or the
+        stream is closed."""
+        return self.closed or (self._cancel is not None and self._cancel.is_set())

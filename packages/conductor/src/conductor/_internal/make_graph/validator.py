@@ -8,7 +8,7 @@ whether ``"shout.mark"`` is a place, is read after it, by ``make_graph`` itself.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Annotated, Any, TypedDict, cast
+from typing import Annotated, Any, TypedDict
 
 from annotated_types import Len
 from pydantic import (
@@ -22,16 +22,13 @@ from pydantic import (
 )
 
 from conductor._internal.base import Validator
-from conductor._internal.node import FunctionDefinition, NodeDefinition, SubgraphDefinition
+from conductor._internal.node import NodeDefinition, node_definition
 from conductor._internal.problem import (
     InvalidCallError,
     argument_errors,
     call_problems,
     conductor_error,
 )
-
-#: The two classes of a node definition.
-_DEFINITIONS = (FunctionDefinition, SubgraphDefinition)
 
 
 def _node(given: Any) -> NodeDefinition | tuple[str, NodeDefinition]:
@@ -41,17 +38,13 @@ def _node(given: Any) -> NodeDefinition | tuple[str, NodeDefinition]:
     Raises:
         PydanticCustomError: ``not_a_node``, for anything else, a list ``["a", upper]`` included.
     """
-    if isinstance(given, _DEFINITIONS) or (
-        isinstance(given, tuple)
-        and len(given) == 2
-        and isinstance(given[0], str)
-        and isinstance(given[1], _DEFINITIONS)
-    ):
-        return cast("NodeDefinition | tuple[str, NodeDefinition]", given)
-    raise conductor_error(
-        "not_a_node",
-        "A node is a node definition, or a tuple of an id and a definition such as ('a', upper)",
-    )
+    if not isinstance(given, tuple):
+        return node_definition(given)
+    match given:
+        case (str() as node_id, definition):
+            return node_id, node_definition(definition)
+        case _:
+            raise conductor_error("not_a_node", "a tuple is an id and a node, such as ('a', upper)")
 
 
 def _as_list(given: Any) -> Any:

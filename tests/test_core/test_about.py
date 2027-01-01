@@ -54,8 +54,20 @@ def test_a_section_is_found_by_its_slug_or_a_part_of_it(name: str, heading: str,
     assert heading in body and word in body
 
 
-def test_get_section_unknown_returns_none():
-    assert about.get_section("definitely-not-a-section") is None
+@pytest.mark.parametrize("name", ["unknown_graph_input", "unknown-graph-input"])
+def test_a_problem_is_found_by_its_type_as_an_error_prints_it(name: str):
+    result = _cli(name)
+
+    assert (result.returncode, result.stdout.splitlines()[0]) == (0, "### `unknown_graph_input`")
+
+
+def test_a_section_is_found_by_its_heading():
+    assert about.get_section("Asking a person") == about.get_section("asking-a-person")
+
+
+@pytest.mark.parametrize("name", ["definitely-not-a-section", "?"])
+def test_get_section_unknown_returns_none(name: str):
+    assert about.get_section(name) is None
 
 
 def test_sections_do_not_bleed_past_same_or_higher_heading():
@@ -222,19 +234,20 @@ def test_the_problems_page_has_every_kind_of_problem_with_its_sentence_its_ctx_k
 
     assert "<!-- problems:" not in page and "<!-- problems:" not in about.get_content()
     for kind in [*PROBLEMS, *REGISTRY_CHECK_PROBLEMS]:
-        assert f"### `{kind.code}`" in page and f"> {kind.sentence}" in page
+        assert f"### `{kind.type}`" in page and f"> {kind.sentence}" in page
     for section in PROBLEMS.sections:
         assert f"\n## {section}\n" in page
     entry = about.get_section("context-missing")
     assert entry is not None
     assert (
-        "> The node takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
+        "> The node '{node_id}' takes the run's context as '{parameter}', of class {needs}, but the call gave no context. Pass context= on every call that starts or resumes the run."
         in entry
     )
-    assert "`loc`: The node's path, then its `Context` parameter." in entry
+    assert '`loc`: `"context"`.' in entry
     assert "| `needs` | `str` | always | The name of the class inside `Context[...]`. |" in entry
     assert (
-        "```python\nrefused(lambda: Graph.compile(make_graph(who), registry).run())\n```" in entry
+        "```python\nrefused(lambda: Graph.compile(make_graph(who), registry).run_sync())\n```"
+        in entry
     )
 
 

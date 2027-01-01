@@ -93,7 +93,7 @@ def problems_of(graph: Graph[Any]) -> list[tuple[str, tuple[str | int, ...]]]:
 
 def test_a_node_takes_the_context_as_its_first_parameter_and_a_test_calls_it_with_the_object_first():
     assert sign(IDA, "Done") == "Done, Ida"
-    assert [port.name for port in sign.describe().inputs] == ["text"]
+    assert list(sign.describe().inputs) == ["text"]
 
 
 def test_the_context_is_recognised_by_its_metadata_whatever_the_parameter_is_called():
@@ -101,8 +101,8 @@ def test_the_context_is_recognised_by_its_metadata_whatever_the_parameter_is_cal
     def signed(app: Context[AppContext], /, text: str) -> str:
         return f"{text}, {app.caller.name}"
 
-    assert [port.name for port in signed.describe().inputs] == ["text"]
-    assert Graph.compile(make_graph(signed), app_registry(signed)).run(
+    assert list(signed.describe().inputs) == ["text"]
+    assert Graph.compile(make_graph(signed), app_registry(signed)).run_sync(
         {"text": "Done"}, context=IDA
     ).outputs == {"result": "Done, Ida"}
 
@@ -159,7 +159,7 @@ def test_an_added_input_named_as_the_context_parameter_is_the_hooks_failure():
     ).problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "compute_hook_returned_invalid",
-        ("adds",),
+        ("nodes", "adds"),
         "added_input_exists",
     )
 
@@ -178,7 +178,7 @@ def test_a_subregistry_naming_the_same_class_or_none_is_added():
     registry.add_subregistry(app_registry(fetch))
     prebuilt = registry_of(upper)
     registry.add_subregistry(prebuilt)
-    assert registry.context_type is AppContext and [definition.id for definition in registry] == [
+    assert registry.context_type is AppContext and list(registry) == [
         "sign",
         "fetch",
         "upper",
@@ -239,7 +239,7 @@ def test_a_node_may_ask_for_the_class_a_base_of_it_or_a_protocol_it_satisfies():
     )
     graph = Graph.compile(record, registry)
     assert graph.problems == []
-    assert graph.run(
+    assert graph.run_sync(
         context=TenantContext(caller=Caller("Bo"), http_client=HttpClient(), tenant="t")
     ).outputs == {
         "caller": "Bo",
@@ -258,7 +258,10 @@ def test_a_node_asking_for_what_the_class_lacks_is_a_problem_at_the_node_and_par
 
     graph = Graph.compile(make_graph(count), app_registry(count))
     [problem] = graph.problems
-    assert (problem.type, problem.loc) == ("context_does_not_fit_missing_member", ("count", "ctx"))
+    assert (problem.type, problem.loc) == (
+        "context_does_not_fit_missing_member",
+        ("nodes", "count"),
+    )
     assert problem.ctx == {
         "node_id": "count",
         "parameter": "ctx",
@@ -304,7 +307,10 @@ def test_a_class_that_is_not_the_registrys_nor_a_base_of_it_does_not_fit():
 def test_a_node_that_takes_a_context_on_a_registry_that_names_no_class_is_a_problem():
     registry = registry_of(sign)
     [problem] = Graph.compile(make_graph(sign), registry).problems
-    assert (problem.type, problem.loc) == ("context_does_not_fit_no_context_type", ("sign", "ctx"))
+    assert (problem.type, problem.loc) == (
+        "context_does_not_fit_no_context_type",
+        ("nodes", "sign"),
+    )
     assert "NodeRegistry(context_type=" in problem.msg
 
 
@@ -317,13 +323,13 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in
     def count(ctx: Context[HasDatabase], text: str) -> int:
         return len(text)
 
-    counted = subgraph("counted", title="Counted", description="For a test.")(make_graph(count))
+    counted = subgraph("counted", make_graph(count), title="Counted", description="For a test.")
     registry = app_registry(count, counted)
     assert problems_of(Graph.compile(make_graph(counted), registry)) == [
-        ("subgraph_has_problems", ("counted",))
+        ("subgraph_has_problems", ("nodes", "counted"))
     ]
     assert problems_of(Graph.compile(counted.graph, registry)) == [
-        ("context_does_not_fit_missing_member", ("count", "ctx"))
+        ("context_does_not_fit_missing_member", ("nodes", "count"))
     ]
 
 
@@ -331,8 +337,11 @@ def test_a_node_inside_a_subgraph_is_checked_with_the_rest_and_its_problem_is_in
 
 
 def test_every_node_that_takes_the_context_gets_the_one_object_inside_a_subgraph_too():
-    signed = subgraph("signed", title="Signed", description="For a test.")(
-        make_graph(lines, sign, edges=[("lines.result", "sign.text")])
+    signed = subgraph(
+        "signed",
+        make_graph(lines, sign, edges=[("lines.result", "sign.text")]),
+        title="Signed",
+        description="For a test.",
     )
     record = make_graph(
         signed,
@@ -341,14 +350,14 @@ def test_every_node_that_takes_the_context_gets_the_one_object_inside_a_subgraph
         inputs={"inner": "signed.text", "outer": "sign.text"},
         outputs={"inner": "signed.result", "outer": "sign.result"},
     )
-    run = Graph.compile(record, app_registry(lines, sign, signed)).run(
+    run = Graph.compile(record, app_registry(lines, sign, signed)).run_sync(
         {"inner": "a\nb", "outer": "c"}, context=IDA
     )
     assert run.outputs == {"inner": ["a, Ida", "b, Ida"], "outer": "c, Ida"}
 
 
 def test_a_run_whose_nodes_take_the_context_and_is_given_none_is_refused_before_any_call():
-    signed = subgraph("signed", title="Signed", description="For a test.")(make_graph(sign))
+    signed = subgraph("signed", make_graph(sign), title="Signed", description="For a test.")
     record = make_graph(
         signed,
         sign,
@@ -358,17 +367,25 @@ def test_a_run_whose_nodes_take_the_context_and_is_given_none_is_refused_before_
     )
     graph = Graph.compile(record, app_registry(sign, signed))
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"inner": "a", "outer": "b"})
+        graph.run_sync({"inner": "a", "outer": "b"})
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
-        ("context_missing", ("sign", "ctx"), {"parameter": "ctx", "needs": "AppContext"}),
-        ("context_missing", ("signed", "sign", "ctx"), {"parameter": "ctx", "needs": "AppContext"}),
+        (
+            "context_missing",
+            ("context",),
+            {"node_id": "sign", "parameter": "ctx", "needs": "AppContext"},
+        ),
+        (
+            "context_missing",
+            ("context",),
+            {"node_id": "signed/sign", "parameter": "ctx", "needs": "AppContext"},
+        ),
     ]
 
 
 def test_a_context_of_another_class_is_refused_at_the_start_of_a_run():
     graph = Graph.compile(make_graph(sign), app_registry(sign))
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"text": "a"}, context=Caller("Ida"))  # type: ignore[arg-type]
+        graph.run_sync({"text": "a"}, context=Caller("Ida"))  # type: ignore[arg-type]
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
         ("invalid_context", ("context",), {"expected": "AppContext", "got": "Caller"}),
     ]
@@ -378,7 +395,7 @@ def test_a_context_of_another_class_is_refused_at_the_start_of_a_run():
 def test_a_context_given_to_a_graph_whose_registry_names_no_class_is_refused():
     registry = registry_of(upper)
     with pytest.raises(InvalidCallError) as refused:
-        Graph.compile(make_graph(upper), registry).run({"text": "a"}, context=IDA)  # type: ignore[arg-type]
+        Graph.compile(make_graph(upper), registry).run_sync({"text": "a"}, context=IDA)  # type: ignore[arg-type]
     assert [(p.type, p.ctx) for p in refused.value.problems] == [
         ("invalid_context_no_context_type", {"got": "AppContext"})
     ]
@@ -387,14 +404,14 @@ def test_a_context_given_to_a_graph_whose_registry_names_no_class_is_refused():
 def test_a_graph_none_of_whose_nodes_takes_the_context_runs_with_it_or_without():
     graph = Graph.compile(make_graph(upper), app_registry(upper, sign))
     assert (
-        graph.run({"text": "a"}).outputs
-        == graph.run({"text": "a"}, context=IDA).outputs
+        graph.run_sync({"text": "a"}).outputs
+        == graph.run_sync({"text": "a"}, context=IDA).outputs
         == {"result": "A"}
     )
 
 
 def test_resume_and_stream_are_checked_as_run_is():
-    ready = Graph.compile(make_graph(sign), app_registry(sign)).with_inputs({"text": "a"})
+    ready = Run(Graph.compile(make_graph(sign), app_registry(sign)), {"text": "a"})
     with pytest.raises(InvalidCallError) as refused:
         ready.stream()
     assert [p.type for p in refused.value.problems] == ["context_missing"]
@@ -404,7 +421,7 @@ def test_resume_and_stream_are_checked_as_run_is():
 
     assert (
         asyncio.run(events())[-1].run.outputs
-        == ready.resume(context=IDA).outputs
+        == ready.resume_sync(context=IDA).outputs
         == {"result": "a, Ida"}
     )
 
@@ -421,11 +438,11 @@ def test_the_context_is_never_saved_and_is_passed_again_on_each_resume():
         return text
 
     graph = Graph.compile(make_graph(ask_once), app_registry(ask_once))
-    saved = graph.with_inputs({"text": "a"}).to_json()
+    saved = Run(graph, {"text": "a"}).to_json()
     assert "Ida" not in saved
-    assert Run.from_json(saved, graph).resume(context=IDA).outputs == {"result": "a"} and calls == [
-        "Ida"
-    ]
+    assert Run.from_json(saved, graph).resume_sync(context=IDA).outputs == {
+        "result": "a"
+    } and calls == ["Ida"]
 
 
 def test_a_run_again_with_another_context_reuses_what_the_node_returned():
@@ -436,8 +453,10 @@ def test_a_run_again_with_another_context_reuses_what_the_node_returned():
         calls.append(ctx.caller.name)
         return f"{text} by {ctx.caller.name}"
 
-    first = Graph.compile(make_graph(signed), app_registry(signed)).run({"text": "hi"}, context=IDA)
-    again = first.again(context=dataclasses.replace(IDA, caller=Caller("Bo")))
+    first = Graph.compile(make_graph(signed), app_registry(signed)).run_sync(
+        {"text": "hi"}, context=IDA
+    )
+    again = first.again_sync(context=dataclasses.replace(IDA, caller=Caller("Bo")))
     assert calls == ["Ida"] and again.outputs == {"result": "hi by Ida"}
 
 

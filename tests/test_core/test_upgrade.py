@@ -11,6 +11,7 @@ its own: a node pinned at an old version runs that version.
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from itertools import permutations
 from typing import Annotated, Any
 
 import pytest
@@ -297,19 +298,202 @@ def test_upgrade_reads_the_record_through_the_record_validator_and_refuses_two_n
 
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(two_of_one_id, "r")
-    assert [(p.type, p.ctx["errors"][0]["type"]) for p in refused.value.problems] == [
-        ("invalid_record", "repeated_key")
-    ]
+    assert [p.type for p in refused.value.problems] == ["repeated_key"]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(id_no_name, "a.b")
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", "a.b", "[key]"))
+        ("not_a_name", ("nodes", "a.b", "[key]"))
     ]
     with pytest.raises(InvalidCallError) as refused:
         _registry().upgrade(_graph(), "nope")
     assert [(p.type, p.ctx) for p in refused.value.problems] == [
         ("node_not_in_graph", {"node_id": "nope"})
     ]
+
+
+def test_an_upgrade_with_no_node_id_moves_every_node_to_its_newest_version():
+    record = _graph()
+    nodes = {**record.nodes, "s": record.nodes["r"]}
+    both = GraphRecord(nodes=nodes, outputs=record.outputs)
+    registry = _registry()
+
+    moved = registry.upgrade(both)
+
+    assert {node_id: node.version for node_id, node in moved.nodes.items()} == {
+        "r": 3,
+        "s": 3,
+        "e": 1,
+    }
+    assert moved == registry.upgrade(registry.upgrade(both, "s"), "r")
+    assert Graph.compile(moved, registry).problems == []
+    assert registry.upgrade(moved) == moved
+    assert {node.version for node in both.nodes.values()} == {1}
+
+
+@dataclass(frozen=True)
+class TwoOut:
+    left: str
+    right: str
+
+
+@dataclass(frozen=True)
+class RightOut:
+    right: str
+
+
+@node("sends-two", title="Sends two", description="For a test.")
+def sends_two_v1() -> TwoOut:
+    return TwoOut("a", "b")
+
+
+@node(
+    "sends-two",
+    title="Sends two",
+    description="For a test.",
+    replaces=sends_two_v1,
+    upgrade=Upgrade(dropped_outputs=("left",)),
+)
+def sends_two() -> RightOut:
+    return RightOut("b")
+
+
+@node("passes", title="Passes", description="For a test.")
+def passes_v1(text: str) -> TwoOut:
+    return TwoOut(text, text)
+
+
+@node(
+    "passes",
+    title="Passes",
+    description="For a test.",
+    replaces=passes_v1,
+    upgrade=Upgrade(dropped_outputs=("left",)),
+)
+def passes(text: str) -> RightOut:
+    return RightOut(text)
+
+
+@node("fills", title="Fills", description="For a test.")
+def fills_v1(text: str = "", other: str = "") -> str:
+    return text
+
+
+@node(
+    "fills",
+    title="Fills",
+    description="For a test.",
+    replaces=fills_v1,
+    upgrade=Upgrade(rewrite=lambda constants: {"text": "new", **constants}),
+)
+def fills(text: str = "", other: str = "") -> str:
+    return text
+
+
+def _reads(**sources: tuple[str, str]) -> dict[str, Any]:
+    """The record of a ``fills``, with each input wired to a node's output."""
+    return {
+        "node": "fills",
+        "inputs": {
+            name: {"sources": [{"node": node_id, "output": output}]}
+            for name, (node_id, output) in sources.items()
+        },
+    }
+
+
+@pytest.mark.parametrize("keys", permutations(["a", "m", "z"]))
+def test_an_upgrade_of_a_whole_graph_moves_a_node_after_those_it_reads_whatever_the_order_of_the_keys(
+    keys: tuple[str, ...],
+):
+    """``fills`` can take a constant only once ``sends-two`` has dropped the output its edge came from."""
+    nodes = {
+        "a": _reads(text=("m", "left")),
+        "m": {"node": "sends-two"},
+        "z": _reads(text=("m", "left"), other=("a", "result")),
+    }
+    moved = registry_of(sends_two, fills).upgrade({"nodes": {k: nodes[k] for k in keys}})
+
+    new = {"text": {"constant": "new"}}
+    assert moved == GraphRecord.model_validate(
+        {
+            "nodes": {
+                "a": {"node": "fills", "version": 2, "inputs": new},
+                "m": {"node": "sends-two", "version": 2},
+                "z": {
+                    "node": "fills",
+                    "version": 2,
+                    "inputs": {**new, "other": _reads(other=("a", "result"))["inputs"]["other"]},
+                },
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("keys", permutations(["a", "b", "m"]))
+def test_an_upgrade_of_a_graph_with_a_cycle_gives_one_answer_whatever_the_order_of_the_keys(
+    keys: tuple[str, ...],
+):
+    """No order puts each node after those it reads. The first by id goes first, as when a graph is compiled."""
+    nodes = {
+        "a": _reads(other=("b", "left")),
+        "b": {"node": "passes", "inputs": _reads(text=("a", "result"))["inputs"]},
+        "m": _reads(text=("b", "left")),
+    }
+    moved = registry_of(passes, fills).upgrade({"nodes": {k: nodes[k] for k in keys}})
+
+    new = {"text": {"constant": "new"}}
+    assert {n: record.model_dump(mode="json")["inputs"] for n, record in moved.nodes.items()} == {
+        "a": new,
+        "b": nodes["b"]["inputs"],
+        "m": new,
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "argument"),
+    [((["r"],), "node_id"), ((5,), "node_id"), (("r", "2"), "to"), (("r", 2.0), "to")],
+)
+def test_a_node_id_or_a_version_of_another_type_is_refused_by_the_arguments_name(
+    given: tuple[Any, ...], argument: str
+):
+    node_id, to = (*given, None)[:2]
+    with pytest.raises(InvalidCallError) as refused:
+        _registry().upgrade(_graph(), node_id, to=to)
+    (problem,) = refused.value.problems
+    assert (problem.type, problem.loc) == ("invalid_argument", (argument,))
+    assert problem.ctx["function"] == "registry.upgrade"
+
+
+def test_an_upgrade_of_a_whole_graph_names_every_node_it_can_not_move_and_moves_none():
+    record = GraphRecord(
+        nodes={
+            "r": NodeRecord(node="rename"),
+            "gone": NodeRecord(node="no-such-node"),
+            "ahead": NodeRecord(node="echo", version=7),
+        }
+    )
+    with pytest.raises(InvalidCallError) as refused:
+        _registry().upgrade(record)
+    assert {(p.type, p.loc) for p in refused.value.problems} == {
+        ("unknown_node", ("nodes", "gone")),
+        ("cannot_move_to_version", ("nodes", "ahead")),
+    }
+
+
+def test_an_upgrade_of_a_whole_graph_moves_a_subgraph_to_its_newest_and_leaves_the_nodes_inside():
+    inside = make_graph(("r", rename.versions[1]))
+    box_v1 = subgraph("box", inside, title="Box", description="For a test.")
+    box = subgraph("box", inside, title="Box", description="For a test.", replaces=box_v1)
+    registry = registry_of(rename, box)
+
+    moved = registry.upgrade(make_graph(box_v1))
+
+    assert moved.nodes["box"].version == 2
+    assert registry["box"] is box and inside.nodes["r"].version == 1
+
+
+def test_a_version_to_move_to_is_given_only_with_a_node():
+    with pytest.raises(TypeError, match="to= only with the id of the node"):
+        _registry().upgrade(_graph(), to=2)  # type: ignore[call-overload]
 
 
 def test_a_node_already_at_its_latest_version_returns_the_graph_unchanged():
@@ -339,10 +523,15 @@ def _versions_of_summed(kind: str, upgrade: Upgrade | None):
         return node(
             "summed", title="Summed", description="For a test.", replaces=older, upgrade=upgrade
         )(one.function), []
-    older = subgraph("summed", title="Summed v1", description="For a test.")(make_graph(join))
+    older = subgraph("summed", make_graph(join), title="Summed v1", description="For a test.")
     return subgraph(
-        "summed", title="Summed", description="For a test.", replaces=older, upgrade=upgrade
-    )(make_graph(one)), [join, one]
+        "summed",
+        make_graph(one),
+        title="Summed",
+        description="For a test.",
+        replaces=older,
+        upgrade=upgrade,
+    ), [join, one]
 
 
 _KINDS = pytest.mark.parametrize("kind", ["function", "subgraph"])
@@ -513,8 +702,8 @@ def test_a_rewrite_that_raises_is_refused_at_the_node_naming_only_the_exceptions
     [problem] = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "cannot_move_to_version_raised",
-        ("l",),
-        {"node": "leak", "version": 2, "target": 3, "error": "ValueError"},
+        ("nodes", "l"),
+        {"node_id": "l", "node": "leak", "version": 2, "target": 3, "error": "ValueError"},
     )
     assert "secret" not in problem.model_dump_json() and "the secret is 42" in caplog.text
 
@@ -570,13 +759,20 @@ def test_a_rewrite_that_returns_no_dict_of_input_names_is_refused_at_the_node_wi
     """A rewrite that forgets its ``return``, or returns a list, is refused at the node, never a bare exception.
 
     It is a kind of its own, with pydantic's error, as a hook's return is: ``ctx.error`` of the kind a ``NodeError``
-    from the rewrite gives is only ever that error's code.
+    from the rewrite gives is only ever that error's type.
     """
     [problem] = _bye_upgraded_by(lambda values: returned).problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "cannot_move_to_version_rewrite_returned_invalid",
-        ("b",),
-        {"node": "bye", "version": 1, "target": 2, "reason": reason, "errors": [error]},
+        ("nodes", "b"),
+        {
+            "node_id": "b",
+            "node": "bye",
+            "version": 1,
+            "target": 2,
+            "reason": reason,
+            "errors": [error],
+        },
     )
     assert problem.msg == (
         f"'bye' can't move from version 1 to version 2. The rewrite of its Upgrade returned {reason}."
@@ -588,13 +784,14 @@ def test_a_rewrites_node_error_keeps_its_code_its_message_and_its_ctx():
     """A ``NodeError`` from a rewrite is kept as a hook's is, since its developer wrote it for people."""
 
     def first_name(values):
-        raise NodeError("A full name can't be a first name.", code="full_name", ctx={"parts": 2})
+        raise NodeError("A full name can't be a first name.", type="full_name", ctx={"parts": 2})
 
     [problem] = _bye_upgraded_by(first_name).problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "cannot_move_to_version_rewrite_failed",
-        ("b",),
+        ("nodes", "b"),
         {
+            "node_id": "b",
             "node": "bye",
             "version": 1,
             "target": 2,
@@ -615,7 +812,7 @@ def test_compile_leaves_a_pinned_version_alone():
 
     assert graph.describe().nodes["r"].version == 1
     assert graph.is_runnable, graph.problems
-    assert graph.run().outputs == {"result": "Ada Lovelace"}
+    assert graph.run_sync().outputs == {"result": "Ada Lovelace"}
 
 
 # --- what moves with a renamed port ---------------------------------------------
@@ -727,11 +924,11 @@ def test_upgrading_a_subgraph_sets_only_its_version():
             }
         )
 
-    first = subgraph("inner_graph", title="Sub", description="d")(inner_graph("inner"))
+    first = subgraph("inner_graph", inner_graph("inner"), title="Sub", description="d")
     registry = registry_of(
         echo,
-        subgraph("inner_graph", title="Sub", description="d", replaces=first)(
-            inner_graph("renamed")
+        subgraph(
+            "inner_graph", inner_graph("renamed"), title="Sub", description="d", replaces=first
         ),
     )
     graph = GraphRecord.model_validate(
@@ -786,15 +983,16 @@ def test_a_subgraph_upgrade_renaming_a_graph_input_it_does_not_have_is_refused()
     """A subgraph's renames are checked against the graph inputs and outputs of its two records."""
     inner = node("inner-x", title="Inner x", description="For a test.")(_older_x)
     record = make_graph(inner, inputs={"x": "inner-x.x"}, outputs={"r": "inner-x.result"})
-    older = subgraph("sub", title="Sub", description="For a test.")(record)
+    older = subgraph("sub", record, title="Sub", description="For a test.")
     with pytest.raises(NodeDeclarationError) as raised:
         subgraph(
             "sub",
+            record,
             title="Sub",
             description="For a test.",
             replaces=older,
             upgrade=Upgrade(renamed_inputs={"x": "y"}, renamed_outputs={"r": "s"}),
-        )(record)
+        )
 
     (problem,) = raised.value.problems
     assert (problem.type, problem.ctx) == (
@@ -902,7 +1100,7 @@ def test_a_rewrite_returning_a_set_is_refused_as_set_has_no_order_at_the_node():
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc, [e["type"] for e in problem.ctx["errors"]]) == (
         "invalid_value",
-        ("t", "tags"),
+        ("nodes", "t", "inputs", "tags"),
         ["set_has_no_order"],
     )
 
@@ -939,7 +1137,7 @@ def test_a_rewrite_is_written_as_json_and_one_with_no_json_form_is_invalid_value
             with pytest.raises(InvalidCallError) as refused:
                 registry.upgrade(saved, "w")
             assert [(p.type, p.loc) for p in refused.value.problems] == [
-                ("invalid_value", ("w", "day"))
+                ("invalid_value", ("nodes", "w", "inputs", "day"))
             ]
         else:
             upgraded = registry.upgrade(saved, "w")
@@ -981,14 +1179,15 @@ def test_a_subgraphs_input_rename_moves_only_the_edge_into_that_exact_input():
             }
         )
 
-    v1 = subgraph("sub", title="Sub", description="For a test.")(inner("takes-a", "a"))
+    v1 = subgraph("sub", inner("takes-a", "a"), title="Sub", description="For a test.")
     v2 = subgraph(
         "sub",
+        inner("takes-z", "z"),
         title="Sub",
         description="For a test.",
         replaces=v1,
         upgrade=Upgrade(renamed_inputs={"a": "z"}),
-    )(inner("takes-z", "z"))
+    )
     reg = registry_of(takes_b, takes_a, takes_z, word, v2)
     word_result = {"sources": [{"node": "w", "output": "result"}]}
     stored = GraphRecord.model_validate(
@@ -1098,7 +1297,7 @@ def test_a_rewrite_giving_a_value_to_an_input_with_edges_or_a_graph_input_is_ref
     [problem] = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx["errors"][0]["type"]) == (
         "invalid_record_from_upgrade",
-        ("record", "nodes", "f", "inputs", "text"),
+        ("nodes", "f", "inputs", "text"),
         "one_of_constant_graph_input_sources",
     )
     assert (problem.ctx["node"], problem.ctx["version"], problem.ctx["target"]) == ("fed", 1, 2)
@@ -1190,7 +1389,7 @@ def test_an_input_rename_onto_an_input_the_replaced_version_keeps_is_refused_whe
         replaces=node("ab", title="Older", description="For a test.")(_gives_a_b),
         upgrade=Upgrade(renamed_outputs={"a": "b"}),
     )(_gives_b_c)
-    assert [output.name for output in merged.describe().outputs] == ["b", "c"]
+    assert list(merged.describe().outputs) == ["b", "c"]
 
 
 def test_a_swap_of_two_inputs_and_two_outputs_moves_each_to_the_other():
@@ -1450,8 +1649,8 @@ def test_a_dropped_output_loses_its_edges_and_graph_outputs_and_an_input_left_wi
     assert _inputs(upgraded, "kept") == {"text": edge("x")}
     assert upgraded.model_dump(mode="json")["outputs"] == {"ex": {"node": "p", "output": "x"}}
     assert [(p.type, p.loc) for p in Graph.compile(upgraded, registry).problems] == [
-        ("input_has_no_value", ("field", "text")),
-        ("input_has_no_value", ("whole", "value")),
+        ("input_has_no_value", ("nodes", "field", "inputs", "text")),
+        ("input_has_no_value", ("nodes", "whole", "inputs", "value")),
     ]
 
 
@@ -1481,18 +1680,24 @@ def test_a_subgraph_whose_versions_drop_graph_inputs_and_outputs_moves_across_a_
             }
         )
 
-    v3 = subgraph("flow", title="Flow", description="For a test.", version=3)(record("tekst"))
-    v5 = subgraph("flow", title="Flow", description="For a test.", version=5, replaces=v3)(
-        record("tekst", "ekstra")
+    v3 = subgraph("flow", record("tekst"), title="Flow", description="For a test.", version=3)
+    v5 = subgraph(
+        "flow",
+        record("tekst", "ekstra"),
+        title="Flow",
+        description="For a test.",
+        version=5,
+        replaces=v3,
     )
     v6 = subgraph(
         "flow",
+        record("ekstra"),
         title="Flow",
         description="For a test.",
         version=6,
         replaces=v5,
         upgrade=Upgrade(dropped_inputs=("tekst",), dropped_outputs=("svar",)),
-    )(record("ekstra"))
+    )
     registry = registry_of(upper, v6)
     saved = GraphRecord.model_validate(
         {
@@ -1516,10 +1721,10 @@ def test_a_subgraph_whose_versions_drop_graph_inputs_and_outputs_moves_across_a_
         "outputs": {},
     }
     assert [(p.type, p.loc) for p in Graph.compile(upgraded, registry).problems] == [
-        ("input_has_no_value", ("e", "text"))
+        ("input_has_no_value", ("nodes", "e", "inputs", "text"))
     ]
     del upgraded.nodes["e"]
-    assert Graph.compile(upgraded, registry).run().outputs == {}
+    assert Graph.compile(upgraded, registry).run_sync().outputs == {}
 
 
 def test_a_drop_of_an_input_a_hook_added_is_not_checked_and_the_upgrade_removes_it():

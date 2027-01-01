@@ -406,7 +406,7 @@ body { margin: 0; }
   <div class="beside">
     <div class="prose">
       <p class="lede">A run is one JSON text. You can store it, load it in another process and go on. When you run a graph again with one thing changed, a call whose arguments conductor has seen before, under the same code, takes its earlier <a href="running-and-streaming.html#outcomes">outcome</a> instead of running.</p>
-      <p class="muted">Saving is <code>run.to_json()</code> and <code>Run.from_json(saved, graph)</code>. Running again is <code>run.again(...)</code> and <a href="running-and-streaming.html#start"><code>graph.with_inputs(previous=run)</code></a>.</p>
+      <p class="muted">Saving is <code>run.to_json()</code> and <code>Run.from_json(saved, graph)</code>. Running again is <code>run.again_sync(...)</code> and <a href="running-and-streaming.html#start"><code>Run(graph, run.inputs, previous=run)</code></a>.</p>
       <p class="muted">The examples use one small graph. <code>lines</code> splits a text into lines, <code>shout</code> runs once per line, and <code>join</code> gets all of shout's results back as one list.</p>
       <p class="muted">Where a sample prints the calls made, it ran a copy of these nodes that also records each call, and <code>took()</code> returns the calls made since it was last asked. The hashes on this page come from the nodes exactly as shown.</p>
     </div>
@@ -431,16 +431,19 @@ def dumps(value, indent=0):
     parts = (pad + json.dumps(key) + ": " + dumps(item, indent + 2) for key, item in value.items())
     return "{\n" + ",\n".join(parts) + "\n" + " " * indent + "}"
 </script>
-    <pre data-lang="py">@registry.node("lines", title="Lines", description="The lines of a text.")
+    <pre data-lang="py">@registry.node("lines")
 def lines(text: str) -> Series[str]:
+    """The lines of a text."""
     return text.splitlines()
 
-@registry.node("shout", title="Shout", description="Shouts a line.")
+@registry.node("shout")
 def shout(line: str, mark: str = "!") -> str:
+    """Shouts a line."""
     return line.upper() + mark
 
-@registry.node("join", title="Join", description="Joins every text it is given.")
+@registry.node("join")
 def join(texts: Series[str], sep: str = "+") -> str:
+    """Joins every text it is given."""
     return sep.join(texts)
 
 record = make_graph(lines, shout, join)
@@ -517,7 +520,7 @@ graph = Graph.compile(record, registry)</pre>
       <p class="eyebrow">A run as JSON</p>
       <h2 id="saved-text-h">The finished run as saved</h2>
       <p class="muted">This run was made on <code>"a\nb\nc"</code> and then saved. <code>to_json()</code> writes it on one line; the sample prints its length first. Its <code>format</code> comes first: a conductor that writes runs in another format refuses it as <code>saved_run_of_another_format</code>, so a save from another version is told apart from a broken one. The sample prints it with <code>dumps</code>, a small helper that indents by 2 and keeps a list that fits on one line on one line. Each entry under <code>fingerprints</code> is a call's fingerprint, taken when the call was made: a hash of the node's code fingerprint and the call's arguments. The code fingerprint hashes the node's id, version, ports, <a href="series-and-tables.html#loop">loops</a> and whether it asks, with the function's parsed source, so it is the same on any Python version. So is the graph fingerprint, which holds no code.</p>
-      <pre data-lang="py">run = graph.run({"text": "a\nb\nc"})
+      <pre data-lang="py">run = graph.run_sync({"text": "a\nb\nc"})
 saved = run.to_json()
 print(len(saved))
 print(dumps(json.loads(saved)))</pre>
@@ -578,19 +581,22 @@ print(back.status, back.outputs, back.results["shout"]["result"])</pre>
       <p class="muted">A call with no outputs has <code>null</code> in every list. Only a done or a waiting call can have a fingerprint. A waiting call says why under <code>questions</code>, which holds what its <a href="asking-a-person.html#walk"><code>Ask</code></a> said, and keeps it there once a person has answered it. The <a href="asking-a-person.html">page on asking a person</a> shows one. A call not made because an input got <code>None</code> says why under <code>none_inputs</code>. A skipped call has the state <code>"skipped"</code>. A failed call has only the nulls, and <code>ended_early</code> holds the <a href="problems.html">problem</a>. Here <code>strip</code> returned <code>None</code> for the blank second part of <code>"a, ,c"</code>, and <code>up(line: str)</code> doesn't take <code>None</code>, so it wasn't called for it.</p>
     </div>
     <div class="stack">
-      <pre data-lang="py">@registry.node("parts", title="Parts", description="The parts of a text, split at commas.")
+      <pre data-lang="py">@registry.node("parts")
 def parts(text: str) -> Series[str]:
+    """The parts of a text, split at commas."""
     return text.split(",")
 
-@registry.node("strip", title="Strip", description="A part without spaces, or None when it is blank.")
+@registry.node("strip")
 def strip(part: str) -> str | None:
+    """A part without spaces, or None when it is blank."""
     return part.strip() or None
 
-@registry.node("up", title="Up", description="A line in capitals.")
+@registry.node("up")
 def up(line: str) -> str:
+    """A line in capitals."""
     return line.upper()
 
-blanks = Graph.compile(make_graph(parts, strip, up), registry).run({"text": "a, ,c"})
+blanks = Graph.compile(make_graph(parts, strip, up), registry).run_sync({"text": "a, ,c"})
 print(dumps(json.loads(blanks.to_json())["outcomes"]["up"]))</pre>
       <pre data-lang="json" class="out">{
   "states": ["done", null, "done"],
@@ -697,7 +703,7 @@ try:
     Run.from_json(json.dumps(data), graph)
 except InvalidCallError as e:
     print(e.problems[0].type, e.problems[0].ctx)</pre>
-      <p class="out">saved_run_unreadable {'where': 'outcomes.shout', 'reason': 'its lists have 4 entries, but the saved series give the node 3 calls', 'errors': [{'type': 'saved_lists_disagree', 'loc': [], 'msg': 'its lists have 4 entries, but the saved series give the node 3 calls'}]}</p>
+      <p class="out">saved_run_unreadable {'where': 'outcomes.shout', 'reason': 'its lists have 4 entries, but the saved series give the node 3 calls', 'errors': [{'type': 'saved_lists_disagree', 'loc': [], 'msg': 'its lists have 4 entries, but the saved series give the node 3 calls', 'ctx': {'fault': 'its lists have 4 entries, but the saved series give the node 3 calls'}}]}</p>
     </div>
   </div>
 
@@ -710,15 +716,15 @@ except InvalidCallError as e:
   <div class="section-head">
     <p class="eyebrow">Running again</p>
     <h2 id="again-h">A call is reused when it gets the same arguments</h2>
-    <p class="muted"><code>run.again({"text": ...})</code> runs the graph again with some inputs changed and the rest as before. The rules for what is reused are in <code>python -m conductor.about running-again</code>; the samples below show them on the three nodes.</p>
+    <p class="muted"><code>run.again_sync({"text": ...})</code> runs the graph again with some inputs changed and the rest as before. The rules for what is reused are in <code>python -m conductor.about running-again</code>; the samples below show them on the three nodes.</p>
   </div>
 
   <div class="two">
     <div class="stack">
       <h3>The new run before it starts</h3>
-      <p class="muted"><a href="running-and-streaming.html#start"><code>run.with_inputs(...)</code></a> is the new run before it starts. <code>again</code> is that plus <a href="running-and-streaming.html#start"><code>resume()</code></a>. The new run already holds what it may reuse under <code>reusable</code>: each <a href="running-and-streaming.html#outcomes">outcome</a> in the same lists as under <code>outcomes</code>, with the fingerprint its call was made with, and the item indexes the call had. The sample prints <code>ready</code>, then shout's entry under <code>reusable</code>.</p>
-      <pre data-lang="py">run = graph.run({"text": "a\nb\nc"})
-fresh = run.with_inputs({"text": "a\nb\nd"})
+      <p class="muted"><a href="running-and-streaming.html#start"><code>Run(graph, inputs, previous=run)</code></a> is the new run before it starts. <code>again</code> is that plus <a href="running-and-streaming.html#start"><code>resume()</code></a>. The new run already holds what it may reuse under <code>reusable</code>: each <a href="running-and-streaming.html#outcomes">outcome</a> in the same lists as under <code>outcomes</code>, with the fingerprint its call was made with, and the item indexes the call had. The sample prints <code>ready</code>, then shout's entry under <code>reusable</code>.</p>
+      <pre data-lang="py">run = graph.run_sync({"text": "a\nb\nc"})
+fresh = Run(graph, {"text": "a\nb\nd"}, previous=run)
 print(fresh.status)
 print(dumps(json.loads(fresh.to_json())["reusable"]["shout"]))</pre>
     </div>
@@ -755,24 +761,28 @@ def took():
 def recording(double):
     nodes = NodeRegistry()
 
-    @nodes.node("lines", title="Lines", description="The lines of a text.")
+    @nodes.node("lines")
     def lines(text: str) -> Series[str]:
+        """The lines of a text."""
         made.append(("lines",))
         return text.splitlines()
 
     if double:
-        @nodes.node("shout", title="Shout", description="Shouts a line.")
+        @nodes.node("shout")
         def shout(line: str, mark: str = "!") -> str:
+            """Shouts a line."""
             made.append(("shout", line))
             return line.upper() + mark + mark
     else:
-        @nodes.node("shout", title="Shout", description="Shouts a line.")
+        @nodes.node("shout")
         def shout(line: str, mark: str = "!") -> str:
+            """Shouts a line."""
             made.append(("shout", line))
             return line.upper() + mark
 
-    @nodes.node("join", title="Join", description="Joins every text it is given.")
+    @nodes.node("join")
     def join(texts: Series[str], sep: str = "+") -> str:
+        """Joins every text it is given."""
         made.append(("join",))
         return sep.join(texts)
 
@@ -787,12 +797,12 @@ graph = Graph.compile(record, registry)
     <div class="stack">
       <h3>Change a line, then move and repeat them</h3>
       <p class="muted">The second run changes the last line, so only <code>shout("d")</code> is new. In the third, every line was a call last time: <code>d</code> and <code>a</code> have moved, and <code>b</code> is there twice. Each takes an earlier outcome. <code>lines</code> and <code>join</code> got a new text and a new list, so they are called each time. Once every node is complete, nothing is left under <code>reusable</code>.</p>
-      <pre data-lang="py">run = graph.run({"text": "a\nb\nc"})
+      <pre data-lang="py">run = graph.run_sync({"text": "a\nb\nc"})
 print(took())
-second = run.again({"text": "a\nb\nd"})
+second = run.again_sync({"text": "a\nb\nd"})
 print(took(), second.outputs)
 print(json.loads(second.to_json())["reusable"])
-third = second.again({"text": "d\nb\nb\na"})
+third = second.again_sync({"text": "d\nb\nb\na"})
 print(took(), third.outputs)</pre>
       <p class="out">[('lines',), ('shout', 'a'), ('shout', 'b'), ('shout', 'c'), ('join',)]
 [('lines',), ('shout', 'd'), ('join',)] {'result': 'A!+B!+D!'}
@@ -805,7 +815,7 @@ print(took(), third.outputs)</pre>
       <pre data-lang="py">data = json.loads(record.model_dump_json())
 data["nodes"]["shout"]["inputs"]["mark"] = {"constant": "?"}
 asking = Graph.compile(data, registry)
-fourth = asking.with_inputs(third.inputs, previous=third).resume()
+fourth = Run(asking, third.inputs, previous=third).resume_sync()
 print(took(), fourth.outputs)</pre>
       <p class="out">[('shout', 'd'), ('shout', 'b'), ('shout', 'b'), ('shout', 'a'), ('join',)] {'result': 'D?+B?+B?+A?'}</p>
       <p class="muted">Editing a node's code is shown <a href="#edits">across an edit</a> below, and a node that is never reused under <a href="#policy"><code>Policy</code></a>.</p>
@@ -872,19 +882,19 @@ print(took(), fourth.outputs)</pre>
     <div class="stack">
       <pre data-lang="py">r = NodeRegistry()
 
-@r.node("names", title="Names", description="Names.")
+@r.node("names")
 def names(text: str) -> Series[str]:
     return text.split(",")
 
-@r.node("approve", title="Approve", description="Asks.", asks=True)
+@r.node("approve", asks=True)
 def approve(name: str) -> bool:
     raise Ask(f"Approve {name}?")
 
 g = Graph.compile(make_graph(names, approve), r)
-asked = g.run({"text": "bo,bo"})
-asked = asked.with_answers({w.id: v for w, v in zip(asked.waiting, (True, False))}).resume()
+asked = g.run_sync({"text": "bo,bo"})
+asked = asked.answer({w.id: v for w, v in zip(asked.waiting, (True, False))}).resume_sync()
 print(asked.results["approve"]["result"])
-moved = asked.again({"text": "eva,bo,bo"})
+moved = asked.again_sync({"text": "eva,bo,bo"})
 print(moved.results["approve"]["result"], [w.id for w in moved.waiting])</pre>
       <p class="out">[True, False]
 [None, True, False] ['approve@0~9976b740']</p>
@@ -906,7 +916,7 @@ print(moved.results["approve"]["result"], [w.id for w in moved.waiting])</pre>
       <p class="muted">Give <code>join</code> the <a href="graph-record-and-compiling.html#record">constant</a> <code>sep=" "</code>. The <a href="graph-record-and-compiling.html#record">record</a> changed, so the fingerprint changed, and the old saved run won't load into the edited graph. A change to a node's <a href="graph-record-and-compiling.html#record"><code>display</code></a> is left out of the fingerprint, so a saved run still loads after one.</p>
     </div>
     <div class="stack">
-      <pre data-lang="py">run = graph.run({"text": "a\nb\nc"})
+      <pre data-lang="py">run = graph.run_sync({"text": "a\nb\nc"})
 took()   # set the first run's calls aside
 data = json.loads(record.model_dump_json())
 data["nodes"]["join"]["inputs"]["sep"] = {"constant": " "}
@@ -923,7 +933,7 @@ This saved run is of another graph, not this one (f64023e68fa7dedd). Load it int
     </div>
     <div class="stack">
       <p class="muted">Start a new run of the edited graph instead, with the old run as <code>previous</code>. Only <code>join</code> is called. <code>lines</code> and <code>shout</code> get the same arguments under the same code.</p>
-      <pre data-lang="py">again = edited.with_inputs({"text": "a\nb\nc"}, previous=run).resume()
+      <pre data-lang="py">again = Run(edited, {"text": "a\nb\nc"}, previous=run).resume_sync()
 print(took(), again.outputs)</pre>
       <p class="out">[('join',)] {'result': 'A! B! C!'}</p>
     </div>
@@ -944,7 +954,7 @@ print(took(), again.outputs)</pre>
 print(graph.fingerprint == g2.fingerprint)
 back = Run.from_json(run.to_json(), g2)
 print(back.status, back.results["shout"]["result"])
-again = back.again({"text": "a\nb\nc"})
+again = back.again_sync({"text": "a\nb\nc"})
 print(took(), again.outputs)</pre>
       <p class="out">True
 complete ['A!', 'B!', 'C!']
@@ -956,7 +966,7 @@ complete ['A!', 'B!', 'C!']
       <ul class="plain muted">
         <li>It keeps the calls that were made: their results, and a <a href="asking-a-person.html#questions">question</a> still waiting. A skipped call, or one not made because an input got <code>None</code>, has nothing to reuse.</li>
         <li>It also carries on what the previous run could have reused and didn't, for each node that isn't complete. When a node is complete, its unused reusable outcomes are dropped.</li>
-        <li><code>run.with_inputs(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>graph.with_inputs(previous=run)</code> and <code>run.again()</code> take <code>forget=</code> too, and <code>"round/notes"</code> names a node inside a subgraph. A node downstream that then gets the same arguments is reused.</li>
+        <li><code>run.again_sync(forget=["node"])</code> is a run of the same inputs without that node's reusable outcomes, so that node is called again. <code>Run(graph, run.inputs, previous=run)</code> takes <code>forget=</code> too, and <code>"round/notes"</code> names a node inside a subgraph. A node downstream that then gets the same arguments is reused.</li>
       </ul>
     </div>
   </div>
@@ -971,38 +981,38 @@ complete ['A!', 'B!', 'C!']
       <p class="eyebrow">What a node says about itself</p>
       <h2 id="policy-h">Two settings on <code>Policy</code> <span class="lvl pub">Public</span></h2>
       <p class="muted"><code>reuse_when_inputs_match=False</code> is for a node that reads the outside world, not only its inputs, like a file read by its path or today's exchange rate. A run made from a previous one calls it for every item, once the <a href="nodes-and-types.html#context">policy</a> is in the graph the new run is made from. <code>Run.from_json</code> checks the policy too. It drops what a saved run could still reuse for a node whose policy says <code>False</code> now.</p>
-      <p class="muted"><code>costs_nothing=True</code> is for a cheap node that touches nothing outside the run. <a href="running-and-streaming.html#start"><code>run.resume(only_costs_nothing=True)</code></a> calls only such nodes, so a host can see how many calls the costly nodes will make before any of them runs.</p>
+      <p class="muted"><code>costs_nothing=True</code> is for a cheap node that touches nothing outside the run. <a href="running-and-streaming.html#start"><code>graph.estimate_sync(inputs)</code></a> calls only such nodes, so a host can see how many calls the costly nodes will make before any of them runs.</p>
     </div>
     <div class="stack right-tall">
       <pre data-lang="py">calls = []
 registry = NodeRegistry()
 
-@registry.node("files", title="Files", description="The names of the files.",
-               policy=Policy(costs_nothing=True))
+@registry.node("files", policy=Policy(costs_nothing=True))
 def files(names: str) -> Series[str]:
+    """The names of the files."""
     calls.append("files")
     return names.split(",")
 
-@registry.node("rate", title="Rate", description="Today's rate for a file.",
-               policy=Policy(reuse_when_inputs_match=False))
+@registry.node("rate", policy=Policy(reuse_when_inputs_match=False))
 def rate(name: str) -> str:
+    """Today's rate for a file."""
     calls.append(f"rate {name}")
     return name + " rated"
 
 graph = Graph.compile(make_graph(files, rate), registry)
-first = graph.with_inputs({"names": "a.pdf,b.pdf"}).resume(only_costs_nothing=True)
-print(calls, first.status, first.progress.nodes["rate"].total)
+first = Run(graph, {"names": "a.pdf,b.pdf"})
+print(first.estimate_sync().nodes["rate"].total, calls)
 calls.clear()
-done = first.resume()
+done = first.resume_sync()
 print(calls, done.status)
 calls.clear()
-again = done.again()
+again = done.again_sync()
 print(calls)</pre>
     </div>
     <div class="stack">
-      <p class="muted">The first resume calls only <code>files</code>, and the run already knows <code>rate</code> will have two calls. <code>again()</code> with nothing changed still calls <code>rate</code> for both files.</p>
-      <p class="out">['files'] ready 2
-['rate a.pdf', 'rate b.pdf'] complete
+      <p class="muted">The estimate calls only <code>files</code>, and says that <code>rate</code> will have two calls. <code>resume()</code> makes every call. <code>again()</code> with nothing changed still calls <code>rate</code> for both files.</p>
+      <p class="out">2 ['files']
+['files', 'rate a.pdf', 'rate b.pdf'] complete
 ['rate a.pdf', 'rate b.pdf']</p>
       <p class="muted">A node that takes the <a href="nodes-and-types.html#context">run's context</a> can't set <code>costs_nothing</code>. Declaring it is a <a href="nodes-and-types.html#faults"><code>NodeDeclarationError</code></a>, <code>costs_nothing_takes_context</code>.</p>
     </div>

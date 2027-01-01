@@ -522,7 +522,7 @@ body { margin: 0; }
   <p class="eyebrow">Conductor &middot; the core, <code>syv-conductor</code> &middot; page 2 of 11</p>
   <h1>A node and <em>its types</em></h1>
   <div class="prose">
-    <p class="lede">A node is a plain Python function under <code>@node</code>. Conductor reads the function's typed signature once, when the decorator runs, and turns its parameters into inputs and its return type into outputs.</p>
+    <p class="lede">A node is a Python function, a <code>def</code> or an <code>async def</code>, under <code>@node</code>. Conductor reads the function's typed signature once, when the decorator runs, and turns its parameters into inputs and its return type into outputs.</p>
   </div>
   <nav class="crumbs" aria-label="Related pages">
     <a href="overview.html">&larr; The overview</a>
@@ -568,7 +568,7 @@ from typing import Annotated, Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from conductor import (
-    SKIPPED, Choice, Context, Deprecation, Graph, GraphRecord, NodeDeclarationError, NodeRegistry, Param, Policy,
+    SKIPPED, Choice, Context, Graph, GraphRecord, NodeDeclarationError, NodeRegistry, Param, Policy,
     Series, Upgrade, host_type, make_graph, node,
 )
 from conductor.widgets import Dropdown, Textarea, TextInput
@@ -585,7 +585,7 @@ def repeat(
 
 print(type(repeat).__name__, repr(repeat("ab", 3)))
 described = repeat.describe()
-print([port.name for port in described.inputs], [port.name for port in described.outputs])
+print(list(described.inputs), list(described.outputs))
 registry = NodeRegistry()
 print("repeat" in registry)
 registry.add(repeat)
@@ -600,7 +600,7 @@ True</pre>
       <pre data-lang="py">repeat.title = "Shout"</pre>
 <pre class="out">dataclasses.FrozenInstanceError: cannot assign to field 'title'</pre>
       <p class="label">What <code>describe()</code> hands an editor, one <code>PortDescription</code> per input and output</p>
-<pre data-lang="py">for port in [*repeat.describe().inputs, *repeat.describe().outputs]:
+<pre data-lang="py">for port in [*described.inputs.values(), *described.outputs.values()]:
     print(port.model_dump_json(exclude_defaults=True))</pre>
 <pre class="out">{"name":"text","is_series":false,"type":"str","json_schema":{"type":"string"},"required":true}
 {"name":"times","title":"Times","is_series":false,"type":"int","json_schema":{"maximum":10,"minimum":1,"type":"integer"},"required":false,"default":2}
@@ -680,7 +680,7 @@ True</pre>
   </div>
 
   <div class="prose" style="margin-top:1.5rem">
-    <p class="muted">On a node's input or output, pydantic's <code>Field(...)</code> is refused (<code>pydantic_field_in_hint</code>). Pydantic's own metadata, like <code>annotated_types.Ge(0)</code>, still works.</p>
+    <p class="muted">Pydantic's <code>Field(title="Times", ge=0)</code> in a hint is read as the same <code>Param</code>, and so is a limit like <code>annotated_types.Ge(0)</code>. An argument an input doesn't take, such as <code>alias</code>, is refused (<code>field_argument_not_supported</code>).</p>
   </div>
 </section>
 
@@ -703,7 +703,7 @@ def split(text: str,
           ) -> list[str]:
     return text.split(separator)
 
-sep = split.describe().inputs[1]
+sep = split.describe().inputs["separator"]
 print(sep.title, sep.widget, sep.type, sep.json_schema)</pre>
       <pre class="out">Separator {'type': 'text-input'} str {'anyOf': [{'minLength': 1, 'type': 'string'}, {'type': 'null'}]}</pre>
     </div>
@@ -718,7 +718,7 @@ def size(
     literal: Literal["s", "m"] = "s",
 ) -> str: ...
 
-for port in size.describe().inputs:
+for port in size.describe().inputs.values():
     print(port.name, port.type, [(c.id, c.title) for c in port.choices],
           port.json_schema)</pre>
       <pre class="out">pick str [('s', 'Small'), ('m', 'Medium')] {'enum': ['s', 'm'], 'type': 'string'}
@@ -737,7 +737,7 @@ literal str [('s', 's'), ('m', 'm')] {'enum': ['s', 'm'], 'type': 'string'}</pre
       <p class="eyebrow">The return type</p>
       <h2 id="out-h">Four shapes of output <span class="lvl pub">Public</span></h2>
     </div>
-    <p class="muted">The return type says what the outputs are, and what the function must hand back on each call. Pick a shape. Each prints its <code>return_shape</code>, how the function returns its outputs, <code>describe()</code>'s <code>computes_outputs</code>, and its outputs as <code>describe()</code> lists them.</p>
+    <p class="muted">The return type says what the outputs are, and what the function must hand back on each call. Pick a shape. Each prints <code>describe()</code>'s <code>computes_outputs</code>, whether a hook gives the outputs, and its outputs as <code>describe()</code> has them.</p>
   </div>
   <div class="tabs" role="tablist" id="shape-tabs" aria-label="Shapes of output"></div>
   <div class="shape" id="shape" role="tabpanel" aria-labelledby="shape-tab-0" data-tab="one value">
@@ -747,9 +747,9 @@ def upper(text: str) -&gt; str:
     return text.upper()
 
 
-print(upper.return_shape, upper.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in upper.describe().outputs])</pre>
-<pre class="out">value False
+print(upper.describe().computes_outputs)
+print([(f.name, f.type, f.required) for f in upper.describe().outputs.values()])</pre>
+<pre class="out">False
 [('result', 'str', True)]</pre>
     </div>
     <div><dl class="facts"><div><dt>each call returns</dt><dd>One value of the type, as the type's own check gives it. Only a value of exactly one of Python's own classes, like a str for str, is kept as it is without a check. The check is strict, so "12" is never an int.</dd></div></dl></div>
@@ -769,14 +769,14 @@ def route(amount: int) -&gt; Routed:
     return Routed(small=amount)
 
 
-print(route.return_shape.__name__, route.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in route.describe().outputs])
+print(route.describe().computes_outputs)
+print([(f.name, f.type, f.required) for f in route.describe().outputs.values()])
 print(route(5))</pre>
-<pre class="out">Routed False
+<pre class="out">False
 [('large', 'int', False), ('small', 'int', False)]
 Routed(large=SKIPPED, small=5)</pre>
     </div>
-    <div><dl class="facts"><div><dt>each call returns</dt><dd>An instance of the dataclass, one output per field. A dataclass with @host_type is one value instead, not a dataclass of outputs. A field whose default is SKIPPED is a branch. A call gives a value to at most one branch, and the others stay SKIPPED, so route(5) gives small 5 and skips large. Two branches with a value fail the call as invalid_output. Returning SKIPPED itself skips every output.</dd></div></dl></div>
+    <div><dl class="facts"><div><dt>each call returns</dt><dd>An instance of the dataclass, one output per field. That is so only for the return type itself. A dataclass with @host_type is one value there too. A field whose default is SKIPPED is a branch. A call gives a value to at most one branch, and the others stay SKIPPED, so route(5) gives small 5 and skips large. Two branches with a value fail the call as invalid_output. Returning SKIPPED itself skips every output.</dd></div></dl></div>
   </div>
   <div class="shape" id="shape-2" role="tabpanel" aria-labelledby="shape-tab-2" hidden data-tab="hook's mapping">
     <div>
@@ -789,9 +789,9 @@ def cells(line: str, names: list[str]) -&gt; dict[str, str]:
     return dict(zip(names, line.split(",")))
 
 
-print(cells.return_shape, cells.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in cells.describe().outputs])</pre>
-<pre class="out">mapping True
+print(cells.describe().computes_outputs)
+print([(f.name, f.type, f.required) for f in cells.describe().outputs.values()])</pre>
+<pre class="out">True
 []</pre>
     </div>
     <div><dl class="facts"><div><dt>each call returns</dt><dd>A mapping by output name, with every output the hook gave and no others. The definition declares no outputs. Each compiled node gets them from its hook.</dd></div></dl></div>
@@ -803,9 +803,9 @@ def log(line: str) -&gt; None:
     return None
 
 
-print(log.return_shape, log.describe().computes_outputs)
-print([(f.name, f.type, f.required) for f in log.describe().outputs])</pre>
-<pre class="out">nothing False
+print(log.describe().computes_outputs)
+print([(f.name, f.type, f.required) for f in log.describe().outputs.values()])</pre>
+<pre class="out">False
 []</pre>
     </div>
     <div><dl class="facts"><div><dt>each call returns</dt><dd>None, or SKIPPED. Any other value fails the call as invalid_output.</dd></div></dl></div>
@@ -819,19 +819,17 @@ print([(f.name, f.type, f.required) for f in log.describe().outputs])</pre>
   <div class="types-row">
   <div class="section-head">
     <p class="eyebrow">How a type is named</p>
-    <h2 id="types-h">A class's id and title come from a table or a declaration <span class="lvl pub">Public</span></h2>
-    <p class="muted">Conductor names its own types from one fixed table. A class of the host's own is named with <code>@host_type</code>. Nothing falls back to a class's name.</p>
+    <h2 id="types-h">A class's id and title come from a table, its name or a declaration <span class="lvl pub">Public</span></h2>
+    <p class="muted">Conductor names its own types from one fixed table. A pydantic model, a dataclass or an enum of the host's own goes by its class's name, here <code>Celsius</code>. <code>@host_type</code> gives a class another id and title, and says what it <code>accepts</code>.</p>
   </div>
     <div class="types-code">
-      <pre data-lang="py">@host_type("celsius", title="Celsius")
-class Celsius(BaseModel):
-    model_config = ConfigDict(frozen=True)
+      <pre data-lang="py">class Celsius(BaseModel):
     degrees: float
 
 
 @host_type("temperature", title="Temperature", accepts=[Celsius])
 class Temperature(BaseModel):
-    model_config = ConfigDict(frozen=True, from_attributes=True)
+    model_config = ConfigDict(from_attributes=True)
     degrees: float
 
 
@@ -843,21 +841,21 @@ def report(temperature: Temperature, count: int, ratio: float) -> str: ...
 @registry.node("measure", title="Measure", description="Measures the temperature.")
 def measure(ok: bool) -> Celsius: ...
 
-for t in registry.describe().types:
+for t in registry.describe().types.values():
     print(f"{t.id:12} {t.title:14} accepted_as={t.accepted_as}")</pre>
       <pre class="out" id="accepted-as">temperature  Temperature    accepted_as=['temperature']
 int          Whole number   accepted_as=['int', 'float']
 float        Number         accepted_as=['float']
 str          Text           accepted_as=['str']
 bool         Yes or no      accepted_as=['bool']
-celsius      Celsius        accepted_as=['temperature', 'celsius']</pre>
+Celsius      Celsius        accepted_as=['temperature', 'Celsius']</pre>
     </div>
     <div class="types-matrix">
       <p class="label">Where a value of each type may go</p>
       <p class="muted" style="font-size:.9375rem">Each row is a type an output has. A tick is an input type it may be wired into, from its <code>accepted_as</code>, which the code prints. Tap a row.</p>
       <div class="matrix-wrap"><table class="matrix" id="matrix" aria-label="Which input types accept a value of each type"></table></div>
       <p class="muted" style="font-size:.9375rem"><code>Celsius</code> goes into <code>Temperature</code> only because <code>Temperature</code> lists it in <code>accepts</code>. The model still reads the value itself, here through <code>from_attributes</code>. The list is worked out from subclassing and <code>accepts</code>, so nobody keeps it by hand.</p>
-      <p class="muted" style="font-size:.9375rem">The titles of conductor's own types come from one fixed English table. A registry made with <code>registry.with_titles(types={"int": "Heltal"})</code> shows its own title for each id it names, and a type it leaves out keeps conductor's title, or its <code>@host_type</code> title.</p>
+      <p class="muted" style="font-size:.9375rem">The titles of conductor's own types come from one fixed English table. A registry made with <code>registry.reword(types={"int": "Heltal"})</code> shows its own title for each id it names, and a type it leaves out keeps its own.</p>
     </div>
   </div>
 
@@ -868,17 +866,16 @@ celsius      Celsius        accepted_as=['temperature', 'celsius']</pre>
 <section id="unnamed" aria-labelledby="unnamed-h">
   <div class="section-head prose">
     <p class="eyebrow">How a type is named</p>
-    <h2 id="unnamed-h">A class with no declaration is refused</h2>
+    <h2 id="unnamed-h">A class that is no type as it is, is refused</h2>
   </div>
   <div class="pair">
     <div>
-      <p class="label">A class with no declaration</p>
-      <pre data-lang="py">@dataclass
-class Unnamed:
-    kroner: int
+      <p class="label">A subclass of <code>str</code> with no <code>@host_type</code></p>
+      <pre data-lang="py">class InvoiceNumber(str):
+    pass
 
 
-def total(values: list[Unnamed]) -&gt; int: ...
+def total(values: list[InvoiceNumber]) -&gt; int: ...
 
 
 try:
@@ -888,12 +885,12 @@ except NodeDeclarationError as error:
     print(problem.type, problem.loc)
     print(problem.ctx["suggested_id"], problem.ctx["suggested_title"])</pre>
       <pre class="out">type_not_named ('total', 'values')
-unnamed Unnamed</pre>
-      <p class="muted">The message names the class and suggests a declaration from its name, kept in <code>ctx.suggested_id</code> and <code>ctx.suggested_title</code>.</p>
+InvoiceNumber Invoice number</pre>
+      <p class="muted">Conductor sees what a model, a dataclass or an enum holds, and of no other class. The message names the class and suggests a declaration from its name, kept in <code>ctx.suggested_id</code> and <code>ctx.suggested_title</code>.</p>
     </div>
     <div>
       <p class="label">What <code>@host_type</code> checks</p>
-      <p class="muted">It checks its arguments when the class statement ends, and a class it can't take raises a <code>NodeDeclarationError</code>. A dataclass or a pydantic model is declared frozen, as the two above are. Why, what else it checks, and which classes <code>registry.types</code> holds, is in the reference: <code>python -m conductor.about types</code>.</p>
+      <p class="muted">It checks its arguments when the class statement ends, and a class it can't take raises a <code>NodeDeclarationError</code>. What else it checks, and which classes <code>registry.types</code> holds, is in the reference: <code>python -m conductor.about types</code>.</p>
     </div>
   </div>
 </section>
@@ -905,8 +902,8 @@ unnamed Unnamed</pre>
   <div class="beside">
   <div class="section-head prose">
     <p class="eyebrow">Fields a graph decides</p>
-    <h2 id="hooks-h">Two hooks are called when a graph is compiled</h2>
-    <p class="muted">Some inputs and outputs can't be written in a signature, because the graph's author decides them. A node that adds up as many numbers as a constant says is one. A hook is a plain function that works them out. <code>compute_added_inputs</code> returns inputs to add, which the function takes as <code>**values</code>. <code>compute_outputs</code> returns every output, and the function then returns a mapping by name.</p>
+    <h2 id="hooks-h">Two hooks work out ports from constants</h2>
+    <p class="muted">Some inputs and outputs can't be written in a signature, because the graph's author decides them. A node that adds up as many numbers as a constant says is one. A hook is a plain function that works them out, called when a graph is compiled or written by <code>make_graph</code>. <code>compute_added_inputs</code> returns inputs to add, which the function takes as <code>**values</code>. <code>compute_outputs</code> returns every output, and the function then returns a mapping by name.</p>
   </div>
 
   <figure>
@@ -949,7 +946,7 @@ unnamed Unnamed</pre>
 
   <div class="prose hooks-more">
     <p class="muted">What each parameter of a hook gets, and what a hook returns, is in the reference: <code>python -m conductor.about hooks</code>. A hook that fails doesn't stop <a href="graph-record-and-compiling.html#compiling">compiling</a>. It becomes a <a href="problems.html">problem</a> on its node. A hook that raises any exception but a <code>NodeError</code> is <code>compute_hook_raised</code>, with only the exception's class in <code>ctx</code>, and its traceback goes to the <a href="running-and-streaming.html#failures"><code>conductor</code> logger</a>. The <a href="problems.html">problems page</a> has the other ways a hook fails.</p>
-    <p class="muted">Where an output's type should follow what arrives on an edge, a <a href="standard-nodes.html#control">type variable</a> says it without a hook: <code>def keep[T](value: T) -> T</code>.</p>
+    <p class="muted">Where an output's type should follow what arrives, a <a href="standard-nodes.html#control">type variable</a> says it without a hook: <code>def keep[T](value: T) -> T</code>.</p>
   </div>
 </section>
 
@@ -981,20 +978,18 @@ def sum_of(count: int, **values: float) -> float:
 def pick(value: Any, names: str, chosen: str) -> dict[str, Any]: ...
 
 
-print(sum_of.compute_added_inputs.value_inputs)
-print(pick.compute_outputs.value_inputs)
-print([(f.name, f.constant_only) for f in sum_of.describe().inputs])
+print([(f.name, f.constant_only) for f in sum_of.describe().inputs.values()])
+print([(f.name, f.constant_only) for f in pick.describe().inputs.values()])
 
 graph = Graph.compile(make_graph(sum_of, constants={"sum.count": 3},
     defaults={"sum.value_0": 0.0, "sum.value_1": 0.0, "sum.value_2": 0.0}), registry)
-print([i.port.name for i in graph.describe().nodes["sum"].inputs])
-print(graph.run({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
+print(list(graph.describe().nodes["sum"].inputs))
+print(graph.run_sync({"value_0": 1.0, "value_1": 2.0, "value_2": 3.5}).outputs)</pre>
     </div>
     <div>
-      <p class="label">printed &middot; the <code class="int" title="Internal">value_inputs</code> lines, the inputs whose values each hook reads <span class="lvl int">Internal</span></p>
-      <pre class="out">frozenset({'count'})
-frozenset({'names'})
-[('count', True)]
+      <p class="label">printed &middot; an input a hook reads takes only a constant</p>
+      <pre class="out">[('count', True)]
+[('value', False), ('names', True), ('chosen', False)]
 ['count', 'value_0', 'value_1', 'value_2']
 {'result': 6.5}</pre>
       <pre data-lang="py">def failing(names: str) -&gt; dict[str, type]:
@@ -1010,7 +1005,7 @@ record = GraphRecord.model_validate(
     {"nodes": {"f": {"node": "fragile", "inputs": {"names": {"constant": "a"}}}}})
 for problem in Graph.compile(record, registry).problems:
     print(problem.type, problem.loc, problem.ctx)</pre>
-<pre class="out">compute_hook_raised ('f',) {'error': 'ValueError'}</pre>
+<pre class="out">compute_hook_raised ('nodes', 'f') {'node_id': 'f', 'error': 'ValueError'}</pre>
     </div>
   </div>
 </section>
@@ -1050,7 +1045,7 @@ def lookup(ctx: Context[HasDatabase], key: str) -&gt; str: ...
 
 
 print(sign(HostContext("Ida"), "Done"))
-print([port.name for port in sign.describe().inputs])
+print(list(sign.describe().inputs))
 for problem in Graph.compile(make_graph(lookup), registry).problems:
     print(problem.type, problem.loc, problem.msg)</pre>
     </div>
@@ -1058,7 +1053,7 @@ for problem in Graph.compile(make_graph(lookup), registry).problems:
       <p class="label">printed</p>
       <pre class="out">Done, Ida
 ['text']
-context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run's context as HasDatabase, but the registry's context class, HostContext, has no database. Add what the node reads to HostContext, or change what the node asks for.</pre>
+context_does_not_fit_missing_member ('nodes', 'lookup') 'lookup' asks for the run's context as HasDatabase, but the registry's context class, HostContext, has no database. Add what the node reads to HostContext, or change what the node asks for.</pre>
     </div>
   </div>
 </section>
@@ -1079,7 +1074,7 @@ context_does_not_fit_missing_member ('lookup', 'ctx') 'lookup' asks for the run'
       <p class="muted">What each field means is in the reference: <code>python -m conductor.about versions-and-policies</code>, with retries in <code>retries-and-timeouts</code>, reuse in <code>running-again</code> and <code>costs_nothing</code> in <code>running</code>. <a href="running-and-streaming.html#policy">Running and streaming</a> and <a href="saved-runs-and-reuse.html#policy">Saved runs and reuse</a> show them at work.</p>
     </div>
     <div>
-      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on a pool of threads. Any other is called one call at a time on a single thread, retries included: the caller's own in <code>resume()</code>, and a helper thread in <code>stream()</code>.</p>
+      <p class="muted"><code>Policy</code> is a frozen pydantic dataclass read strictly, so a wrong value raises where it is written. So does a keyword it doesn't have. A node whose <code>concurrency</code> is 2 or more, or that has an <code>attempt_timeout</code>, is called on a pool of threads. Any other is called one call at a time on a single thread, retries included: the caller's own in <code>resume_sync()</code>, and a helper thread in <code>resume()</code> and <code>stream()</code>. An <code>async def</code> node is called on an event loop, as many calls at a time as a <code>def</code> with the same policy.</p>
       <pre data-lang="py">p = Policy(concurrency=4, retries=2)
 print(p.concurrency, p.retries, p.attempt_timeout)
 for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2}):
@@ -1105,7 +1100,7 @@ for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2
   <div class="section-head s3-head">
     <p class="eyebrow">Versions and <code>Upgrade</code></p>
     <h2 id="ver-h">A new version replaces the one before it <span class="lvl pub">Public</span></h2>
-    <p class="muted">A <a href="graph-record-and-compiling.html#record">graph record</a> names the version of each node it uses. A new version is a <code>@node</code> with the same id that names the one before it in <code>replaces=</code>. The registry holds the newest. The older ones are plain definitions, reached through <code>versions</code>. <a href="graph-record-and-compiling.html#upgrade"><code>registry.upgrade</code></a> moves one node of a record forward, a step at a time. The next section steps through it. A version going away says so with <code>deprecation=</code>, and a compiled graph's <code>describe()</code> gives each node the deprecation of the version its record names, so an editor can tell a saved graph's author to move on.</p>
+    <p class="muted">A <a href="graph-record-and-compiling.html#record">graph record</a> names the version of each node it uses. A new version is a <code>@node</code> with the same id that names the one before it in <code>replaces=</code>. The registry holds the newest. The older ones are plain definitions, reached through <code>versions</code>. <a href="graph-record-and-compiling.html#upgrade"><code>registry.upgrade</code></a> moves the nodes of a record forward, a step at a time. The next section steps through it. A version going away says so with <code>deprecated="Use version 2"</code>, and a compiled graph's <code>describe()</code> gives each node that text of the version its record names, so an editor can tell a saved graph's author to move on.</p>
     <p class="muted">An <code>Upgrade</code> is needed only when a version drops an input or output of the one it replaces. A dropped input needs a rename, a <code>rewrite</code> or a place in <code>dropped_inputs</code>. A dropped output needs a rename, since what has to move is the edges out of it, or a place in <code>dropped_outputs</code>, which removes them. Without one, the declaration raises <code>upgrade_missing</code>. <code>version=</code> is one past the version replaced, or 1, unless the node gives its own number, which must be above the one it replaces.</p>
   </div>
     <div class="s3-code">
@@ -1113,7 +1108,7 @@ for bad in ({"retries": "2"}, {"concurrency": 0}, {"retries": True}, {"retry": 2
 
 
 @node("greet", title="Greet", description="Greets a person by name.",
-      deprecation=Deprecation(header="A newer greet takes first and last name."))
+      deprecated="A newer greet takes first and last name.")
 def greet_v1(name: str) -> str:
     return f"Hello {name}"
 
@@ -1134,8 +1129,8 @@ def greet(first: str, last: str) -> str:
 print(list(greet.versions), greet.versions[1] is greet_v1, "greet" in registry, len(registry))
 saved = make_graph(greet_v1, constants={"greet.name": "Ida Berg"})
 graph = Graph.compile(saved, registry)
-print(graph.run().outputs)
-print(graph.describe().nodes["greet"].deprecation.header)</pre>
+print(graph.run_sync().outputs)
+print(graph.describe().nodes["greet"].deprecated)</pre>
     </div>
     <div class="s3-out">
       <pre class="out">[3, 2, 1] True True 1
@@ -1172,9 +1167,9 @@ print(step.model_dump(mode="json")["nodes"]["greet"])</pre>
         <div class="ver-step" data-short="newest" data-v="3" style="display:grid;gap:.6rem" hidden>
           <h3>Version 3's Upgrade rewrites the values</h3>
           <p class="muted">The rewrite gets the node's constants as one dict and returns them for the newer version. It pops person, since every key it returns is written.</p>
-          <pre data-lang="py">moved = registry.upgrade(saved, "greet")
+          <pre data-lang="py">moved = registry.upgrade(saved)
 print(moved.model_dump(mode="json")["nodes"]["greet"])
-print(Graph.compile(moved, registry).run().outputs)</pre>
+print(Graph.compile(moved, registry).run_sync().outputs)</pre>
 <pre class="out">{'node': 'greet', 'version': 3, 'inputs': {'first': {'constant': 'Ida'}, 'last': {'constant': 'Berg'}}}
 {'result': 'Hello Ida Berg'}</pre>
         </div>
@@ -1214,21 +1209,23 @@ print(Graph.compile(moved, registry).run().outputs)</pre>
       <p class="eyebrow">Declaration faults</p>
       <h2 id="faults-h">A mistake in a node fails where it is written <span class="lvl pub">Public</span></h2>
     </div>
-    <p class="muted"><code>@node</code>, <a href="subgraphs.html#open"><code>subgraph</code></a>, <code>@host_type</code>, <code>Param</code> and <code>NodeRegistry</code> raise <code>NodeDeclarationError</code>, which is a <code>TypeError</code>. <a href="problems.html#catalogues"><code>DECLARATION_PROBLEMS</code></a> holds every kind, each with a code of its own, on the <a href="problems.html">problems page</a> (<code>python -m conductor.about problems</code>). Here are some of them, each run here: the code, then the message.</p>
+    <p class="muted"><code>@node</code>, <a href="subgraphs.html#open"><code>subgraph</code></a>, <code>@host_type</code>, <code>Param</code> and <code>NodeRegistry</code> raise <code>NodeDeclarationError</code>, which is a <code>TypeError</code>. <a href="problems.html#catalogues"><code>DECLARATION_PROBLEMS</code></a> holds every kind, each with a type of its own, on the <a href="problems.html">problems page</a> (<code>python -m conductor.about problems</code>). Here are some of them, each run here: the code, then the message.</p>
   </div>
   <div class="gallery">
     <div class="faults" id="fault-list" role="group" aria-label="Faults"></div>
     <div class="fault-views">
-    <div class="fault-view" id="fault-view" aria-live="polite" data-label="an async def">
+    <div class="fault-view" id="fault-view" aria-live="polite" data-label="an async generator">
       <pre data-lang="py">try:
-    @node("fetch", title="Fetch", description="Fetches a page.")
-    async def fetch(url: str) -&gt; str: ...
+    @node("words", title="Words", description="Splits a text into its words.")
+    async def words(text: str) -&gt; Series[str]:
+        for word in text.split():
+            yield word
 except NodeDeclarationError as error:
     print(error.problems[0].type)
     print(error)</pre>
       <p class="label">raised at import</p>
-      <pre class="out">async_run
-fetch (version 1): a node is a plain def, not an async def. For slow calls, Policy(concurrency=) runs several at once on threads.</pre>
+      <pre class="out">async_generator
+words (version 1): a node returns its outputs, and an async generator yields them. Collect the items in a list and return it.</pre>
     </div>
     <div class="fault-view" id="fault-view-1" hidden data-label="an input with no hint">
       <pre data-lang="py">try:
@@ -1274,16 +1271,16 @@ except NodeDeclarationError as error:
       <pre class="out">param_limit_not_supported
 short (version 1).text: pydantic has no rule for ge on str. Remove it from the hint, or check the value in the node instead.</pre>
     </div>
-    <div class="fault-view" id="fault-view-5" hidden data-label="pydantic's Field in a hint">
+    <div class="fault-view" id="fault-view-5" hidden data-label="an alias in a Field">
       <pre data-lang="py">try:
     @node("stretch", title="Stretch", description="Repeats a text.")
-    def stretch(text: str, times: Annotated[int, Field(ge=0)] = 1) -&gt; str: ...
+    def stretch(text: str, times: Annotated[int, Field(alias="n", ge=0)] = 1) -&gt; str: ...
 except NodeDeclarationError as error:
     print(error.problems[0].type)
     print(error)</pre>
       <p class="label">raised at import</p>
-      <pre class="out">pydantic_field_in_hint
-stretch (version 1).times: the hint uses pydantic's Field(...). An input or output takes its title, description and limits from Param, so write Annotated[int, Param(ge=0)] where you had Annotated[int, Field(ge=0)].</pre>
+      <pre class="out">field_argument_not_supported
+stretch (version 1).times: the hint's Field is given alias, which an input or output doesn't take. Take it off. An input or output is named by its parameter or field, a default is written after the type, as in n: Annotated[int, Field(gt=0)] = 3, and an example goes in the description.</pre>
     </div>
     <div class="fault-view" id="fault-view-6" hidden data-label="a widget beside the type">
       <pre data-lang="py">try:
@@ -1363,17 +1360,16 @@ except NodeDeclarationError as error:
       <pre class="out">type_variable_only_in_return
 make (version 1).result: the type variable T is on no input, so no edge can say what it is. Put it on an input, or use compute_outputs.</pre>
     </div>
-    <div class="fault-view" id="fault-view-13" hidden data-label="a model that isn't frozen">
+    <div class="fault-view" id="fault-view-13" hidden data-label="a Field as the default">
       <pre data-lang="py">try:
-    @host_type("reading", title="Reading")
-    class Reading(BaseModel):
-        value: float
+    @node("cut", title="Cut", description="Shortens a text.")
+    def cut(text: str, words: int = Field(gt=0)) -&gt; str: ...
 except NodeDeclarationError as error:
-    print(error.problems[0].ctx["errors"][0]["type"])
+    print(error.problems[0].type)
     print(error)</pre>
       <p class="label">raised at import</p>
-      <pre class="out">type_not_frozen
-@host_type can't take its arguments: cls: Reading isn't frozen; declare it with @dataclass(frozen=True), or with model_config = ConfigDict(frozen=True) on a pydantic model, and make a changed value with dataclasses.replace or model_copy(update=...). Fix each argument as its fault says.</pre>
+      <pre class="out">default_not_a_value
+cut (version 1).words: the default is Field(...), which says what values there may be and is no value. Write it in the hint, and a default after it, as in n: Annotated[int, Field(gt=0)] = 3.</pre>
     </div>
     <div class="fault-view" id="fault-view-14" hidden data-label="a dot in the id">
       <pre data-lang="py">try:
@@ -1401,7 +1397,7 @@ except NodeDeclarationError as error:
   <div class="section-head s3-head">
     <p class="eyebrow">The registry</p>
     <h2 id="reg-h">A registry holds the nodes a host offers <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>@registry.node</code> takes the same arguments as <code>@node</code> and also adds the node. <code>add</code> takes definitions made elsewhere, and <code>add_subregistry</code> copies another registry's nodes in.</p>
+    <p class="muted"><code>@registry.node</code> takes the same arguments as <code>@node</code> and also adds the node. <code>add</code> takes definitions made elsewhere, and <code>add_subregistry</code> copies another registry's nodes in. A registry is a mapping from id to node.</p>
     <p class="muted">A node that comes in gets the registry's defaults, and the registry holds a copy, so <code>lower</code> keeps its own empty tags. <code>add</code> raises on an id that is already there, and a misspelt id raises too. Every method is in the reference: <code>python -m conductor.about conductor</code>.</p>
   </div>
     <div class="s3-code">
@@ -1417,8 +1413,8 @@ def lower(value: str) -&gt; str: ...
 host = NodeRegistry(tags=["core"])
 host.add_subregistry(text)
 host.add(lower)
-for d in host:
-    print(d.id, repr(d.category), d.tags, dict(d.extra))
+for id, d in host.items():
+    print(id, repr(d.category), d.tags, dict(d.extra))
 print(lower.tags, upper.tags)
 
 def shout(value: str) -&gt; str: ...
@@ -1433,7 +1429,7 @@ except KeyError as error:
     print("KeyError", error)
 
 free = host.filter(lambda d: d.extra.get("tier") == "free")
-print([d.id for d in free], len(host))</pre>
+print(list(free), len(host))</pre>
     </div>
     <div class="s3-out">
       <pre class="out">upper 'Text' ('core', 'acme', 'case') {'tier': 'free', 'icon': 'A'}
@@ -1461,7 +1457,7 @@ KeyError "'uper' is not registered here; the ids are upper, lower"
       <p>Only the node's developer meets a fault in a declaration, so it fails when the module loads, with a message written for them. A fault in a graph is met by whoever drew it, so it is reported on its node and <a href="graph-record-and-compiling.html#compiling">compiling</a> goes on.</p>
     </article>
     <article class="choice">
-      <h3>Hooks run when a graph is compiled.</h3>
+      <h3>Hooks run before a run, never during one.</h3>
       <p>A hook reads constants and the types edges bring, so every node's ports are known before a run, and <a href="graph-record-and-compiling.html#compiling"><code>graph.describe()</code></a> shows them.</p>
       <p class="cost"><b>Cost:</b> a node's ports can't follow a value that arrives at run time. A type that follows an edge needs no run-time value, since a <a href="standard-nodes.html#control">type variable</a> or a hook parameter annotated <code>type</code> can say it.</p>
     </article>
@@ -1543,7 +1539,7 @@ KeyError "'uper' is not registered here; the ids are upper, lower"
   const PARTS = [
     { id: "deco", text: '@node("repeat", title="Repeat", description="Repeats a text.")',
       name: "@node(id, title=, description=)",
-      job: "The id is what a [graph record](graph-record-and-compiling.html#record) names the node by. It can't be empty or contain . / @ or ~, since those are used to write sources and [waiting ids](asking-a-person.html#ids). The title and description are what a person reads in a palette, and both are required. The function's docstring is for developers and is never shown. @node registers nothing. It returns a frozen FunctionDefinition." },
+      job: "The id is what a [graph record](graph-record-and-compiling.html#record) names the node by. It can't be empty or contain . / @ or ~, since those are used to write sources and [waiting ids](asking-a-person.html#ids). The title and description are what a person reads in a palette. Left out, the title is the id written out, and the description is the first paragraph of the function's docstring, whose Args describe the inputs. With any description in the code, here or on an input, none is read from the docstring. @node registers nothing. It returns a frozen FunctionDefinition." },
     { id: "text", text: "text: str", indent: "    ", tail: ",",
       name: "an input with no default",
       job: "A parameter is an input, by its name. Its hint is its type. With no default, an edge, a constant or a [graph input](graph-record-and-compiling.html#record) must give it a value, so its description says required. A parameter with no hint fails here, with input_without_type." },
@@ -1635,7 +1631,7 @@ KeyError "'uper' is not registered here; the ids are upper, lower"
     });
   }
   matrix.querySelectorAll("tbody tr").forEach((tr) => tr.querySelector("button").addEventListener("click", () => pickRow(tr.dataset.src)));
-  pickRow("celsius");
+  pickRow("Celsius");
 
   /* ======================= UPGRADE STEPPER ======================= */
   /* each step is a pane in the page, with its sample and printed output */

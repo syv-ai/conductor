@@ -1,8 +1,8 @@
 """``@node`` and ``subgraph()``, the two ways to make a node.
 
-``@node`` turns a plain function into a node. Its typed signature is the node's interface::
+``@node`` turns a function, a ``def`` or an ``async def``, into a node. Its typed signature is the node's interface::
 
-    @node("upper", title="Uppercase", description="Makes every letter a capital letter.")
+    @node("upper", description="Makes every letter a capital letter.")
     def upper(text: str) -> str:
         return text.upper()
 
@@ -10,8 +10,8 @@ The result is a frozen ``FunctionDefinition``. It registers nothing, and it can 
 is a unit test. A host offers the node by adding it to a ``NodeRegistry``.
 
 The parameters are the node's inputs. The return type gives its outputs. ``-> str`` is one output, ``result``. A
-dataclass gives one output per field, unless it is declared with ``@host_type``: then it is a type like
-``str``, and one output. ``Series[X]`` gives a list the graph can loop over, and ``Table[R]`` one whole table.
+dataclass gives one output per field, unless it is declared with ``@host_type``: then it is one value, and one
+output. ``Series[X]`` gives a list the graph can loop over, and ``Table[R]`` one whole table.
 
 ``@node`` checks the declaration when the module is imported. A parameter with no type, a default its type
 refuses, or a ``raise Ask(...)`` in its body without ``asks=True`` raises ``NodeDeclarationError`` right there.
@@ -44,25 +44,29 @@ from conductor._internal.port import (
     ReturnShape,
 )
 from conductor._internal.problem import NodeDeclarationError, declaration_problems, run_problems
-from conductor._internal.record import GraphRecord, RecordValidator
+from conductor._internal.record import GivenRecord, RecordValidator
 from conductor._internal.types import Param, Type, field_hints, fit, is_declared
+from conductor._internal.utils import written_out
 
+from .docstring import read_docstring
 from .hook import Hook
-from .policy import Deprecation, Policy
+from .policy import Policy
 from .source import read_code
 from .type import (
     FunctionDefinition,
+    HookName,
     NodeDefinition,
     NodeFunction,
     SubgraphDefinition,
     Upgrade,
     gone_inputs,
     gone_outputs,
+    hooks_of,
     input_names,
     output_names,
     version_number,
 )
-from .validator import DeclarationValidator
+from .validator import DECLARATION_ARGUMENTS, DeclarationValidator
 
 
 class NodeDecorator(Protocol):
@@ -75,15 +79,15 @@ def node(
     id: str,
     /,
     *,
-    title: str,
-    description: str,
+    title: str | None = None,
+    description: str | None = None,
     version: int | None = None,
     category: str = "",
     tags: list[str] | tuple[str, ...] = (),
     extra: Mapping[str, JsonValue] = MappingProxyType({}),
     docs: str | None = None,
     policy: Policy = Policy(),
-    deprecation: Deprecation | None = None,
+    deprecated: str | None = None,
     compute_added_inputs: Callable[..., Mapping[str, object]] | None = None,
     compute_outputs: Callable[..., Mapping[str, object]] | None = None,
     replaces: NodeDefinition | None = None,
@@ -94,7 +98,7 @@ def node(
 
     ::
 
-        @node("upper", title="Uppercase", description="Makes every letter a capital letter.")
+        @node("upper", description="Makes every letter a capital letter.")
         def upper(text: str) -> str:
             return text.upper()
 
@@ -103,20 +107,23 @@ def node(
 
     Args:
         id: The node's id. A graph record names the node by it.
-        title: The node's name, as a person reads it in a palette.
-        description: What the node does, for a person. The function's docstring is for developers and is never
-            shown.
+        title: The node's name, as a person reads it in a palette. By default it is the id written out:
+            ``"split-lines"`` is "Split lines".
+        description: What the node does, for a person. By default it is the first paragraph of the function's
+            docstring, and ``Args:`` there describes the inputs. A node that writes any description in its code, this
+            one or an input's ``Param(description=)``, takes none from its docstring.
         version: The version number. By default it is one more than the version ``replaces`` names, or 1.
         category: A group to show the node under in a palette.
         tags: Words to find the node by in a palette.
         extra: The host's own JSON about the node. Conductor keeps it and never looks at it.
         docs: Longer help text.
         policy: How the engine calls the node: how many calls at once, retries and a time limit.
-        deprecation: A notice that this version is going away.
+        deprecated: What to use instead of this version, such as ``"Use version 2"``, as text an editor shows. It
+            says that the version is going away.
         compute_added_inputs: A hook that adds inputs, which the function takes as ``**kwargs``. It runs when a
-            graph is compiled.
-        compute_outputs: A hook that gives every output, when a graph is compiled. The function then returns its
-            outputs as a mapping by name.
+            graph is compiled, or written by ``make_graph``.
+        compute_outputs: A hook that gives every output. It runs when ``compute_added_inputs`` does. The function
+            then returns its outputs as a mapping by name.
         replaces: The older version this one replaces, a ``@node`` with the same id.
         upgrade: How a graph that uses the older version moves to this one.
         asks: Whether the function may raise ``Ask`` to ask a person. Without it, a ``raise Ask(...)`` in the
@@ -128,7 +135,7 @@ def node(
 
     Raises:
         NodeDeclarationError: Right away, ``invalid_declaration_argument`` if an argument isn't of the type the
-            signature says, such as ``tags="text"``, or one of the codes for arguments that don't fit together. When
+            signature says, such as ``tags="text"``, or one of the types for arguments that don't fit together. When
             the decorator is applied, if the function can't make a node.
     """
     shared = _shared_fields(
@@ -143,7 +150,7 @@ def node(
             "extra": extra,
             "docs": docs,
             "policy": policy,
-            "deprecation": deprecation,
+            "deprecated": deprecated,
             "compute_added_inputs": compute_added_inputs,
             "compute_outputs": compute_outputs,
             "replaces": replaces,
@@ -154,8 +161,9 @@ def node(
 
     def make[**P, R](target: NodeFunction[P, R], /) -> FunctionDefinition[P, R]:
         try:
-            if inspect.iscoroutinefunction(target) or inspect.isasyncgenfunction(target):
-                raise NodeDeclarationError(declaration_problems.async_run())
+            DeclarationValidator("@node", DECLARATION_ARGUMENTS)({"function": target})
+            if inspect.isasyncgenfunction(target):
+                raise NodeDeclarationError(declaration_problems.async_generator())
             inputs, context, outputs, return_shape = _read_signature(
                 target, compute_outputs is not None
             )
@@ -175,47 +183,32 @@ def node(
                 )
             if compute_added_inputs is None and takes_kwargs:
                 raise NodeDeclarationError(declaration_problems.var_keyword_without_hook())
-            added_inputs_hook = None
-            if compute_added_inputs is not None:
-                added_inputs_hook = Hook.read(
-                    compute_added_inputs, "compute_added_inputs", inputs, context, adds_inputs=True
-                )
-            outputs_hook = None
-            if compute_outputs is not None:
-                outputs_hook = Hook.read(
-                    compute_outputs,
-                    "compute_outputs",
-                    inputs,
-                    context,
-                    adds_inputs=added_inputs_hook is not None,
-                )
-            # An input a hook reads takes only a constant, since the hook reads it when the graph is compiled.
-            read_by_a_hook = {
-                name
-                for hook in (added_inputs_hook, outputs_hook)
-                if hook is not None
-                for name in hook.value_inputs
+            given_hooks: dict[HookName, Callable[..., Mapping[str, object]] | None] = {
+                "compute_added_inputs": compute_added_inputs,
+                "compute_outputs": compute_outputs,
             }
+            adds_inputs = compute_added_inputs is not None
+            hooks = {
+                name: Hook.read(hook, name, inputs, context, adds_inputs=adds_inputs)
+                for name, hook in given_hooks.items()
+                if hook is not None
+            }
+            # An input a hook reads takes only a constant, since the hook reads it when the graph is compiled.
+            read_by_a_hook = {name for hook in hooks.values() for name in hook.value_inputs}
             for name in read_by_a_hook:
-                port = inputs[name]
-                inputs[name] = Port(
-                    name,
-                    annotated(port.hint, Param(constant_only=True)),
-                    port.default,
-                    is_output=False,
-                )
+                inputs[name] = _with_param(inputs[name], Param(constant_only=True))
+            node_description, inputs = _described(target, shared["description"], inputs)
             definition = FunctionDefinition(
                 function=target,
                 _inputs=inputs,
-                outputs=outputs,
-                return_shape=return_shape,
+                _outputs=outputs,
+                _return_shape=return_shape,
                 _code_text=code_text,
                 _context=context,
                 policy=policy,
-                compute_added_inputs=added_inputs_hook,
-                compute_outputs=outputs_hook,
+                _hooks=hooks,
                 asks=asks,
-                **shared,
+                **{**shared, "description": node_description},
             )
         # Each fault in the function is placed at the node's id, with its version.
         except NodeDeclarationError as error:
@@ -228,30 +221,32 @@ def node(
 
 def subgraph(
     id: str,
+    record: GivenRecord,
     /,
     *,
-    title: str,
-    description: str,
+    title: str | None = None,
+    description: str | None = None,
     version: int | None = None,
     category: str = "",
     tags: list[str] | tuple[str, ...] = (),
     extra: Mapping[str, JsonValue] = MappingProxyType({}),
     docs: str | None = None,
-    deprecation: Deprecation | None = None,
+    deprecated: str | None = None,
     replaces: NodeDefinition | None = None,
     upgrade: Upgrade | None = None,
-) -> Callable[[GraphRecord | str | bytes], SubgraphDefinition]:
+) -> SubgraphDefinition:
     """Turns a graph record into a node with the id ``id``, so other graphs can use the whole graph as one step.
 
     ::
 
-        enrich = subgraph("enrich", title="Enrich", description="Looks up and adds the company's details.")(record)
+        enrich = subgraph("enrich", record, description="Adds the company's details.")
 
-    The record can be a ``GraphRecord`` or its JSON text, as for ``Graph.compile``. Text of the wrong shape raises
-    ``InvalidCallError`` with ``invalid_record`` problems. The node keeps its own copy of the record, so a later
-    change to the caller's ``GraphRecord`` doesn't reach it.
+    The record can be a ``GraphRecord``, its JSON text or that JSON as a dict, as for ``Graph.compile``. One of the
+    wrong shape raises ``InvalidCallError`` with one problem per fault. The node keeps its own copy of the record, so a later change
+    to the caller's ``GraphRecord`` doesn't reach it.
 
-    The arguments mean the same as on ``@node``. There is no ``policy`` and there are no hooks, since the nodes
+    The arguments mean the same as on ``@node``. A record has no docstring, so with no ``description`` it has none.
+    There is no ``policy`` and there are no hooks, since the nodes
     inside the subgraph are called by their own policies. Like ``@node``, it registers nothing:
     ``registry.add(enrich)`` offers it, and ``registry.subgraph`` takes the same arguments and also adds it.
 
@@ -271,18 +266,15 @@ def subgraph(
             "tags": tags,
             "extra": extra,
             "docs": docs,
-            "deprecation": deprecation,
+            "deprecated": deprecated,
             "replaces": replaces,
             "upgrade": upgrade,
         },
     )
 
-    def make(record: GraphRecord | str | bytes, /) -> SubgraphDefinition:
-        definition = SubgraphDefinition(graph=RecordValidator()(record), **shared)
-        _raise_if_upgrade_does_not_fit(definition)
-        return definition
-
-    return make
+    definition = SubgraphDefinition(graph=RecordValidator()(record), **shared)
+    _raise_if_upgrade_does_not_fit(definition)
+    return definition
 
 
 def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -304,7 +296,7 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
         NodeDeclarationError: An argument is refused, or ``replaces``, ``upgrade`` and ``version`` don't fit
             together. Its ``loc`` is the id, unless the id itself is refused.
     """
-    read = DeclarationValidator(declared_with)(arguments)
+    read = DeclarationValidator(declared_with, DECLARATION_ARGUMENTS)(arguments)
     id, replaces, upgrade = read["id"], read["replaces"], read["upgrade"]
     # the version comes first, so each fault below names it
     number = version_number(read["version"], replaces)
@@ -333,16 +325,39 @@ def _shared_fields(declared_with: str, arguments: Mapping[str, Any]) -> dict[str
     return {
         "id": id,
         "version": number,
-        "title": read["title"],
+        "title": read["title"] or written_out(id),
         "description": read["description"],
         "category": read["category"],
         "tags": tuple(read["tags"]),
         "extra": MappingProxyType(dict(read["extra"])),
         "docs": read["docs"],
-        "deprecation": read["deprecation"],
+        "deprecated": read["deprecated"],
         "replaces": replaces,
         "upgrade": upgrade or Upgrade(),
     }
+
+
+def _described(
+    function: Callable[..., Any], description: str | None, inputs: Mapping[str, Port]
+) -> tuple[str | None, dict[str, Port]]:
+    """Returns a node's description, and its inputs with theirs, all from the code or all from the docstring.
+
+    They are from the code when it has any of them: ``description=``, or a description in the ``Param`` of an input.
+    Its docstring is then for a developer. A name in the docstring that is no input, such as the ``Context``
+    parameter, is a developer's too.
+    """
+    if description is not None or any(port.param.description for port in inputs.values()):
+        return description, dict(inputs)
+    summary, of_names = read_docstring(function)
+    return summary, {
+        name: _with_param(port, Param(description=of_names[name])) if name in of_names else port
+        for name, port in inputs.items()
+    }
+
+
+def _with_param(port: Port, param: Param) -> Port:
+    """Returns the input ``port`` with ``param`` on top of its hint's own."""
+    return Port(port.name, annotated(port.hint, param), port.default, is_output=False)
 
 
 def _read_signature(
@@ -367,9 +382,7 @@ def _read_signature(
     """
     # a hint written as text is built here, and from Python 3.14 every hint is
     forget_built_hints()
-    parameters = (
-        inspect.signature(function).parameters
-    )  # done first, so something that isn't a function gets Python's own "is not a callable object"
+    parameters = inspect.signature(function).parameters
     hints = typing.get_type_hints(function, include_extras=True)
     inputs: dict[str, Port] = {}
     context: ContextParameter | None = None
@@ -405,7 +418,7 @@ def _read_signature(
     if computed_outputs:
         # Asked by the rule an edge is checked by: may a mapping of outputs pass where the return type is declared?
         # It calls fit itself, since Type(Mapping) is refused: Mapping has no @host_type.
-        if not fit(returns, dict[str, Any], {}, False):
+        if not fit(returns, dict[str, Any], {}, "may"):
             raise NodeDeclarationError(
                 declaration_problems.outputs_not_a_mapping(returns=Type(returns).text)
             )
@@ -416,7 +429,7 @@ def _read_signature(
         isinstance(returned_class, type)
         and dataclasses.is_dataclass(returned_class)
         and not is_declared(returned_class)
-    ):  # a dataclass declared with @host_type is a type, so it is one value
+    ):  # a dataclass as the return type lists the outputs, and @host_type on it says it is one value
         # each field with what the signature fills in for the class's type variables, as in Pair[int]
         own = field_hints(returns)
         outputs = {
@@ -514,24 +527,24 @@ def _raise_if_upgrade_does_not_fit(newer: NodeDefinition) -> None:
         *(
             name
             for name in (*upgrade.renamed_inputs, *upgrade.dropped_inputs)
-            if older.compute_added_inputs is None and name not in input_names(older)
+            if "compute_added_inputs" not in hooks_of(older) and name not in input_names(older)
         ),
         *(
             name
             for name in (*upgrade.renamed_outputs, *upgrade.dropped_outputs)
-            if older.compute_outputs is None and name not in output_names(older)
+            if "compute_outputs" not in hooks_of(older) and name not in output_names(older)
         ),
     ]
     unknown_new = [
         *(
             name
             for name in upgrade.renamed_inputs.values()
-            if newer.compute_added_inputs is None and name not in input_names(newer)
+            if "compute_added_inputs" not in hooks_of(newer) and name not in input_names(newer)
         ),
         *(
             name
             for name in upgrade.renamed_outputs.values()
-            if newer.compute_outputs is None and name not in output_names(newer)
+            if "compute_outputs" not in hooks_of(newer) and name not in output_names(newer)
         ),
     ]
     if unknown_old or unknown_new:

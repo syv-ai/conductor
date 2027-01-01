@@ -5,7 +5,7 @@ Take the graph ``fetch -> answer`` beside ``letter -> mail``, where ``fetch`` an
 and that ``fetch``'s graph input has a value. Whatever ``mail`` lacks doesn't matter. With no ``up_to``, a run asks for
 all of it.
 
-``graph.with_inputs`` asks before there is a run, and ``run.resume`` and ``run.stream`` ask again. A run doesn't keep
+``Run(graph, inputs)`` asks as the run is made, and ``run.resume`` and ``run.stream`` ask again. A run doesn't keep
 ``up_to``, so what they ask for may be more. ``graph.inputs_up_to`` says which graph inputs that is, and asks for
 nothing. So it has an answer also when one of the nodes can't be called.
 """
@@ -75,7 +75,10 @@ class HowFar:
     @functools.cached_property
     def _graph_inputs(self) -> frozenset[str]:
         """The names of the graph inputs that ``nodes`` take, and that the records of the nodes that can't be called name."""
-        taken = frozenset(name for node in self.nodes or () for _, name in node.graph_inputs)
+        blueprint = self._graph._blueprint
+        taken = frozenset(
+            name for node in self.nodes or () for name in blueprint.graph_inputs_read_by(node)
+        )
         return taken | graph_inputs_taken(self._uncallable)
 
     def needs(self, graph_input: str) -> bool:
@@ -106,5 +109,5 @@ class HowFar:
         needed = [name for name in missing if self.needs(name)]
         if needed:
             raise InvalidCallError(
-                [call_problems.missing_input("inputs", name, name=name) for name in needed]
+                [call_problems.missing_input("inputs", name, graph_input=name) for name in needed]
             )

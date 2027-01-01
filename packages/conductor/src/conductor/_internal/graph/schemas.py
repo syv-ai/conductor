@@ -3,21 +3,24 @@
 ``graph.inputs`` describes each input on its own, with a ``json_schema`` that is a whole document. A ``$ref`` in it
 counts from that document's root, so it leads nowhere once the schema is put inside another. A host that offers a
 graph as a model's tool, or over HTTP, needs one document for all the inputs, and ``GraphSchemas`` writes it.
+
+Both are written from one type for each port, that of its whole value: a graph input's own (``Port.whole``), and for a
+graph output the one ``type_written`` gives.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from types import NoneType
 from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
+from pydantic.json_schema import JsonSchemaMode
 
-from conductor._internal.base import union_of, with_arguments, with_keys, without_aliases
+from conductor._internal.base import with_arguments, with_keys
 from conductor._internal.port import Port, PortDescription
-from conductor._internal.types import Type, takes_null
+from conductor._internal.types import Type
 
 if TYPE_CHECKING:
     from .type import Graph
@@ -28,8 +31,7 @@ class GraphSchemas:
     """One JSON schema of a graph's inputs, and one of its outputs (``graph.schemas``).
 
     Each is the schema of a JSON object with a property per port of ``graph.inputs`` or ``graph.outputs``, in the
-    same order. A property is the schema of the port's whole value, so a list's is an array of what the port's
-    ``json_schema`` describes. Its ``title``, ``description`` and ``default`` are the port's, where it has them. The
+    same order. A property says what the port's ``json_schema`` says. Its ``title``, ``description`` and ``default`` are the port's, where it has them. The
     ``$defs`` are at the root, and a class that several ports use is one definition.
 
     Each call returns a new ``dict``, which the caller may change. No node is called, and the graph may have problems:
@@ -39,7 +41,7 @@ class GraphSchemas:
     _graph: Graph[Any]
 
     def inputs_schema(self) -> dict[str, Any]:
-        """Returns the JSON schema of the object a caller gives as the graph's inputs (``graph.with_inputs``).
+        """Returns the JSON schema of the object a caller gives as the graph's inputs (``Run(graph, inputs)``).
 
         For a graph with the one input ``text: str``::
 
@@ -52,7 +54,7 @@ class GraphSchemas:
         """
         graph = self._graph
         return _object_schema(
-            graph.inputs, (_hint(graph._inputs[name].whole) for name in graph.inputs)
+            graph.inputs, [graph._inputs[name].whole for name in graph.inputs], "validation"
         )
 
     def outputs_schema(self) -> dict[str, Any]:
@@ -62,22 +64,25 @@ class GraphSchemas:
         """
         graph = self._graph
         return _object_schema(
-            graph.outputs,
-            (_written_as(graph._outputs[name], port) for name, port in graph.outputs.items()),
+            graph.outputs, [graph._output_types[name] for name in graph.outputs], "serialization"
         )
 
 
-def _object_schema(ports: Mapping[str, PortDescription], hints: Iterable[Any]) -> dict[str, Any]:
+def _object_schema(
+    ports: Mapping[str, PortDescription], types: Sequence[Type], mode: JsonSchemaMode
+) -> dict[str, Any]:
     """Returns the JSON schema of an object with a property for each of ``ports``.
 
     Args:
         ports: The ports, by name.
-        hints: The type hint of each port's whole value, in the same order.
+        types: The type of each port's whole value, in the same order.
+        mode: Whether the schema is of values someone gives, or of those a run writes (``Type.json_schema``).
     """
-    # The hints become the items of one tuple, so pydantic writes them all in one document: a class that several of
+    # The types become the items of one tuple, so pydantic writes them all in one document: a class that several of
     # them use is one definition, and two classes that share a name get longer ones. The names of the ports stay out
     # of it, since pydantic would take one like "$ref" for a keyword.
-    together = without_aliases(Type(with_arguments(tuple, tuple(hints))).json_schema)
+    hints = tuple(_hint(value_type, mode) for value_type in types)
+    together = Type(with_arguments(tuple, hints)).json_schema(mode)
     properties = {}
     for (name, port), written in zip(ports.items(), together.get("prefixItems", []), strict=True):
         texts = {"title": port.title, "description": port.description}
@@ -95,28 +100,30 @@ def _object_schema(ports: Mapping[str, PortDescription], hints: Iterable[Any]) -
     return deepcopy(schema)
 
 
-def _written_as(port: Port, described: PortDescription) -> Any:
-    """Returns the type hint of a graph output as a complete run writes it.
+def type_written(port: Port, may_be_none: Sequence[bool]) -> Type:
+    """Returns the type of a graph output's whole value, as a complete run writes it.
 
-    A node inside loops gives a list with one level per loop, and what a run left out is ``None``.
+    A node inside loops gives a list with one level per loop, and what a run left out is written as ``None``. Say
+    ``shout`` returns a ``str`` per line, and a line may be skipped. Its output is a ``list[str | None]``.
 
     Args:
         port: The output of the node behind the graph output.
-        described: The graph output's description. It says how many levels there are, and where ``None`` may be.
+        may_be_none: Whether a run may write ``None`` in place of the whole value, then of an item of the outermost
+            loop's list, and so on in to what one call of the node returns. It has one entry more than there are loops.
     """
-    levels = len(described.loops) or int(described.is_series)
-    if not levels:
-        return _hint(port.type if described.required else port.type.or_none)
-    none_inside = takes_null(described.json_schema)
-    hint = _hint(port.type.or_none if none_inside else port.type)
-    for _ in range(levels - 1):
-        hint = with_arguments(list, (hint,))
-        if none_inside:
-            hint = union_of((hint, NoneType))
-    whole = with_arguments(list, (hint,))
-    return whole if described.required else union_of((whole, NoneType))
+    written = port.type
+    if port.is_series:
+        written = Type(with_arguments(list, (_hint(written, "serialization"),)))
+    *outer, innermost = may_be_none
+    if innermost:
+        written = written.or_none
+    for none in reversed(outer):
+        written = Type(with_arguments(list, (_hint(written, "serialization"),)))
+        if none:
+            written = written.or_none
+    return written
 
 
-def _hint(value_type: Type) -> Any:
+def _hint(value_type: Type, mode: JsonSchemaMode) -> Any:
     """Returns the hint of ``value_type``, or ``Any`` for a type pydantic can't write a JSON schema for."""
-    return value_type.hint if value_type.json_schema else Any
+    return value_type.hint if value_type.json_schema(mode) else Any

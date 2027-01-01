@@ -13,16 +13,33 @@ installed pydantic, and fails naming the one that changed.
   its private ``pydantic_js_updates``.
 - ``with_described_classes`` changes what a class's own ``__get_pydantic_json_schema__`` returns, which pydantic keeps
   in a schema's private ``pydantic_js_functions``.
+- ``schema_as_read`` changes the private ``_mode`` of pydantic's JSON schema generator for one part of a type.
+- ``field_checks`` and ``checks_named_by`` read the metadata of pydantic's private ``PydanticMetadata``, such as the object a
+  ``Field`` keeps its pattern and its rarer checks in.
+- ``refused_by_pydantic`` tells the bare errors pydantic's private modules raise for a type from a host's own.
+- ``class_without_a_schema`` finds the class such an error is about, which only the frame that raised it holds.
+- ``fields_of_model`` reads a model's fields written as text with the function pydantic reads them by, from its private
+  ``_fields``, since the public ``model_rebuild`` changes the class.
 - ``pydantic_error_keys`` reads pydantic's own list of its errors from its private ``_pydantic_core``.
 """
 
 from __future__ import annotations
 
 import functools
+import traceback
 from collections.abc import Callable, Iterator, Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_origin
 
+from pydantic import BaseModel, Field, StringConstraints
 from pydantic._internal import _validators
+from pydantic._internal._config import ConfigWrapper
+from pydantic._internal._fields import PydanticMetadata, rebuild_model_fields
+from pydantic._internal._generics import get_model_typevars_map
+from pydantic._internal._model_construction import unpack_lenient_weakvaluedict
+from pydantic._internal._namespace_utils import NsResolver
+from pydantic.errors import PydanticSchemaGenerationError, PydanticUserError
+from pydantic.fields import FieldInfo
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import _pydantic_core
 
 #: The kinds of core schema whose length JSON Schema's ``minLength`` and ``maxLength`` count: a text's characters.
@@ -123,9 +140,109 @@ def with_described_classes(schema: Any, change: Callable[[Any], Any]) -> Any:
     }
 
 
+def schema_as_read(generator: GenerateJsonSchema, schema: Any) -> JsonSchemaValue:
+    """Returns the JSON schema ``generator`` writes of ``schema`` for a value that is read, in whichever mode it is.
+
+    A part of a value may be written as its type reads it, by none of the type's serializers, as a table's cell is.
+
+    Args:
+        generator: The generator writing the JSON schema of the whole type.
+        schema: The core schema of the part.
+    """
+    mode = generator._mode
+    generator._mode = "validation"
+    try:
+        return generator.generate_inner(schema)
+    finally:
+        generator._mode = mode
+
+
+def field_checks(field: FieldInfo) -> Iterator[Any]:
+    """Yields what a ``Field`` checks a value with, each check as it is written in ``Annotated`` by itself.
+
+    A ``Field(ge=0, strict=True)`` keeps ``Ge(0)`` and ``Strict()`` in its ``metadata``. It keeps a pattern together with
+    ``max_digits`` and the like, in one object of a private class, so the pattern is given as pydantic's own
+    ``StringConstraints``.
+    """
+    for check in field.metadata:
+        pattern = getattr(check, "pattern", None)
+        if pattern is None:
+            yield check
+            continue
+        yield StringConstraints(pattern=pattern)
+        others: dict[str, Any] = {k: v for k, v in vars(check).items() if k != "pattern"}
+        yield from Field(**others).metadata
+
+
+def fields_of_model(model: type[BaseModel]) -> Mapping[str, FieldInfo]:
+    """Returns the fields of ``model`` by name, each with its type, and leaves the class as it is.
+
+    A model with a field written as text, such as ``"Filter"``, is incomplete until pydantic can read the text. Pydantic
+    checks a type with such a model inside without completing it. ``model_rebuild`` would complete it, and then
+    pydantic puts the schema kept on the class into the next type it builds, where a union told apart by a field may
+    have lost that field. So the text is read here as pydantic reads it for a schema: in the model's own module, and
+    where the class was written.
+
+    Raises:
+        NameError: The text names something that isn't defined.
+    """
+    if model.__pydantic_complete__:
+        return model.model_fields
+    written_in = unpack_lenient_weakvaluedict(model.__pydantic_parent_namespace__)
+    fields, _ = rebuild_model_fields(
+        model,
+        config_wrapper=ConfigWrapper(model.model_config, check=False),
+        ns_resolver=NsResolver(parent_namespace=written_in),
+        typevars_map=get_model_typevars_map(model),
+    )
+    return fields
+
+
+def checks_named_by(metadata: object) -> dict[str, Any]:
+    """Returns the checks a piece of pydantic's own ``Annotated`` metadata sets, each by its name in ``Field``.
+
+    ``Strict()`` gives ``{"strict": True}``, ``AllowInfNan(False)`` gives ``{"allow_inf_nan": False}``, and a
+    ``StringConstraints`` those it sets. ``None`` is a check that isn't set, as ``condecimal(gt=0)`` keeps
+    ``max_digits=None``. It is empty for any other metadata, such as a validator.
+    """
+    if not isinstance(metadata, (StringConstraints, PydanticMetadata)):
+        return {}
+    return {name: value for name, value in vars(metadata).items() if value is not None}
+
+
+def refused_by_pydantic(error: Exception) -> str | None:
+    """Returns why pydantic refused to build a type, or ``None`` when ``error`` isn't its own refusal.
+
+    Pydantic raises a documented ``PydanticUserError`` for some mistakes and a bare ``TypeError`` or ``RuntimeError``
+    for others, such as a discriminator two models share a value of. It has no mark that tells such an error from one
+    a host's own ``__get_pydantic_core_schema__`` raises, so this looks at whose code raised it.
+    """
+    if isinstance(error, PydanticUserError):
+        return error.message  # its text ends with a link beside it
+    if not isinstance(error, (TypeError, RuntimeError)):
+        return None
+    *_, (frame, _) = traceback.walk_tb(error.__traceback__)
+    raised_in = str(frame.f_globals.get("__name__"))
+    return str(error) if raised_in.startswith("pydantic._internal.") else None
+
+
+def class_without_a_schema(error: PydanticSchemaGenerationError) -> type | None:
+    """Returns the class pydantic can't check, at any depth in the type it was given, such as a dataclass's field.
+
+    The error names the class only inside a sentence, so it is taken from the function that raised the error. It is
+    ``None`` when that was about something else, such as a ``5`` where a type should be.
+    """
+    *_, (frame, _) = traceback.walk_tb(error.__traceback__)
+    if frame.f_code.co_name != "_unknown_type_schema":
+        return None
+    unknown = frame.f_locals.get("obj")
+    cls = get_origin(unknown) or unknown
+    return cls if isinstance(cls, type) else None
+
+
 @functools.cache
 def pydantic_error_keys() -> Mapping[str, tuple[str, ...]]:
-    """Returns the keys of the ``ctx`` of each of pydantic's own errors, by the error's code.
+    """Returns the keys of the ``ctx`` of each of pydantic's own errors, by the error's type.
 
     ``greater_than_equal`` has ``ge``, and ``missing`` has none.
     """

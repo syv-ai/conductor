@@ -30,23 +30,26 @@ from conductor import Graph, NodeRegistry, Run, Series, make_graph
 registry = NodeRegistry()
 
 
-@registry.node("lines", title="Lines", description="The lines of a text.")
+@registry.node("lines")
 def lines(text: str) -> Series[str]:
+    """The lines of a text."""
     return text.splitlines()
 
 
-@registry.node("shout", title="Shout", description="Puts a line in capitals and adds a mark.")
+@registry.node("shout")
 def shout(line: str, mark: str = "!") -> str:
+    """Puts a line in capitals and adds a mark."""
     return line.upper() + mark
 
 
-@registry.node("join", title="Join", description="Joins every text it is given.")
+@registry.node("join")
 def join(texts: Series[str]) -> str:
+    """Joins every text it is given."""
     return "+".join(texts)
 
 
 graph = Graph.compile(make_graph(lines, shout, join), registry)
-run = graph.run({"text": "a\nb\nc"})
+run = graph.run_sync({"text": "a\nb\nc"})
 print(run.results["shout"]["result"])  # ['A!', 'B!', 'C!']
 print(run.outputs)                     # {'result': 'A!+B!+C!'}
 ```
@@ -54,6 +57,14 @@ print(run.outputs)                     # {'result': 'A!+B!+C!'}
 A node is a function, and its type hints are its interface. The registry is the set of nodes your graphs may use.
 
 `make_graph` wires the nodes into a chain, each one feeding the next. The graph takes `text`, because nothing else gives `lines` a value. It returns `result`, the output of the last node.
+
+`mark` has a default, so the graph doesn't ask for it. To let the caller give it, name it as an input of the graph:
+
+```python
+flexible = Graph.compile(make_graph(lines, shout, join, inputs={"mark": "shout.mark"}), registry)
+print(flexible.run_sync({"text": "a\nb"}).outputs)               # {'result': 'A!+B!'}
+print(flexible.run_sync({"text": "a\nb", "mark": "?"}).outputs)  # {'result': 'A?+B?'}
+```
 
 ## One or many
 
@@ -84,21 +95,24 @@ class Invoice(TypedDict):
     amount: int
 
 
-@registry.node("read", title="Read", description="Reads invoices from a CSV text.")
+@registry.node("read")
 def read(csv: str) -> Series[Invoice]:
+    """Reads invoices from a CSV text."""
     found = [line.split(",") for line in csv.splitlines()[1:]]
     return [Invoice(name=name, amount=int(amount)) for name, amount in found]
 
 
-@registry.node("approve", title="Approve", description="Approves an invoice, or asks a person to.", asks=True)
+@registry.node("approve", asks=True)
 def approve(name: str, amount: int) -> bool:
+    """Approves an invoice, or asks a person to."""
     if amount < 1000:
         return True
     raise Ask(f"Approve {name}, {amount} kr.?")
 
 
-@registry.node("summary", title="Summary", description="Tells how many invoices were approved.")
+@registry.node("summary")
 def summary(approved: Series[bool]) -> str:
+    """Tells how many invoices were approved."""
     return f"{sum(approved)} of {len(approved)} approved"
 
 
@@ -130,7 +144,7 @@ record = """{
 graph = Graph.compile(record, registry)
 print(list(graph.inputs))  # ['csv']
 print({name: output.type for name, output in graph.outputs.items()})  # {'summary': 'str'}
-print(graph.describe().nodes["approve"].per_item_of)  # read.result
+print(graph.describe().nodes["approve"].loops_over)  # read.result
 ```
 
 `graph.outputs` describes what a complete run gives: an output that may be `None`, because a node on the way to it may be left out, says so in its `json_schema` and its `default`. An output that may be skipped isn't `required`. One that joins every branch of a node is, though a call that gives none of them a value skips it.
@@ -171,18 +185,18 @@ unfinished = Graph.compile("""{
 print(unfinished.is_runnable)  # False
 for problem in unfinished.problems:
     print(problem.loc, problem.type)
-# ('mail',) unknown_node
-# ('approve', 'amount') input_has_no_value
+# ('nodes', 'mail') unknown_node
+# ('nodes', 'approve', 'inputs', 'amount') input_has_no_value
 ```
 
-The nodes that are ready can still run: `unfinished.run({"csv": "..."}, up_to=["read"])` calls `read` alone. The rest runs once its problems are fixed. `unfinished.inputs_up_to(["read"])` gives the inputs to ask for first, as `graph.inputs` does for the whole graph.
+The nodes that are ready can still run: `unfinished.run_sync({"csv": "..."}, up_to=["read"])` calls `read` alone. The rest runs once its problems are fixed. `unfinished.inputs_up_to(["read"])` gives the inputs to ask for first, as `graph.inputs` does for the whole graph.
 
-Each problem also has a `msg`, which says what is wrong and how to fix it, in English, for whoever builds the graph. For the people who use your app, or in another language, give your own sentences by code. Conductor's stand for the rest:
+Each problem also has a `msg`, which says what is wrong and how to fix it, in English, for whoever builds the graph. For the people who use your app, or in another language, give your own sentences by the problem's type. Conductor's stand for the rest:
 
 ```python
 from conductor import PROBLEMS
 
-danish = PROBLEMS.with_sentences({"input_has_no_value": "Feltet '{input}' er tomt."})
+danish = PROBLEMS.reword({"input_has_no_value": "Feltet '{input}' er tomt."})
 for problem in unfinished.problems:
     print(danish.words(problem))
 # The registry has no node 'send-mail'. Add it to the registry, or use one that registry.describe() lists.
@@ -200,7 +214,7 @@ Compiling only raises `InvalidCallError` when the JSON isn't a graph record at a
 
 ```python
 csv = "name,amount\nIda,100\nBo,5000\n"
-run = graph.run({"csv": csv})
+run = graph.run_sync({"csv": csv})
 
 print(run.status)  # waiting
 for waiting in run.waiting:
@@ -222,17 +236,19 @@ Days later, in another process, compile the same record, load the run and answer
 
 ```python
 run = Run.from_json(saved, Graph.compile(record, registry))
-run = run.with_answers(run.waiting[0], True).resume()  # keep the run it returns
+run = run.answer(run.waiting[0], True).resume_sync()  # keep the run it returns
 
 print(run.status)   # complete
 print(run.outputs)  # {'summary': '2 of 2 approved'}
 ```
 
-A run never changes in place. `with_answers` and `resume` each return a new run, so keep what they return, as `run = ...` does here. A bare `run.with_answers(...)` leaves `run` waiting.
+A run never changes in place. `answer` and `resume_sync` each return a new run, so keep what they return, as `run = ...` does here. A bare `run.answer(...)` leaves `run` waiting.
 
-The answer is checked before anything runs. A wrong one raises `InvalidCallError`, and the run stays as it was. `resume()` carries on from where the run stopped, and no node is called twice for the same invoice.
+The answer is checked before anything runs. A wrong one raises `InvalidCallError`, and the run stays as it was. `resume_sync()` carries on from where the run stopped, and no node is called twice for the same invoice.
 
-To stop without an answer, `run.with_decline(waiting, reason=...)` ends the run for good: it is `declined`, nothing more is called, and what ran stays in its results, such as Ida's approval. To ask again, start a new run with `run.again()`. To turn one invoice down and let the run go on, answer it `False` (`python -m conductor.about asking-a-person`).
+`run.outputs` is there once the run is complete. Before that, or when a node failed, reading it raises `RunError`, which says why. That one is no `ValidationError`, as `InvalidCallError` is: nothing the caller gave was wrong.
+
+To stop without an answer, `run = run.decline(waiting, reason=...)` ends the run for good: it is `declined`, nothing more is called, and what ran stays in its results, such as Ida's approval. To ask again, start a new run with `run.again_sync()`. To turn one invoice down and let the run go on, answer it `False` (`python -m conductor.about asking-a-person`).
 
 ## Run it again with a change
 
@@ -240,22 +256,58 @@ Bo's invoice was for 5500, not 5000. Run again with the corrected CSV:
 
 ```python
 edited = csv.replace("Bo,5000", "Bo,5500")
-run = run.again({"csv": edited})
+run = run.again_sync({"csv": edited})
 
 for waiting in run.waiting:
     print(waiting.prompt)
 # Approve Bo, 5500 kr.?
 ```
 
-A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function and the definitions of your package it uses, such as a prompt template or a helper, read from their source: reword the prompt and the node is called again. Something else it depends on, such as a library or a file it opens, isn't part of it, so after changing one, call the node again with `run.again(forget=["approve"])` (`python -m conductor.about running-again`).
+A call that gets the same arguments as last time isn't made again. Ida's invoice didn't change, so her result is reused, and only Bo is asked again. Adding an invoice works the same way: only the new one is asked. The code that counts is the node's own function and the definitions of your package it uses, such as a prompt template or a helper, read from their source: reword the prompt and the node is called again. Something else it depends on, such as a library or a file it opens, isn't part of it, so after changing one, call the node again with `run.again_sync(forget=["approve"])` (`python -m conductor.about running-again`).
 
 ```python
-run = run.with_answers(run.waiting[0], True).again({"csv": edited + "Eva,7000\n"})
+run = run.answer(run.waiting[0], True).again_sync({"csv": edited + "Eva,7000\n"})
 
 for waiting in run.waiting:
     print(waiting.prompt)
 # Approve Eva, 7000 kr.?
 ```
+
+## In a web app
+
+A caller may send a wrong input. `RefusalRoute` makes that a 422 which says what is wrong and where, where FastAPI's own route would give a 500. It comes with `uv add "syv-conductor-providers[fastapi]"`:
+
+```python
+from typing import Annotated
+
+from conductor_providers.fastapi import RefusalRoute
+from fastapi import APIRouter, Body, FastAPI
+
+routes = APIRouter(route_class=RefusalRoute)
+
+
+@routes.post("/approvals")
+async def start_approvals(inputs: Annotated[dict[str, object], Body(embed=True)]) -> list[str]:
+    run = await graph.run(inputs)  # keep run.to_json(), to go on once someone answers
+    return [waiting.prompt for waiting in run.waiting]
+
+
+app = FastAPI()
+app.include_router(routes)
+```
+
+A number where the graph takes a text, `{"inputs": {"csv": 5}}`, is answered like this:
+
+```json
+{"detail": [{
+  "type": "invalid_input",
+  "loc": ["body", "inputs", "csv"],
+  "msg": "The value given for 'csv' isn't valid: Input should be a valid string. Give a value of the input's type.",
+  "ctx": {"graph_input": "csv", "reason": "Input should be a valid string", "errors": [{"type": "string_type", "loc": [], "msg": "Input should be a valid string"}]}
+}]}
+```
+
+The same package has routes that keep runs in a database, and start, follow and answer them: [Serving runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md).
 
 ## Where to go next
 
@@ -266,6 +318,7 @@ for waiting in run.waiting:
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
 - [Illustrated pages](https://github.com/syv-ai/conductor/blob/main/docs/explainers.md): how each part of the engine works, with diagrams and examples you can step through.
 - `python -m conductor.about`: the full reference, shipped in the package. `python -m conductor.about problems` lists every kind of problem, with an example and the fix.
+- [Upgrading from 4.x to 5.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-5.0.md): what to change in stored graphs and in code, with a function that rewrites a record.
 - [Upgrading from 3.0 to 4.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-4.0.md): what to change and check in a host that runs 3.0.
 - [Upgrading from 2.x to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md): what to finish, change and check in a host that runs 2.12.
 - [`CHANGELOG.md`](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md): what changed between releases.

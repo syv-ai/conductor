@@ -50,6 +50,7 @@ _SECTIONS = {
     "Compiling a graph": "compile",
     "Refused calls": "call",
     "Why a run stopped": "run",
+    "Reading a run": "read",
     "Declaring a node": "declare",
     "": "check",
 }
@@ -89,20 +90,20 @@ def _catalogue() -> list[dict[str, Any]]:
     """
     examples = _load("tests/test_core/doc_examples.py")
     summaries = {
-        code: body.split("\n\n")[0].replace("\n", " ")
-        for code, body in re.findall(
+        kind_type: body.split("\n\n")[0].replace("\n", " ")
+        for kind_type, body in re.findall(
             r"^### `(\w+)`\n\n(.*?)(?=^#{2,3} |\Z)", problems_page(), re.S | re.M
         )
     }
     kinds = []
     with _in_an_empty_directory():
         for kind in [*PROBLEMS, *DECLARATION_PROBLEMS, *REGISTRY_CHECK_PROBLEMS]:
-            ran = examples.run_problem_example(kind.code)
-            assert ran.made and all(p.type == kind.code for p in ran.made), (kind.code, ran.made)
+            ran = examples.run_problem_example(kind.type)
+            assert ran.made and all(p.type == kind.type for p in ran.made), (kind.type, ran.made)
             entry = {
                 "section": _SECTIONS[kind.section],
-                "code": kind.code,
-                "summary": summaries[kind.code],
+                "type": kind.type,
+                "summary": summaries[kind.type],
                 "sentence": kind.sentence,
                 "ctx": _ctx_keys(kind),
                 "example": ran.example.strip("\n"),
@@ -163,7 +164,7 @@ def _palette() -> list[dict[str, Any]]:
     """Every node of ``conductor_nodes``, as ``registry.describe()`` shows it, with one run of it.
 
     Each node runs alone in a graph, on its first example in ``tests/test_nodes/test_catalog.py`` (``EXAMPLES``),
-    the examples ``check_registry`` runs it on there. ``control-switch`` runs on its second, which takes ``other``.
+    the examples ``check_registry`` runs it on there. ``control-switch`` runs on its second, which takes ``else``.
     """
     examples = _catalog_examples()
     defined = {
@@ -172,10 +173,10 @@ def _palette() -> list[dict[str, Any]]:
         if isinstance(getattr(conductor_nodes, name), ModuleType)
         for attribute, value in vars(getattr(conductor_nodes, name)).items()
         if not attribute.startswith("_")
-        and getattr(value, "id", None) in {d.id for d in getattr(conductor_nodes, name).registry}
+        and getattr(value, "id", None) in getattr(conductor_nodes, name).registry
     }
     palette = []
-    for node in json.loads(conductor_nodes.registry.describe().model_dump_json())["nodes"]:
+    for node in json.loads(conductor_nodes.registry.describe().model_dump_json())["nodes"].values():
         module, function = defined[node["id"]]
         example = examples[node["id"]][1 if node["id"] == "control-switch" else 0]
         # The node alone, each input a constant. Its outputs are read once it is compiled, since a hook may decide
@@ -188,15 +189,15 @@ def _palette() -> list[dict[str, Any]]:
             {"nodes": {node["id"]: alone}, "outputs": {}}, conductor_nodes.registry
         )
         outputs = {
-            o.name: {"node": node["id"], "output": o.name}
-            for o in first.describe().nodes[node["id"]].outputs
+            name: {"node": node["id"], "output": name}
+            for name in first.describe().nodes[node["id"]].outputs
         }
         graph = Graph.compile(
             {"nodes": {node["id"]: alone}, "outputs": outputs}, conductor_nodes.registry
         )
         assert not graph.problems, (node["id"], graph.problems)
         compiled = graph.describe().nodes[node["id"]]
-        run = graph.run({})
+        run = graph.run_sync({})
         assert run.status == "complete", (node["id"], run.status, run.cause)
         palette.append(
             {
@@ -206,15 +207,17 @@ def _palette() -> list[dict[str, Any]]:
                 "category": node["category"],
                 "module": module,
                 "function": function,
-                "inputs": [_port(f) for f in node["inputs"]],
-                "outputs": [_port(f) for f in node["outputs"]],
+                "inputs": [_port(f) for f in node["inputs"].values()],
+                "outputs": [_port(f) for f in node["outputs"].values()],
                 "added_inputs": node["takes_added_inputs"],
                 "computes_outputs": node["computes_outputs"],
                 "example": example,
                 "compiled_inputs": [
-                    _port(i.port.model_dump(), full=False) for i in compiled.inputs
+                    _port(i.port.model_dump(), full=False) for i in compiled.inputs.values()
                 ],
-                "compiled_outputs": [_port(o.model_dump(), full=False) for o in compiled.outputs],
+                "compiled_outputs": [
+                    _port(o.model_dump(), full=False) for o in compiled.outputs.values()
+                ],
                 "status": run.status,
                 "results": {name: _shown(value) for name, value in run.results[node["id"]].items()},
             }
@@ -325,17 +328,10 @@ _BENCH_CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         _bench_set((*_BENCH_SHOUT, "version"), 2),
     ),
     (
-        "edge_names_missing_node",
+        "unknown_source_node",
         "Wire from a node that isn't there",
         _bench_set(
             (*_BENCH_SHOUT, "inputs", "line"), {"sources": [{"node": "liens", "output": "result"}]}
-        ),
-    ),
-    (
-        "unknown_output",
-        "Wire from an output that isn't there",
-        _bench_set(
-            (*_BENCH_SHOUT, "inputs", "line"), {"sources": [{"node": "lines", "output": "results"}]}
         ),
     ),
     ("type_mismatch", "Wire an int into a str", _bench_set(("nodes", "lines", "node"), "count")),
@@ -364,7 +360,7 @@ _BENCH_CASES: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
         ),
     ),
     (
-        "graph_output_not_found",
+        "unknown_output",
         "Declare a graph output that isn't there",
         _bench_set(("outputs", "result"), {"node": "join", "output": "joined"}),
     ),
@@ -401,15 +397,9 @@ def _breaks() -> list[dict[str, Any]]:
             graph = Graph.compile(record, registry)
         except InvalidCallError as error:
             entry["raised"] = [
-                {
-                    "type": p.type,
-                    "loc": list(p.loc),
-                    "msg": p.msg,
-                    "error": p.ctx["errors"][0]["type"],
-                }
-                for p in error.problems
+                {"type": p.type, "loc": list(p.loc), "msg": p.msg} for p in error.problems
             ]
-            assert [fault["error"] for fault in entry["raised"]] == [key], (key, entry["raised"])
+            assert [fault["type"] for fault in entry["raised"]] == [key], (key, entry["raised"])
         else:
             entry["runnable"] = not graph.problems
             entry["repr"] = repr(graph)
@@ -419,8 +409,8 @@ def _breaks() -> list[dict[str, Any]]:
             entry["nodes"] = {
                 node_id: {
                     "found": described.found,
-                    "per_item_of": described.per_item_of,
-                    "inputs": {i.port.name: i.source.mode for i in described.inputs},
+                    "loops_over": described.loops_over and str(described.loops_over),
+                    "inputs": {name: given.source.mode for name, given in described.inputs.items()},
                 }
                 for node_id, described in graph.describe().nodes.items()
             }
@@ -459,11 +449,12 @@ def _loop_states() -> dict[str, Any]:
             page["registry"],
         )
         assert not graph.problems, graph.problems
-        per_item_of = {
-            node_id: node.per_item_of for node_id, node in graph.describe().nodes.items()
+        loops_over = {
+            node_id: node.loops_over and str(node.loops_over)
+            for node_id, node in graph.describe().nodes.items()
         }
         for n in range(6):
-            run = graph.run({"text": "\n".join("abcde"[:n])})
+            run = graph.run_sync({"text": "\n".join("abcde"[:n])})
             assert run.status == "complete", run.cause
             calls = {
                 node_id: run.progress.nodes[node_id].finished
@@ -471,7 +462,7 @@ def _loop_states() -> dict[str, Any]:
             }
             assert calls["shout"] == n
             states[f"{kind}/{n}"] = {
-                "per_item_of": per_item_of,
+                "loops_over": loops_over,
                 "shout": run.results["shout"]["result"],
                 "join": run.results[last.id]["result"],
                 "calls": calls,
@@ -489,14 +480,14 @@ def _collect_states() -> dict[str, Any]:
         key = format(mask, "03b")
         without_email.clear()
         without_email.update(name for name, off in zip(every_name, key, strict=True) if off == "1")
-        run = graph.run({"text": ",".join(every_name)})
+        run = graph.run_sync({"text": ",".join(every_name)})
         assert run.status == "complete", run.cause
         assert len(run.outputs["pair"]) == key.count("0")
         states[key] = {
             "status": run.status,
             "keep": run.outputs["keep"],
             "pair": run.outputs["pair"],
-            "none_input_calls": [list(call.loc) for call in run.none_input_calls],
+            "left_out": [list(call.loc) for call in run.left_out],
         }
     return states
 
@@ -507,7 +498,7 @@ def _limit_states() -> dict[str, Any]:
     states: dict[str, Any] = {}
     for text in ("a,b|c,d|e,f", "a,b|c,d,e,f|g"):
         for max_items in range(1, 6):
-            run = graph.run({"text": text}, max_items=max_items)
+            run = graph.run_sync({"text": text}, max_items=max_items)
             cause = run.cause
             shouted = run.progress.nodes["shout"].finished
             if run.status == "stopped":

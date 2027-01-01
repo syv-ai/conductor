@@ -32,6 +32,7 @@ from conductor._internal.node import (
     ReturnValidator,
     SubgraphDefinition,
     code_text,
+    return_shape,
 )
 from conductor._internal.port import Port, PortDescription
 
@@ -89,8 +90,8 @@ class RequiredGraphInput(NamedTuple):
 
     A subgraph is compiled once, for every node that uses it, so what its graph inputs get isn't known yet. A node
     inside names the ones it needs, and each subgraph node puts what its own input needs in their place
-    (``CompiledSubgraphNode.required_by_input``). The graph inputs of a graph that is run always have a value, so no
-    node there needs one.
+    (``CompiledSubgraphNode.required_by_input``). The graph inputs of a graph that is run always have a value, so nothing
+    asks there.
 
     Attributes:
         name: The graph input.
@@ -113,8 +114,8 @@ class _CompiledNodeBase:
         loops: The loops the node is in, outermost first. Each is named by the node path and output of the list it
             loops over.
         inputs: The compiled input of each input, by name. Each one's ``port`` is the input as compiled. Inputs a
-            ``compute_added_inputs`` hook added are included, and a type variable is replaced by the type its
-            edges carry.
+            ``compute_added_inputs`` hook added are included, and a type variable is replaced by the type
+            that arrives.
         outputs: Each output, by name, as compiled: as the definition declares it, or as a ``compute_outputs``
             hook returned it.
         off: Whether the record switches the node off (``NodeRecord.off``). A run then never calls it, or any node
@@ -148,12 +149,12 @@ class _CompiledNodeBase:
             per_item=port.is_series,
         )
 
-    def described_outputs(self) -> list[PortDescription]:
-        """Returns each output as an editor shows it.
+    def described_outputs(self) -> dict[str, PortDescription]:
+        """Returns each output as an editor shows it, by name.
 
-        A waiting call shows its questions this way too, when its ``Ask`` sets no choices or default.
+        A waiting call shows its questions this way too, when its ``Ask`` sets no choices, suggestions or default.
         """
-        return [port.description for port in self.outputs.values()]
+        return {name: port.description for name, port in self.outputs.items()}
 
 
 @typing.final
@@ -191,7 +192,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
         inside its graph changes the hash too, even when the node that returns the list keeps its id. A node with
         no loops around its subgraph writes its own loops alone, so its hash is the same in every place it's used.
 
-        A run can reuse calls from an earlier run (``with_inputs(previous=run)``), but only while this hash is the
+        A run can reuse calls from an earlier run (``Run(graph, previous=run)``), but only while this hash is the
         same. So the node is called again if it's redeclared under the same id and version with other code, an
         input or output of another type, limit or choice, other branches, other loops, or ``asks`` turned on or off.
         Branches are in it because an outcome that gave two outputs a value can't be reused once they are branches.
@@ -235,7 +236,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
 
         For ``shout`` returning ``"B!"``, it gives ``{"result": "B!"}``. Built on the node's first call.
         """
-        return ReturnValidator(self.definition.return_shape, self.outputs)
+        return ReturnValidator(return_shape(self.definition), self.outputs)
 
     @functools.cached_property
     def outputs_when_skipped(self) -> dict[str, Any]:
@@ -263,7 +264,7 @@ class CompiledFunctionNode(_CompiledNodeBase):
     def ask_validator(self) -> AskValidator:
         """The validator for an ``Ask`` the node raises. Built when the node first asks.
 
-        It checks the ``Ask``'s choices and default against the node's outputs, which the answer fills. If the node
+        It checks the ``Ask``'s choices, suggestions and default against the node's outputs, which the answer fills. If the node
         doesn't say ``asks=True``, every ``Ask`` is refused with ``ask_not_declared``.
 
         It's built here, after compiling, and not at ``@node``. That's because a generic node's outputs get their
@@ -332,14 +333,14 @@ class CompiledSubgraphNode(_CompiledNodeBase):
         edge = self.inner._edge_reading(output).in_outer_graph((self.id,), self.loops)
         return replace(edge, wired_to=Source(self.id, output), type=self.outputs[output].type)
 
-    def described_outputs(self) -> list[PortDescription]:
-        """Returns each output as an editor shows it: as its subgraph's graph describes its outputs (``inner.outputs``).
+    def described_outputs(self) -> dict[str, PortDescription]:
+        """Returns each output as an editor shows it, by name: as its subgraph's graph describes its outputs (``inner.outputs``).
 
         For ``e`` above, ``shouted`` is described as ``shout``'s ``result``: the type ``str``, ``is_series`` true,
         and the ``loops`` ``["documents.result", "lines.result"]``. That's a list per document of a list per line
         of ``str``.
         """
-        return list(self.inner.outputs.values())
+        return dict(self.inner.outputs)
 
 
 #: One node of a compiled graph: a function, or a subgraph.

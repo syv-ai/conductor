@@ -509,7 +509,7 @@ body { margin: 0; }
     </div>
     <div>
       <p class="term">The answer <b>is</b> the outputs.</p>
-      <p class="muted"><code>run.with_answers</code> checks it and stores it as the call's outputs. The next <a href="running-and-streaming.html#start"><code>resume()</code></a> goes on from there. When a person says no, the host calls <code>run.with_decline</code>. That ends the run <code>declined</code>, for good. <code>run.again()</code> starts a new run that asks again.</p>
+      <p class="muted"><code>run.answer</code> checks it and stores it as the call's outputs. The next <a href="running-and-streaming.html#start"><code>resume()</code></a> goes on from there. When a person says no, the host calls <code>run.decline</code>. That ends the run <code>declined</code>, for good. <code>run.again_sync()</code> starts a new run that asks again.</p>
     </div>
   </div>
   <div class="legend" aria-label="Key">
@@ -568,7 +568,7 @@ body { margin: 0; }
           </g>
           <g class="d-extra p-back hidden-el">
             <path class="d-edge" d="M120 249 C 100 249, 100 118, 144 118" marker-end="url(#arr)"/>
-            <text class="d-arrow-label" x="22" y="190">run.with_answers</text>
+            <text class="d-arrow-label" x="22" y="190">run.answer</text>
           </g>
 
           <text class="d-title" x="14" y="290">the run</text>
@@ -590,7 +590,9 @@ body { margin: 0; }
 <script type="text/x-python">
 import json
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
 
 from conductor import SKIPPED, Ask, Choice, Graph, InvalidCallError, NodeRegistry, Param, Run, Series, make_graph, node, subgraph
 
@@ -624,12 +626,12 @@ def run_alone(definition, **inputs):
     """Runs a graph of one node, in a registry of its own."""
     own = NodeRegistry()
     own.add(definition)
-    return Graph.compile(make_graph(definition), own).run(inputs)
+    return Graph.compile(make_graph(definition), own).run_sync(inputs)
 
 
 def questions(definition, *, leave_out=(), **inputs):
     """The questions a graph of one node asks, with the fields the explorer leaves out to save room."""
-    hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", *leave_out}
+    hidden = {"title", "description", "widget", "type_variables", "loops", "constant_only", "takes_any", "fields", "one_of", *leave_out}
     asked = [
         {key: item for key, item in question.items() if key not in hidden}
         for question in run_alone(definition, **inputs).waiting[0].model_dump(mode="json")["questions"]
@@ -639,24 +641,26 @@ def questions(definition, *, leave_out=(), **inputs):
   <!-- each step's code and what it prints; the walk-through's script shows one at a time -->
   <template id="walk-0"><pre data-lang="py">registry = NodeRegistry()
 
-@registry.node("lines", title="Lines", description="Splits a text into lines.")
+@registry.node("lines")
 def lines(text: str) -&gt; Series[str]:
+    """Splits a text into lines."""
     return text.splitlines()
 
-@registry.node("approve", title="Approve",
-               description="Asks a person to approve a long line.", asks=True)
+@registry.node("approve", asks=True)
 def approve(line: str) -&gt; bool:
+    """Asks a person to approve a long line."""
     if len(line) &lt; 5:
         return True
     raise Ask(f"Approve {line!r}?")
 
-@registry.node("count", title="Count", description="Counts the approved lines.")
+@registry.node("count")
 def count(approved: Series[bool]) -&gt; str:
+    """Counts the approved lines."""
     return f"{sum(approved)} of {len(approved)} approved"
 
 graph = Graph.compile(make_graph(lines, approve, count, edges=[
     ("lines.result", "approve.line"), ("approve.result", "count.approved")]), registry)</pre></template>
-  <template id="walk-1"><pre data-lang="py">run = graph.run({"text": "ok\nthis is long\nfine"})</pre></template>
+  <template id="walk-1"><pre data-lang="py">run = graph.run_sync({"text": "ok\nthis is long\nfine"})</pre></template>
   <template id="walk-2"><pre data-lang="py">print(run.status)
 print(run.results)</pre><pre class="out">waiting
 {'lines': {'result': ['ok', 'this is long', 'fine']}, 'approve': {'result': [True, None, True]}, 'count': {'result': None}}</pre></template>
@@ -678,6 +682,9 @@ print(run.results)</pre><pre class="out">waiting
       },
       "required": true,
       "choices": null,
+      "suggestions": null,
+      "fields": null,
+      "one_of": null,
       "widget": null,
       "constant_only": false,
       "takes_any": false,
@@ -689,15 +696,15 @@ print(run.results)</pre><pre class="out">waiting
   },
   "id": "approve@1~23c82614"
 }</pre></template>
-  <template id="walk-4"><pre data-lang="py">answered = run.with_answers(run.waiting[0], True)
+  <template id="walk-4"><pre data-lang="py">answered = run.answer(run.waiting[0], True)
 print(answered.status, answered.waiting)
 print(run.status)</pre><pre class="out">ready []
 waiting</pre></template>
-  <template id="walk-5"><pre data-lang="py">done = answered.resume()
+  <template id="walk-5"><pre data-lang="py">done = answered.resume_sync()
 print(done.status, done.outputs)</pre><pre class="out">complete {'result': '3 of 3 approved'}</pre></template>
   <template id="walk-6"><pre data-lang="py">loaded = Run.from_json(run.to_json(), graph)
-print(loaded.with_answers(loaded.waiting[0].id, False).resume().outputs)
-print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out">{'result': '2 of 3 approved'}
+print(loaded.answer(loaded.waiting[0].id, False).resume_sync().outputs)
+print(run.answer("approve@1", True).resume_sync().outputs)</pre><pre class="out">{'result': '2 of 3 approved'}
 {'result': '3 of 3 approved'}</pre></template>
 </section>
 
@@ -713,11 +720,11 @@ print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out
     <p class="muted">The answer fills the node's outputs, so each output is one question. The <code>Ask</code> adds only what is known as the node runs.</p>
   </div>
   <p class="d-key-line"><span><i></i>a solid box is public</span><span><i class="int"></i>a dashed box is internal</span></p>
-  <p class="caption" id="q-caption">One internal function, <code class="int" title="Internal">as_asked</code>, builds the question. The host is shown that question, and <code class="int" title="Internal">AnswerValidator</code> checks the answer against it. The <code>Ask</code>'s choices replace the output's own. Its default is filled in, and the question is then not required. On a node of one output, the question is always required, even when its output is a <a href="nodes-and-types.html#outputs">branch</a>. A default there is only what a host fills the answer in with.</p>
+  <p class="caption" id="q-caption">One internal function, <code class="int" title="Internal">as_asked</code>, builds the question. The host is shown that question, and <code class="int" title="Internal">AnswerValidator</code> checks the answer against it. The <code>Ask</code>'s choices replace the output's own, and an <code>Ask</code> that gives choices or suggestions takes the output's suggestions away. Its default is filled in, and the question is then not required. On a node of one output, the question is always required, even when its output is a <a href="nodes-and-types.html#outputs">branch</a>. A default there is only what a host fills the answer in with.</p>
   </div>
   <div>
     <figure class="diagram" aria-describedby="q-caption">
-      <svg class="wide-dia" viewBox="0 0 760 200" role="img" aria-label="as_asked, inside conductor, builds each question from the output's own description plus the Ask's choices and default. The same question is shown to the host and is what the answer is checked against.">
+      <svg class="wide-dia" viewBox="0 0 760 200" role="img" aria-label="as_asked, inside conductor, builds each question from the output's own description plus the Ask's choices, suggestions and default. The same question is shown to the host and is what the answer is checked against.">
         <defs>
           <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--ink-3)"/></marker>
         </defs>
@@ -725,7 +732,7 @@ print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out
         <text class="d-label" x="24" y="48">the output's description</text>
         <text class="d-sub" x="24" y="68">what describe() shows for it</text>
         <g class="d-warn"><rect x="10" y="116" width="210" height="58" rx="8"/></g>
-        <text class="d-label" x="24" y="140">the Ask's choices, default</text>
+        <text class="d-label" x="24" y="140">what the Ask adds to it</text>
         <text class="d-sub" x="24" y="160">checked first, when it is raised</text>
         <path class="d-edge" d="M220 53 C 260 53, 260 99, 296 99" marker-end="url(#arr2)"/>
         <path class="d-edge" d="M220 145 C 260 145, 260 99, 296 99" marker-end="url(#arr2)"/>
@@ -761,7 +768,7 @@ print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out
       </div>
       <div class="tabs" role="tablist" id="q-tabs" aria-label="Return types"></div>
       <p class="ex-note" id="q-note"></p>
-      <p class="small">The question is printed from <code>model_dump(mode="json")</code> in the series' JSON layout (two-space indent, a short list on one line), with <code>title</code>, <code>description</code>, <code>widget</code>, <code>type_variables</code>, <code>loops</code>, <code>constant_only</code> and <code>takes_any</code> left out to save room. A node with several questions prints them as a list. <code>run_alone(node, ...)</code> runs a graph of that one node.</p>
+      <p class="small">The question is printed from <code>model_dump(mode="json")</code> in the series' JSON layout (two-space indent, a short list on one line), with <code>title</code>, <code>description</code>, <code>widget</code>, <code>type_variables</code>, <code>loops</code>, <code>constant_only</code>, <code>takes_any</code>, <code>fields</code> and <code>one_of</code> left out to save room. A node with several questions prints them as a list. <code>run_alone(node, ...)</code> runs a graph of that one node.</p>
     </div>
     <div>
       <p class="eyebrow">The node, and an answer to it</p>
@@ -773,7 +780,7 @@ print(run.with_answers("approve@1", True).resume().outputs)</pre><pre class="out
     </div>
   </div>
   <!-- each tab's node, the question it asks and an answer to it; the explorer's script shows one tab at a time -->
-  <template id="q-0"><pre data-lang="py" data-slot="code">@node("confirm", title="Confirm", description="...", asks=True)
+  <template id="q-0"><pre data-lang="py" data-slot="code">@node("confirm", asks=True)
 def confirm(ticket: str) -&gt; bool:
     raise Ask(f"Close {ticket}?")</pre><script type="text/x-python">print(dumps(questions(confirm, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
   "name": "result",
@@ -783,11 +790,13 @@ def confirm(ticket: str) -&gt; bool:
     "type": "boolean"
   },
   "required": true,
-  "choices": null
+  "choices": null,
+  "suggestions": null
 }</pre></template>
-  <template id="q-1"><pre data-lang="py" data-slot="code">@node("urgency", title="Urgency", description="...", asks=True)
+  <template id="q-1"><pre data-lang="py" data-slot="code">@node("urgency", asks=True)
 def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
-        Choice("low", "Low"), Choice("high", "High")])]:
+        Choice("low", "Low"),
+        Choice("high", "High", "Someone starts today")])]:
     raise Ask(f"How urgent is {ticket}?")</pre><script type="text/x-python">print(dumps(questions(urgency, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
   "name": "result",
   "is_series": false,
@@ -797,9 +806,21 @@ def urgency(ticket: str) -&gt; Annotated[str, Param(choices=[
     "type": "string"
   },
   "required": true,
-  "choices": [{"id": "low", "title": "Low"}, {"id": "high", "title": "High"}]
+  "choices": [
+    {
+      "id": "low",
+      "title": "Low",
+      "description": null
+    },
+    {
+      "id": "high",
+      "title": "High",
+      "description": "Someone starts today"
+    }
+  ],
+  "suggestions": null
 }</pre></template>
-  <template id="q-2"><pre data-lang="py" data-slot="code">@node("assign", title="Assign", description="...", asks=True)
+  <template id="q-2"><pre data-lang="py" data-slot="code">@node("assign", asks=True)
 def assign(ticket: str) -&gt; str:
     raise Ask(f"Who takes {ticket}?",
               choices=[Choice("ida", "Ida B."), Choice("bo", "Bo K.")],
@@ -813,16 +834,28 @@ def assign(ticket: str) -&gt; str:
   },
   "required": true,
   "default": "bo",
-  "choices": [{"id": "ida", "title": "Ida B."}, {"id": "bo", "title": "Bo K."}]
+  "choices": [
+    {
+      "id": "ida",
+      "title": "Ida B.",
+      "description": null
+    },
+    {
+      "id": "bo",
+      "title": "Bo K.",
+      "description": null
+    }
+  ],
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">assigning = run_alone(assign, ticket="T1")
-refused(lambda: assigning.with_answers("assign", None))
-refused(lambda: assigning.with_answers("assign", {}))</pre><pre class="out" data-slot="code">invalid_answer ('assign',)
+refused(lambda: assigning.answer("assign", None))
+refused(lambda: assigning.answer("assign", {}))</pre><pre class="out" data-slot="code">invalid_answer ('answers', 'assign')
   That isn't a valid answer: Input should be a valid string.
   ctx: {'waiting_id': 'assign', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}]}
-invalid_answer ('assign',)
+invalid_answer ('answers', 'assign')
   That isn't a valid answer: Input should be a valid string.
   ctx: {'waiting_id': 'assign', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}]}</pre></template>
-  <template id="q-3"><pre data-lang="py" data-slot="code">@node("people", title="People", description="...", asks=True)
+  <template id="q-3"><pre data-lang="py" data-slot="code">@node("people", asks=True)
 def people(ticket: str) -&gt; Series[str]:
     raise Ask(f"Who reviews {ticket}?", choices=[
         Choice("ida", "Ida B."), Choice("bo", "Bo K."), Choice("eva", "Eva L.")])</pre><script type="text/x-python">print(dumps(questions(people, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
@@ -830,31 +863,65 @@ def people(ticket: str) -&gt; Series[str]:
   "is_series": true,
   "type": "str",
   "json_schema": {
-    "enum": ["ida", "bo", "eva"],
-    "type": "string"
+    "items": {
+      "enum": ["ida", "bo", "eva"],
+      "type": "string"
+    },
+    "type": "array"
   },
   "required": true,
   "choices": [
     {
       "id": "ida",
-      "title": "Ida B."
+      "title": "Ida B.",
+      "description": null
     },
     {
       "id": "bo",
-      "title": "Bo K."
+      "title": "Bo K.",
+      "description": null
     },
     {
       "id": "eva",
-      "title": "Eva L."
+      "title": "Eva L.",
+      "description": null
     }
-  ]
+  ],
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">picking = run_alone(people, ticket="T1")
-print(picking.with_answers("people", ["eva", "ida"]).resume().outputs)
-refused(lambda: picking.with_answers("people", ["ida", "ida"]))</pre><pre class="out" data-slot="code">{'result': ['eva', 'ida']}
-invalid_answer ('people',)
+print(picking.answer("people", ["eva", "ida"]).resume_sync().outputs)
+refused(lambda: picking.answer("people", ["ida", "ida"]))</pre><pre class="out" data-slot="code">{'result': ['eva', 'ida']}
+invalid_answer ('answers', 'people')
   That isn't a valid answer: a choice is picked twice.
   ctx: {'waiting_id': 'people', 'reason': 'a choice is picked twice', 'errors': [{'type': 'picked_twice', 'loc': [], 'msg': 'a choice is picked twice'}]}</pre></template>
-  <template id="q-4"><pre data-lang="py" data-slot="code">@node("note", title="Note", description="...", asks=True)
+  <template id="q-4"><pre data-lang="py" data-slot="code">@node("topic", asks=True)
+def topic(ticket: str, ideas: list[str]) -&gt; str:
+    raise Ask(f"What is {ticket} about?", suggestions=ideas)</pre><script type="text/x-python">print(dumps(questions(topic, ticket="T1", ideas=["billing", "login"])))</script><pre data-lang="json" class="out" data-slot="json">{
+  "name": "result",
+  "is_series": false,
+  "type": "str",
+  "json_schema": {
+    "type": "string"
+  },
+  "required": true,
+  "choices": null,
+  "suggestions": [
+    {
+      "id": "billing",
+      "title": "billing",
+      "description": null
+    },
+    {
+      "id": "login",
+      "title": "login",
+      "description": null
+    }
+  ]
+}</pre><pre data-lang="py" data-slot="code">naming = run_alone(topic, ticket="T1", ideas=["billing", "login"])
+print(naming.answer("topic", "login").resume_sync().outputs)
+print(naming.answer("topic", "a slow page").resume_sync().outputs)</pre><pre class="out" data-slot="code">{'result': 'login'}
+{'result': 'a slow page'}</pre></template>
+  <template id="q-5"><pre data-lang="py" data-slot="code">@node("note", asks=True)
 def note(ticket: str) -&gt; str | None:
     raise Ask(f"A note on {ticket}?")</pre><script type="text/x-python">print(dumps(questions(note, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">{
   "name": "result",
@@ -865,52 +932,109 @@ def note(ticket: str) -&gt; str | None:
   },
   "required": true,
   "default": null,
-  "choices": null
+  "choices": null,
+  "suggestions": null
 }</pre><pre data-lang="py" data-slot="code">noting = run_alone(note, ticket="T1")
-print(noting.with_answers("note", None).resume().outputs)
-refused(lambda: noting.with_answers("note", {}))</pre><pre class="out" data-slot="code">{'result': None}
-invalid_answer ('note',)
+print(noting.answer("note", None).resume_sync().outputs)
+refused(lambda: noting.answer("note", {}))</pre><pre class="out" data-slot="code">{'result': None}
+invalid_answer ('answers', 'note')
   That isn't a valid answer: Input should be a valid string.
   ctx: {'waiting_id': 'note', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}]}</pre></template>
-  <template id="q-5"><pre data-lang="py" data-slot="code">@dataclass(frozen=True)
+  <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass
 class Closing:
     reason: str
     hours: float = 1.0
     comment: str | None = None
     escalate_to: str = SKIPPED
 
-@node("close", title="Close", description="...", asks=True)
+@node("close", asks=True)
 def close(ticket: str) -&gt; Closing:
     raise Ask(f"Close {ticket}", choices={"escalate_to": ["ida", "bo"]})</pre><script type="text/x-python">print(dumps(questions(close, leave_out=("is_series", "type", "json_schema"), ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">[
   {
     "name": "reason",
     "required": true,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "hours",
     "required": false,
     "default": 1.0,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "comment",
     "required": false,
     "default": null,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "escalate_to",
     "required": false,
-    "choices": [{"id": "ida", "title": "ida"}, {"id": "bo", "title": "bo"}]
+    "choices": [
+      {
+        "id": "ida",
+        "title": "ida",
+        "description": null
+      },
+      {
+        "id": "bo",
+        "title": "bo",
+        "description": null
+      }
+    ],
+    "suggestions": null
   }
 ]</pre></template>
-  <template id="q-6"><pre data-lang="py" data-slot="code">@dataclass(frozen=True)
+  <template id="q-7"><pre data-lang="py" data-slot="code">class Approve(BaseModel):
+    decision: Literal["approve"]
+
+class Reject(BaseModel):
+    decision: Literal["reject"]
+    reason: Annotated[str, Param(title="Why not?")]
+
+@node("decide", asks=True)
+def decide(ticket: str) -&gt; Annotated[
+        Approve | Reject, Field(discriminator="decision")]:
+    raise Ask(f"Approve {ticket}?")</pre><script type="text/x-python">asked = run_alone(decide, ticket="T1").waiting[0].model_dump(mode="json")["questions"][0]
+shown = ("name", "title", "required")
+print(dumps({"name": asked["name"], "one_of": [
+    {"name": one["name"], "title": one["title"], "fields": [{key: field[key] for key in shown} for field in one["fields"]]}
+    for one in asked["one_of"]]}))</script><pre data-lang="json" class="out" data-slot="json">{
+  "name": "result",
+  "one_of": [
+    {
+      "name": "Approve",
+      "title": "Approve",
+      "fields": [{"name": "decision", "title": null, "required": true}]
+    },
+    {
+      "name": "Reject",
+      "title": "Reject",
+      "fields": [
+        {
+          "name": "decision",
+          "title": null,
+          "required": true
+        },
+        {
+          "name": "reason",
+          "title": "Why not?",
+          "required": true
+        }
+      ]
+    }
+  ]
+}</pre><pre data-lang="py" data-slot="code">deciding = run_alone(decide, ticket="T1")
+print(deciding.answer("decide", {"decision": "approve"}).resume_sync().outputs)</pre><pre class="out" data-slot="code">{'result': Approve(decision='approve')}</pre></template>
+  <template id="q-8"><pre data-lang="py" data-slot="code">@dataclass
 class Route:
     keep: str = SKIPPED
     drop: str = SKIPPED
 
-@node("route", title="Route", description="...", asks=True)
+@node("route", asks=True)
 def route(ticket: str) -&gt; Route:
     raise Ask(f"Keep or drop {ticket}?")</pre><script type="text/x-python">print(dumps(questions(route, ticket="T1")))</script><pre data-lang="json" class="out" data-slot="json">[
   {
@@ -921,7 +1045,8 @@ def route(ticket: str) -&gt; Route:
       "type": "string"
     },
     "required": false,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   },
   {
     "name": "drop",
@@ -931,19 +1056,20 @@ def route(ticket: str) -&gt; Route:
       "type": "string"
     },
     "required": false,
-    "choices": null
+    "choices": null,
+    "suggestions": null
   }
 ]</pre><pre data-lang="py" data-slot="code">routing = run_alone(route, ticket="T1")
-print(routing.with_answers("route", {"keep": "yes"}).resume().outputs)
-print(routing.with_answers("route", {}).resume().outputs)
-refused(lambda: routing.with_answers("route", {"keep": "yes", "drop": "no"}))</pre><pre class="out" data-slot="code">{'keep': 'yes', 'drop': None}
+print(routing.answer("route", {"keep": "yes"}).resume_sync().outputs)
+print(routing.answer("route", {}).resume_sync().outputs)
+refused(lambda: routing.answer("route", {"keep": "yes", "drop": "no"}))</pre><pre class="out" data-slot="code">{'keep': 'yes', 'drop': None}
 {'keep': None, 'drop': None}
-invalid_answer ('route',)
+invalid_answer ('answers', 'route')
   That isn't a valid answer: 'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node.
   ctx: {'waiting_id': 'route', 'reason': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'errors': [{'type': 'several_branches_given', 'loc': [], 'msg': "'keep' and 'drop' both have a value, but they default to SKIPPED, so they are branches of one node", 'ctx': {'given': ['keep', 'drop']}}]}</pre></template>
-  <template id="q-7"><pre data-lang="py" data-slot="code">@node("ack", title="Ack", description="...", asks=True)
+  <template id="q-9"><pre data-lang="py" data-slot="code">@node("ack", asks=True)
 def ack(text: str) -&gt; None:
-    raise Ask(f"Seen {text}?")</pre><script type="text/x-python">print(dumps(questions(ack, text="x")))</script><pre data-lang="json" class="out" data-slot="json">[]</pre><pre data-lang="py" data-slot="code">print(run_alone(ack, text="x").with_answers("ack", None).resume().status)</pre><pre class="out" data-slot="code">complete</pre></template>
+    raise Ask(f"Seen {text}?")</pre><script type="text/x-python">print(dumps(questions(ack, text="x")))</script><pre data-lang="json" class="out" data-slot="json">[]</pre><pre data-lang="py" data-slot="code">print(run_alone(ack, text="x").answer("ack", None).resume_sync().status)</pre><pre class="out" data-slot="code">complete</pre></template>
 </section>
 
 <div class="staff" aria-hidden="true"></div>
@@ -955,7 +1081,7 @@ def ack(text: str) -&gt; None:
   <div class="section-head prose">
     <p class="eyebrow">Answering</p>
     <h2 id="a-h">An answer is checked before anything is stored <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>run.with_answers(waiting, value)</code> answers one call, and <code>run.with_answers({id: value, ...})</code> answers several. Each returns a new run, and nothing runs until <code>resume()</code>. A node with one question takes a plain value. A node with several takes a mapping by question name.</p>
+    <p class="muted"><code>run.answer(waiting, value)</code> answers one call, and <code>run.answer({id: value, ...})</code> answers several. Each returns a new run, and nothing runs until <code>resume()</code>. A node with one question takes a plain value. A node with several takes a mapping by question name.</p>
   </div>
       <figure>
         <div class="diagram">
@@ -991,14 +1117,14 @@ def ack(text: str) -&gt; None:
   </div>
     <div class="dense">
       <p class="eyebrow">Try an answer</p>
-      <pre data-lang="py">@dataclass(frozen=True)
+      <pre data-lang="py">@dataclass
 class Closing:
     reason: str
     hours: float = 1.0
     comment: str | None = None
     escalate_to: str = SKIPPED
 
-@node("close", title="Close", description="...", asks=True)
+@node("close", asks=True)
 def close(ticket: str) -&gt; Closing:
     raise Ask(f"Close {ticket}",
               choices={"escalate_to": ["ida", "bo"]})
@@ -1011,24 +1137,24 @@ closing = run_alone(close, ticket="T-7")</pre>
     </div>
   </div>
   <!-- each answer the checker offers, and what it prints; the checker's script shows one at a time -->
-  <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 1.0, 'comment': None, 'escalate_to': None}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
-  <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.with_answers("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 2.0, 'comment': None, 'escalate_to': 'bo'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
-  <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer_to_question ('close',)
+  <template class="answer" id="answer-0" data-answer='{"reason": "fixed"}' data-taken="yes"><pre data-lang="py">print(closing.answer("close", {"reason": "fixed"}).resume_sync().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 1.0, 'comment': None, 'escalate_to': None}</pre><p class="small">hours gets its default, comment gets None, and escalate_to is <a href="nodes-and-types.html#outputs">a branch not chosen</a>, shown as None.</p></template>
+  <template class="answer" id="answer-1" data-answer='{"reason": "fixed", "hours": 2, "escalate_to": "bo"}' data-taken="yes"><pre data-lang="py">print(closing.answer("close", {"reason": "fixed", "hours": 2, "escalate_to": "bo"}).resume_sync().outputs)</pre><pre class="out">{'reason': 'fixed', 'hours': 2.0, 'comment': None, 'escalate_to': 'bo'}</pre><p class="small">The float reads 2 as 2.0, and bo is one of the Ask's choices.</p></template>
+  <template class="answer" id="answer-2" data-answer='{"reason": "fixed", "escalate_to": "carl"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.answer("close", {"reason": "fixed", "escalate_to": "carl"}))</pre><pre class="out">invalid_answer_to_question ('answers', 'close', 'escalate_to')
   That isn't a valid answer to 'escalate_to': the value is not "ida" or "bo".
-  ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"'}]}</pre></template>
-  <template class="answer" id="answer-3" data-answer='{"reason": "fixed", "hours": "2"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"reason": "fixed", "hours": "2"}))</pre><pre class="out">invalid_answer_to_question ('close',)
+  ctx: {'waiting_id': 'close', 'question': 'escalate_to', 'reason': 'the value is not "ida" or "bo"', 'errors': [{'type': 'not_a_choice', 'loc': [], 'msg': 'the value is not "ida" or "bo"', 'ctx': {'expected': '"ida" or "bo"'}}]}</pre></template>
+  <template class="answer" id="answer-3" data-answer='{"reason": "fixed", "hours": "2"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.answer("close", {"reason": "fixed", "hours": "2"}))</pre><pre class="out">invalid_answer_to_question ('answers', 'close', 'hours')
   That isn't a valid answer to 'hours': Input should be a valid number.
   ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}</pre><p class="small">Read from its JSON form, a number in quotes is text.</p></template>
-  <template class="answer" id="answer-4" data-answer='{"hours": "two", "colour": "red"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", {"hours": "two", "colour": "red"}))</pre><pre class="out">missing_answer ('close',)
+  <template class="answer" id="answer-4" data-answer='{"hours": "two", "colour": "red"}' data-taken="no"><pre data-lang="py">refused(lambda: closing.answer("close", {"hours": "two", "colour": "red"}))</pre><pre class="out">missing_answer ('answers', 'close', 'reason')
   The question 'reason' isn't answered. Give it an answer.
   ctx: {'waiting_id': 'close', 'question': 'reason'}
-invalid_answer_to_question ('close',)
+invalid_answer_to_question ('answers', 'close', 'hours')
   That isn't a valid answer to 'hours': Input should be a valid number.
   ctx: {'waiting_id': 'close', 'question': 'hours', 'reason': 'Input should be a valid number', 'errors': [{'type': 'float_type', 'loc': [], 'msg': 'Input should be a valid number'}]}
-unknown_question ('close',)
-  The call asks no question 'colour'. Use the name of a question it asks, as run.waiting lists them, or remove 'colour' from the answer.
+unknown_question ('answers', 'close', 'colour')
+  The call asks no question 'colour'. Use the name of a question it asks, or remove 'colour' from the answer.
   ctx: {'waiting_id': 'close', 'question': 'colour'}</pre><p class="small">Every fault comes back at once, and nothing is answered.</p></template>
-  <template class="answer" id="answer-5" data-answer='"fixed"' data-taken="no"><pre data-lang="py">refused(lambda: closing.with_answers("close", "fixed"))</pre><pre class="out">invalid_answer ('close',)
+  <template class="answer" id="answer-5" data-answer='"fixed"' data-taken="no"><pre data-lang="py">refused(lambda: closing.answer("close", "fixed"))</pre><pre class="out">invalid_answer ('answers', 'close')
   That isn't a valid answer: Input should be a valid dictionary.
   ctx: {'waiting_id': 'close', 'reason': 'Input should be a valid dictionary', 'errors': [{'type': 'dict_type', 'loc': [], 'msg': 'Input should be a valid dictionary'}]}</pre><p class="small">A node of several questions is answered with a mapping by question name. This fault is about the answer as a whole, so it names no question.</p></template>
 
@@ -1046,41 +1172,41 @@ unknown_question ('close',)
       </div>
       <h3>A decline ends the run for good, and <code>again()</code> asks again</h3>
       <p class="muted">A decline is not an answer: a person said no. The run is <code>declined</code>, with <code>answer_declined</code> as its <code>cause</code>, and nothing waits any more. Every call made before keeps its <a href="running-and-streaming.html#outcomes">outcome</a>. To reject one item and let the run go on, answer it instead.</p>
-      <p class="muted"><code>run.again()</code> starts a new run that reuses what this one ran and calls the declined node again, so it asks again, under the same id. A reason that isn't text is refused, and the run is left as it was. The rules are under "Declining" in <code>python -m conductor.about asking-a-person</code>.</p>
+      <p class="muted"><code>run.again_sync()</code> starts a new run that reuses what this one ran and calls the declined node again, so it asks again, under the same id. A reason that isn't text is refused, and the run is left as it was. The rules are under "Declining" in <code>python -m conductor.about asking-a-person</code>.</p>
       <p class="small">The rules an answer and an <code>Ask</code> are held to are in <code>python -m conductor.about asking-a-person</code>, and every problem they give, with its <code>ctx</code>, is on the <a href="../problems/">problems page</a>.</p>
     </div>
     <div class="dense">
       <p class="eyebrow">Declining the walk-through's question</p>
-      <pre data-lang="py">declined = run.with_decline(run.waiting[0], reason="Too long to judge")
+      <pre data-lang="py">declined = run.decline(run.waiting[0], reason="Too long to judge")
 print(declined.status, declined.cause.type, declined.cause.loc)
 print(declined.cause.msg)
 print(declined.cause.ctx)
-print(declined.waiting, declined.resume().status)
-print([w.id for w in declined.again().waiting])</pre>
+print(declined.waiting, declined.resume_sync().status)
+print([w.id for w in declined.again_sync().waiting])</pre>
       <pre class="out">declined answer_declined ('approve', 1)
-A person declined to answer, so the run ended here. The calls made before keep their results. Call run.again() to start a new run that asks again.
+A person declined to answer, so the run ended here. The calls made before keep their results. Start a new run from it to ask again.
 {'reason': 'Too long to judge'}
 [] declined
 ['approve@1~23c82614']</pre>
-      <pre data-lang="py">refused(lambda: run.with_decline(run.waiting[0], reason=123))
+      <pre data-lang="py">refused(lambda: run.decline(run.waiting[0], reason=123))
 print(run.status)</pre>
       <pre class="out">invalid_argument ('reason',)
-  run.with_decline can't take its reason: Input should be a valid string. Give it a value run.with_decline's signature and docstring allow.
-  ctx: {'argument': 'reason', 'function': 'run.with_decline', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}], 'waiting_id': 'approve@1~23c82614'}
+  run.decline can't take its reason: Input should be a valid string. Give it a value run.decline's signature and docstring allow.
+  ctx: {'argument': 'reason', 'function': 'run.decline', 'reason': 'Input should be a valid string', 'errors': [{'type': 'string_type', 'loc': [], 'msg': 'Input should be a valid string'}], 'waiting_id': 'approve@1~23c82614'}
 waiting</pre>
     </div>
     <div class="dense">
       <div class="ex-pair">
       <h3 id="answer-group">An answer is read as its JSON text would be</h3>
       <pre data-lang="py">confirming = run_alone(confirm, ticket="T1")
-refused(lambda: confirming.with_answers("confirm", "yes"))</pre>
-      <pre class="out">invalid_answer ('confirm',)
+refused(lambda: confirming.answer("confirm", "yes"))</pre>
+      <pre class="out">invalid_answer ('answers', 'confirm')
   That isn't a valid answer: Input should be a valid boolean.
   ctx: {'waiting_id': 'confirm', 'reason': 'Input should be a valid boolean', 'errors': [{'type': 'bool_type', 'loc': [], 'msg': 'Input should be a valid boolean'}]}</pre>
       </div>
       <div class="ex-pair">
       <h3>The <code>Ask</code> is checked when it is raised</h3>
-      <pre data-lang="py">@node("who", title="Who", description="...", asks=True)
+      <pre data-lang="py">@node("who", asks=True)
 def who(ticket: str) -&gt; str:
     raise Ask(f"Who takes {ticket}?", choices=[1, 2])
 
@@ -1112,15 +1238,19 @@ The node's Ask is wrong: the choices for 'result' are wrong (Input should be a v
   </div>
   </div>
   <div>
-  <pre data-lang="py">@registry.node("docs", title="Docs", description="Splits a text into documents.")
+  <pre data-lang="py">@registry.node("docs")
 def docs(text: str) -&gt; Series[str]:
+    """Splits a text into documents."""
     return text.split("\n---\n")
 
-check = subgraph("check", title="Check", description="Asks about each long line of a document.")(
-    make_graph(lines, approve, edges=[("lines.result", "approve.line")]))
+check = subgraph(
+    "check",
+    make_graph(lines, approve, edges=[("lines.result", "approve.line")]),
+    description="Asks about each long line of a document.",
+)
 registry.add(check)
 checking = Graph.compile(make_graph(docs, check, edges=[("docs.result", "check.text")]), registry)
-print([w.id for w in checking.run({"text": "ok\nfine\n---\nyes\nthis is long"}).waiting])</pre>
+print([w.id for w in checking.run_sync({"text": "ok\nfine\n---\nyes\nthis is long"}).waiting])</pre>
   <pre class="out">['check@1/approve@1~a8e00c69']</pre>
   </div>
   </div>
@@ -1150,33 +1280,33 @@ print([w.id for w in checking.run({"text": "ok\nfine\n---\nyes\nthis is long"}).
     </div>
   </div>
   <!-- each tab's code and what it prints; the explorer's script shows one tab at a time -->
-  <template id="id-case-0"><pre data-lang="py" data-slot="code">first = graph.run({"text": "a long line\nok"})
-same = graph.run({"text": "a long line\nok"})
+  <template id="id-case-0"><pre data-lang="py" data-slot="code">first = graph.run_sync({"text": "a long line\nok"})
+same = graph.run_sync({"text": "a long line\nok"})
 print([w.id for w in first.waiting], [w.id for w in same.waiting])</pre><pre class="out" data-slot="out">['approve@0~0451ee1e'] ['approve@0~0451ee1e']</pre></template>
-  <template id="id-case-1"><pre data-lang="py" data-slot="code">moved = first.again({"text": "ok\na long line"})
+  <template id="id-case-1"><pre data-lang="py" data-slot="code">moved = first.again_sync({"text": "ok\na long line"})
 print([w.id for w in moved.waiting])
-refused(lambda: moved.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@1~0451ee1e']
-not_waiting ('approve', 0)
-  The id 'approve@0~0451ee1e' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+refused(lambda: moved.answer("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@1~0451ee1e']
+not_waiting ('answers', 'approve@0~0451ee1e')
+  No question waits under the id 'approve@0~0451ee1e'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'waiting', 'moved_to': 'approve@1~0451ee1e'}</pre></template>
-  <template id="id-case-2"><pre data-lang="py" data-slot="code">changed = first.again({"text": "another long line\nok"})
+  <template id="id-case-2"><pre data-lang="py" data-slot="code">changed = first.again_sync({"text": "another long line\nok"})
 print([w.id for w in changed.waiting])
-refused(lambda: changed.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@0~848a1d59']
-answer_stale ('approve', 0)
+refused(lambda: changed.answer("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">['approve@0~848a1d59']
+answer_stale ('answers', 'approve@0~0451ee1e')
   The call 'approve@0~0451ee1e' names now waits under 'approve@0~848a1d59', since its inputs or its node's code changed after that id was written. Use that id instead.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'current': 'approve@0~848a1d59'}</pre></template>
-  <template id="id-case-3"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@00": True, "nope": True}))</pre><pre class="out" data-slot="out">not_waiting ('approve',)
-  The id 'approve@00' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+  <template id="id-case-3"><pre data-lang="py" data-slot="code">refused(lambda: first.answer({"approve@00": True, "nope": True}))</pre><pre class="out" data-slot="out">not_waiting ('answers', 'approve@00')
+  No question waits under the id 'approve@00'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@00', 'status': 'waiting'}
-not_waiting ('nope',)
-  The id 'nope' waits on nothing. The run is waiting. run.waiting lists the questions that are waiting.
+not_waiting ('answers', 'nope')
+  No question waits under the id 'nope'. The run's status is waiting. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'nope', 'status': 'waiting'}</pre></template>
-  <template id="id-case-4"><pre data-lang="py" data-slot="code">refused(lambda: first.with_answers({"approve@0~0451ee1e": True, "approve@0": False}))</pre><pre class="out" data-slot="out">answer_given_twice ('approve', 0)
-  The call 'approve@0' names is answered twice in one run.with_answers. Give it one answer.
+  <template id="id-case-4"><pre data-lang="py" data-slot="code">refused(lambda: first.answer({"approve@0~0451ee1e": True, "approve@0": False}))</pre><pre class="out" data-slot="out">answer_given_twice ('answers', 'approve@0')
+  The call 'approve@0' names is answered twice. Give it one answer.
   ctx: {'waiting_id': 'approve@0'}</pre></template>
-  <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.with_answers("approve@0~0451ee1e", True).resume()
-refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">not_waiting ('approve', 0)
-  The id 'approve@0~0451ee1e' waits on nothing. The run is complete. run.waiting lists the questions that are waiting.
+  <template id="id-case-5"><pre data-lang="py" data-slot="code">finished = first.answer("approve@0~0451ee1e", True).resume_sync()
+refused(lambda: finished.answer("approve@0~0451ee1e", True))</pre><pre class="out" data-slot="out">not_waiting ('answers', 'approve@0~0451ee1e')
+  No question waits under the id 'approve@0~0451ee1e'. The run's status is complete. Only a question the run is waiting on can be answered.
   ctx: {'waiting_id': 'approve@0~0451ee1e', 'status': 'complete'}</pre></template>
 </section>
 
@@ -1193,9 +1323,9 @@ refused(lambda: finished.with_answers("approve@0~0451ee1e", True))</pre><pre cla
     </div>
       <h3>Running again keeps the answers</h3>
       <p class="muted">A node that may ask <a href="saved-runs-and-reuse.html#asks">reuses its earlier outcomes</a> in item order. Answer <code>False</code> about <code>"a long line"</code>, then run again with a line put in front. Nothing is asked.</p>
-      <pre data-lang="py">before = graph.run({"text": "a long line\nok"})
-before = before.with_answers(before.waiting[0], False).resume()
-after = before.again({"text": "new\na long line\nok"})
+      <pre data-lang="py">before = graph.run_sync({"text": "a long line\nok"})
+before = before.answer(before.waiting[0], False).resume_sync()
+after = before.again_sync({"text": "new\na long line\nok"})
 print(after.status, after.results["approve"], after.waiting)</pre>
       <pre class="out">complete {'result': [True, False, True]} []</pre>
     </div>
@@ -1225,9 +1355,9 @@ print(after.status, after.results["approve"], after.waiting)</pre>
       <p class="eyebrow">Load, answer, resume</p>
       <pre data-lang="py">loaded = Run.from_json(run.to_json(), graph)
 print([w.id for w in loaded.waiting])
-answered = loaded.with_answers(loaded.waiting[0].id, False)
-print(answered.resume().outputs)
-print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
+answered = loaded.answer(loaded.waiting[0].id, False)
+print(answered.resume_sync().outputs)
+print([(a.prompt, a.answer) for a in answered.asked])</pre>
       <pre class="out">['approve@1~23c82614']
 {'result': '2 of 3 approved'}
 [("Approve 'this is long'?", {'result': False})]</pre>
@@ -1254,7 +1384,7 @@ print([(a.question.prompt, a.answer) for a in answered.asked])</pre>
     <div class="rule">
       <h3>Before a run, <code>registry.describe()</code> says which nodes may ask</h3>
       <p>So does a definition's own <code>describe()</code>, and <code>graph.asks</code> for a compiled graph. A <a href="subgraphs.html#open">subgraph</a> asks when a node inside it does.</p>
-      <pre data-lang="py">print({described.id: described.asks for described in registry.describe().nodes})
+      <pre data-lang="py">print({node_id: described.asks for node_id, described in registry.describe().nodes.items()})
 print(graph.asks, checking.asks)</pre>
       <pre class="out">{'lines': False, 'approve': True, 'count': False, 'docs': False, 'check': True}
 True True</pre>
@@ -1262,7 +1392,7 @@ True True</pre>
     <div class="rule">
       <h3>During a stream, the <code>node_waiting</code> event says a call waits</h3>
       <p>A stream sends <a href="running-and-streaming.html#stream"><code>NodeWaiting</code></a> as soon as the <a href="running-and-streaming.html#outcomes">outcome</a> is written, with the <code>Waiting</code> inside.</p>
-      <pre data-lang="py">async for event in graph.with_inputs({"text": "ok\nthis is long\nfine"}).stream():
+      <pre data-lang="py">async for event in graph.stream({"text": "ok\nthis is long\nfine"}):
     print(event.type, event.waiting.id if event.type == "node_waiting" else "")</pre>
       <pre class="out">run_start
 node_start
@@ -1383,7 +1513,7 @@ print(waiting.id, waiting.loc, waiting.prompt, waiting.inputs)</pre>
       cap: "run.waiting lists one Waiting per waiting call. Its questions are one per output, each the same PortDescription describe() gives that output. inputs are the arguments the call got.",
       d: { s: "shown", doc: "1 waiting: approve@1~23c82614" } },
     { short: "answer", title: "The answer is checked, and nothing runs",
-      cap: "run.with_answers reads the answer with the question's type and choices. A bad one raises [InvalidCallError](problems.html#moments) and changes nothing. A good one returns a new run in which the call is done, with the answer as its outputs. The run you called it on still waits.",
+      cap: "run.answer reads the answer with the question's type and choices. A bad one raises [InvalidCallError](problems.html#moments) and changes nothing. A good one returns a new run in which the call is done, with the answer as its outputs. The run you called it on still waits.",
       d: { s: "answered", doc: "approve@1 answered {'result': True}, status ready" } },
     { short: "resume", title: "resume() goes on from there",
       cap: "Only what waited on the answer runs. Here that is count, once. approve isn't called again for the line it asked about.",
@@ -1467,10 +1597,14 @@ print(waiting.id, waiting.loc, waiting.prompt, waiting.inputs)</pre>
       note: "Choices only the run knows, such as who is on the team today, go on the Ask. On a node of one output the question stays required, even with a default: the default is what a host fills the answer in with, and an answer still gives a value." },
     { tab: "-> Series[str]",
       note: "A [Series](series-and-tables.html#loop) is a pick of several, and an answer picks each choice once." },
+    { tab: "Ask(suggestions=)",
+      note: "Choices limit the answer. Suggestions don't: a host draws them with a box for an answer of the person's own. The json_schema has no enum, since any text is taken. Suggestions you know when you write the node go on the return type, in Param(suggestions=)." },
     { tab: "-> str | None",
       note: "A question whose type takes None and that has no choices has the default None. With choices, from the type or the Ask, it has no default. In JSON, a default of null means None, and no default key means none at all." },
     { tab: "a dataclass",
-      note: "It asks one question per field. A field's own default is proposed. A field whose default is SKIPPED proposes nothing. Left out, it is [a branch not chosen](nodes-and-types.html#outputs). On several outputs, the Ask's choices and default go by output name. To save room, this tab also leaves out is_series, type and json_schema." },
+      note: "It asks one question per field. A field's own default is proposed. A field whose default is SKIPPED proposes nothing. Left out, it is [a branch not chosen](nodes-and-types.html#outputs). On several outputs, the Ask's choices, suggestions and default go by output name. To save room, this tab also leaves out is_series, type and json_schema." },
+    { tab: "a union of models",
+      note: "A follow-up: a reason is asked for only when the answer is no. one_of describes each model, and its fields what to ask for, each as a question is described. To save room, this tab shows only the name and title of a model, and the name, the title and required of a field." },
     { tab: "branches",
       note: "keep and drop default to SKIPPED, so they are branches. Both questions are not required and have no default. At most one of them is answered, and the other is SKIPPED. An answer that gives neither skips both." },
     { tab: "-> None",

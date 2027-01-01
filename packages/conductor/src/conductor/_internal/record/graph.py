@@ -11,9 +11,10 @@ from typing import Annotated, Any, Final, Self
 from pydantic import MISSING, Field, JsonValue, model_validator
 
 from conductor._internal.base import ConductorModel, Name, Source
-from conductor._internal.problem import conductor_error
+from conductor._internal.problem import ConstantMessage, conductor_error
 from conductor._internal.types import NotBlank
 
+from .declared_type import DeclaredColumns, DeclaredType, names_a_table
 from .node import (
     CARRIED,
     JSON_ONLY,
@@ -52,7 +53,7 @@ class _GraphPortRecord(ConductorModel):
 
 
 #: The names of a graph input's or output's labels, the fields only a person or the host reads: ``title``,
-#: ``description`` and ``display``. They never decide whether two inputs agree on one graph input.
+#: ``description`` and ``display``. None of them changes what the graph does.
 PORT_LABELS = frozenset(_GraphPortRecord.model_fields)
 
 #: The labels of a whole graph record, as ``model_dump(exclude=)`` takes them: those of its graph inputs and outputs,
@@ -71,11 +72,38 @@ class GraphInputRecord(_GraphPortRecord):
     Without one, the caller must give it, whatever the defaults of the inputs it feeds. It may also carry a
     ``title``, a ``description`` and the host's ``display``, as in ``{"default": "a", "title": "Mark"}``.
 
+    With a ``type``, the graph input is an output of that type, whatever it feeds: ``{"type": "int"}``, or
+    ``{"type": "Table", "columns": [{"name": "region", "type": "str"}]}``. Without one, its type is that of the inputs
+    it feeds. A type isn't a label: it is in the graph's ``fingerprint``.
+
     Attributes:
         default: The value the graph input has when the caller gives none.
+        type: The type a caller's value must have, by its id: one of conductor's own, such as ``int``, ``Decimal`` or
+            ``Table``, or a class of your own, by its name or by the id its ``@host_type`` gives. Or ``list[...]`` or
+            ``Series[...]`` of a type, with ``| None`` after one that may be ``None``. Compiling finds the type in the registry. ``None`` for a graph
+            input that has the type of the inputs it feeds.
+        columns: The columns of the ``Table`` that ``type`` names, in order. ``None`` for a table of any columns.
     """
 
     default: Annotated[JsonValue, CARRIED] | MISSING = MISSING
+    type: DeclaredType | None = Field(default=None, exclude_if=lambda written: written is None)
+    columns: DeclaredColumns | None = Field(
+        default=None, exclude_if=lambda columns: columns is None
+    )
+
+    @model_validator(mode="after")
+    def _columns_of_a_table(self) -> Self:
+        """Refuses columns with no table to have them.
+
+        Raises:
+            PydanticCustomError: ``columns_without_a_table``.
+        """
+        if self.columns is not None and (self.type is None or not names_a_table(self.type)):
+            raise conductor_error(
+                "columns_without_a_table",
+                ConstantMessage.COLUMNS_WITHOUT_A_TABLE,
+            )
+        return self
 
 
 class GraphOutputRecord(_GraphPortRecord):
@@ -108,7 +136,7 @@ class GraphOutputRecord(_GraphPortRecord):
         if data["field"] is not None:
             raise conductor_error(
                 "output_has_field",
-                "a graph output names a field, and a graph output can only be a whole output",
+                ConstantMessage.OUTPUT_HAS_FIELD,
             )
         return {key: value for key, value in data.items() if key != "field"}
 
@@ -143,15 +171,20 @@ class GraphRecord(ConductorModel):
 
     @property
     def inputs_offered(self) -> dict[str, GraphInputRecord]:
-        """The graph inputs a caller gives values for: each one the record declares that a node switched on takes.
+        """The graph inputs a caller gives values for: each one that declares its type or that a node switched on takes.
 
-        A graph input that only nodes switched off take isn't offered, since no call reads it. Used as a subgraph,
-        these are the subgraph node's inputs.
+        One without a type that only nodes switched off take isn't offered, since no call reads it. One with a type is
+        what a caller was told to give, whatever the nodes do with it. Used as a subgraph, these are the subgraph
+        node's inputs.
         """
         taken = graph_inputs_taken(
             node_record for node_record in self.nodes.values() if not node_record.off
         )
-        return {name: declared for name, declared in self.inputs.items() if name in taken}
+        return {
+            name: declared
+            for name, declared in self.inputs.items()
+            if declared.type is not None or name in taken
+        }
 
     @property
     def outputs_offered(self) -> dict[str, GraphOutputRecord]:

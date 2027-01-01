@@ -4,10 +4,11 @@ A host calls it from one test of its own. Each of its checks should pass for nod
 node that breaks one.
 """
 
+import functools
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Protocol, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, Protocol, TypedDict
 
 import polars as pl
 import pytest
@@ -31,7 +32,7 @@ from conductor import (
     subgraph,
 )
 from conductor.testing import REGISTRY_CHECK_PROBLEMS, check_registry
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 
 class Session:
@@ -91,7 +92,7 @@ def who(ctx: Context[Session], text: str) -> str:
     return text
 
 
-shout = subgraph("shout", title="Shout", description="For a test.")(make_graph(upper))
+shout = subgraph("shout", make_graph(upper), title="Shout", description="For a test.")
 
 GOOD_EXAMPLES: dict[Any, list[dict[str, Any]]] = {
     "upper": [{"text": "a", "times": 2}],
@@ -124,7 +125,7 @@ def test_a_node_built_from_a_graph_runs_its_example_as_any_node_does():
 def test_a_subgraph_whose_graph_does_not_compile_is_reported_with_its_graphs_problems(
     examples: dict[str, Any],
 ):
-    """The subgraph uses upper, which the registry doesn't have. One fault gives one code, whether or not the
+    """The subgraph uses upper, which the registry doesn't have. One fault gives one type, whether or not the
     subgraph has an example."""
     (problem,) = check_registry(registry_of(shout), examples=examples)
 
@@ -148,8 +149,12 @@ def _wraps(used: str, version: int = 1) -> dict[str, Any]:
 
 
 def _wrapped(subgraph_id: str, record: dict[str, Any], **options: Any) -> SubgraphDefinition:
-    return subgraph(subgraph_id, title=subgraph_id, description="For a test.", **options)(
-        GraphRecord.model_validate(record)
+    return subgraph(
+        subgraph_id,
+        GraphRecord.model_validate(record),
+        title=subgraph_id,
+        description="For a test.",
+        **options,
     )
 
 
@@ -205,7 +210,8 @@ def test_an_older_versions_example_runs_beside_the_newer_version_its_graph_uses(
 
 def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_they_are():
     """Each problem behind ``subgraph_broken`` says where it is in the subgraph's graph, in ``ctx.loc``."""
-    twice = subgraph("twice", title="Twice", description="For a test.")(
+    twice = subgraph(
+        "twice",
         GraphRecord.model_validate(
             {
                 "nodes": {
@@ -220,24 +226,27 @@ def test_two_nodes_of_a_subgraph_with_the_same_fault_are_told_apart_by_where_the
                 },
                 "outputs": {"result": {"node": "a", "output": "result"}},
             }
-        )
+        ),
+        title="Twice",
+        description="For a test.",
     )
 
     assert [
         (p.type, p.ctx["problem"], p.ctx["loc"]) for p in check_registry(registry_of(upper, twice))
     ] == [
-        ("subgraph_broken", "invalid_value", ["a", "times"]),
-        ("subgraph_broken", "invalid_value", ["b", "times"]),
+        ("subgraph_broken", "invalid_value", ["nodes", "a", "inputs", "times"]),
+        ("subgraph_broken", "invalid_value", ["nodes", "b", "inputs", "times"]),
     ]
 
 
 def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_shape():
     """``ctx.loc`` is the ``loc`` of the problem behind it, as it is, so nothing about its shape is guessed.
 
-    An edge from a missing node and an output a node lacks end in an input; a hook's name that is no name ends in
-    the name; a missing context ends in the node's ``Context`` parameter.
+    An edge from a missing node and an output a node lacks are at an input, a hook's failure is at the node, and a
+    missing context at the call's argument.
     """
-    edges = subgraph("edges", title="Edges", description="For a test.")(
+    edges = subgraph(
+        "edges",
         GraphRecord.model_validate(
             {
                 "nodes": {
@@ -252,7 +261,9 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
                 },
                 "outputs": {"result": {"node": "j", "output": "result"}},
             }
-        )
+        ),
+        title="Edges",
+        description="For a test.",
     )
     checked = check_registry(
         registry_of(upper, who, columns, edges),
@@ -260,10 +271,10 @@ def test_the_loc_behind_a_check_problem_is_the_problem_s_own_loc_whatever_its_sh
     )
 
     assert [(p.type, p.ctx["problem"], p.ctx["loc"]) for p in checked] == [
-        ("example_refused", "context_missing", ["who", "ctx"]),
-        ("example_hook_failed", "compute_hook_returned_invalid", ["columns", "a.b"]),
-        ("subgraph_broken", "edge_names_missing_node", ["j", "text"]),
-        ("subgraph_broken", "unknown_output", ["k", "text"]),
+        ("example_refused", "context_missing", ["context"]),
+        ("example_hook_failed", "compute_hook_returned_invalid", ["nodes", "columns"]),
+        ("subgraph_broken", "unknown_source_node", ["nodes", "j", "inputs", "text"]),
+        ("subgraph_broken", "unknown_output", ["nodes", "k", "inputs", "text"]),
     ]
 
 
@@ -294,12 +305,12 @@ def breaks(names: str) -> dict[str, Any]:
 
 
 def test_each_code_check_registry_returns_is_in_the_catalogue_conductor_testing_exports():
-    """``REGISTRY_CHECK_PROBLEMS`` is public, so a test can pin a developer's own handling to its codes."""
+    """``REGISTRY_CHECK_PROBLEMS`` is public, so a test can pin a developer's own handling to its types."""
     returned = {
         problem.type for problem in check_registry(registry_of(breaks), examples={"nowhere": [{}]})
     }
     assert returned == {"example_for_no_node", "hook_failed"}
-    assert returned <= REGISTRY_CHECK_PROBLEMS.codes
+    assert returned <= REGISTRY_CHECK_PROBLEMS.types
 
 
 def test_a_hook_that_fails_on_made_up_values_or_an_example_is_hook_failed():
@@ -354,6 +365,45 @@ def test_a_hook_reading_a_list_is_checked_on_a_list_of_made_up_items(names, expe
         return dict.fromkeys(names, "")
 
     columns.__annotations__["names"] = names
+    definition = node(
+        "columns", title="Columns", description="For a test.", compute_outputs=_columns
+    )(columns)
+
+    assert found(registry_of(definition)) == expected
+
+
+class _Column(TypedDict):
+    name: str
+    title: NotRequired[Annotated[str, Param(pattern=r"^\d{4}$")]]
+
+
+class _CodedColumn(TypedDict):
+    code: Annotated[str, Param(pattern=r"^\d{4}$")]
+
+
+class _NestedColumn(TypedDict):
+    name: str
+    parent: "_NestedColumn | None"
+    parts: "list[_NestedColumn]"
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        (_Column, []),
+        (_CodedColumn, [("needs_example", ("columns", 1))]),
+        (_NestedColumn, [("needs_example", ("columns", 1))]),
+    ],
+    ids=["only-the-keys-it-needs", "a-key-no-value-can-be-made-up-for", "one-that-needs-itself"],
+)
+def test_a_hook_reading_a_list_of_typed_dicts_is_checked_on_a_made_up_one(item, expected):
+    def _columns(names) -> dict[str, Any]:
+        return {names[0]["name"]: str}
+
+    def columns(names) -> dict[str, Any]:
+        return {name["name"]: "" for name in names}
+
+    columns.__annotations__["names"] = list[item]
     definition = node(
         "columns", title="Columns", description="For a test.", compute_outputs=_columns
     )(columns)
@@ -422,11 +472,15 @@ def test_an_older_subgraph_whose_input_gets_no_value_upgrades_without_an_example
     def pass_on[T](value: T) -> T:
         return value
 
-    wrapped_v1 = subgraph("wrapped", title="Wrapped v1", description="For a test.")(
-        make_graph(pass_on)
+    wrapped_v1 = subgraph(
+        "wrapped", make_graph(pass_on), title="Wrapped v1", description="For a test."
     )
-    wrapped = subgraph("wrapped", title="Wrapped", description="For a test.", replaces=wrapped_v1)(
-        make_graph(pass_on)
+    wrapped = subgraph(
+        "wrapped",
+        make_graph(pass_on),
+        title="Wrapped",
+        description="For a test.",
+        replaces=wrapped_v1,
     )
 
     assert found(registry_of(pass_on, wrapped)) == []
@@ -546,7 +600,7 @@ def test_an_upgrade_that_returns_none_is_upgrade_broken_and_the_other_nodes_are_
 def test_each_problem_behind_a_check_is_one_problem_with_its_message_and_its_code():
     """A ``check_registry`` problem is about one problem behind it.
 
-    Its ``reason`` is that problem's message, and its ``problem`` that problem's code, so a test reads both without
+    Its ``reason`` is that problem's message, and its ``problem`` that problem's type, so a test reads both without
     unpacking anything. An example with two faults gives two problems. This holds for every kind alike.
     """
 
@@ -667,9 +721,45 @@ def edits_folder(folder: Folder) -> int:
     return folder.lines.height
 
 
+class Order(BaseModel):
+    total: int
+
+
+@node("raises_total", title="Raises total", description="For a test.")
+def raises_total(order: Order) -> int:
+    order.total += 1
+    return order.total
+
+
+class Counter(BaseModel):
+    start: int
+    _seen: list[int] = PrivateAttr(default_factory=list)
+
+    @functools.cached_property
+    def after(self) -> int:
+        return self.start + 1
+
+
+@node("counts_seen", title="Counts seen", description="For a test.")
+def counts_seen(counter: Counter) -> int:
+    counter._seen.append(1)  # noqa: SLF001
+    return counter.start
+
+
+def test_a_body_that_reads_a_cached_property_changes_nothing():
+    @node("reads_after", title="Reads after", description="For a test.")
+    def reads_after(counter: Counter) -> int:
+        return counter.after
+
+    examples = {"reads_after": [{"counter": {"start": 1}}]}
+    assert check_registry(registry_of(reads_after), examples=examples) == []
+
+
 @pytest.mark.parametrize(
     ("changes", "example"),
     [
+        (counts_seen, {"counter": {"start": 1}}),
+        (raises_total, {"order": {"total": 1}}),
         (appends, {"items": [1, 2]}),
         (tags, {"items": ["old"]}),
         (sets_key, {"counts": {"old": 1}}),
@@ -683,7 +773,8 @@ def edits_folder(folder: Folder) -> int:
 def test_a_body_that_changes_a_value_it_was_given_is_changed_its_inputs(
     changes: Any, example: dict[str, Any]
 ):
-    """A list, a dict, a frame, and a list or a frame in a field of a frozen model or dataclass, each changed in place."""
+    """A list, a dict, a frame, a model's field or private attribute, and a list or a frame in a field of a frozen model or dataclass, each
+    changed in place."""
     [problem] = check_registry(registry_of(changes), examples={changes.id: [example]})
     [name] = example
     assert (problem.type, problem.loc, problem.ctx["input"]) == (

@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import inspect
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import Enum
 from types import FunctionType, MethodType, UnionType
 from typing import (
@@ -25,6 +26,7 @@ from typing import (
     Any,
     ClassVar,
     Literal,
+    NamedTuple,
     NotRequired,
     TypeAliasType,
     TypedDict,
@@ -50,6 +52,7 @@ from pydantic import (
 )
 from pydantic.errors import PydanticInvalidForJsonSchema, PydanticSchemaGenerationError
 from pydantic.fields import FieldInfo
+from pydantic.json_schema import JsonSchemaMode
 from pydantic.types import EncodedBytes, EncodedStr
 from pydantic_core import (
     CoreSchema,
@@ -66,13 +69,17 @@ from conductor._internal.base import (
     JSON_CORE_CONFIG,
     WRITE_BY_NAME,
     JsonSchemaOfParts,
+    Loc,
     annotated,
+    checks_named_by,
     checks_only_a_limit,
     enum_members,
+    field_checks,
     forget_built_hints,
     looked_up,
     parts_of,
     plain_json,
+    refused_by_pydantic,
     schemas_in,
     under_definitions,
     union_of,
@@ -81,13 +88,14 @@ from conductor._internal.base import (
 )
 from conductor._internal.problem import (
     NodeDeclarationError,
+    Problem,
     conductor_error,
     declaration_problems,
     is_conductor_error,
     shape_error,
     value_free_errors,
 )
-from conductor._internal.utils import qualified_name
+from conductor._internal.utils import qualified_name, written_out
 
 from .choice import Choice, canonical_json, declared_choices
 from .fit import fit
@@ -106,9 +114,19 @@ from .hint import (
     union_members,
     unreadable_type,
 )
-from .host_type import NAMES, NO_CLASS, OWN_IDS, PYTHON_NAMES, declaration_of
+from .host_type import NAMES, NO_CLASS, OWN_TYPES, PYTHON_NAMES, declaration_of, unchecked_type
 from .json_schema import DescribedJsonSchema, takes_null
-from .param import CHOICES, LIMITS, SIZED, Param, as_written, not_taken, split_hint
+from .param import (
+    CHOICES,
+    LIMITS,
+    SIZED,
+    SUGGESTIONS,
+    Param,
+    as_written,
+    model_only_arguments,
+    not_taken,
+    split_hint,
+)
 from .rules import with_rules, with_strict_rules
 
 #: Generic classes whose arguments are each read as a ``Type`` too, so conductor's rules reach their items.
@@ -200,7 +218,7 @@ class TypeRefusal(TypedDict):
     """Why a type refused a value, without quoting the value.
 
     ``Type.refusal`` returns one. Every kind of problem about a value a type refused takes these keys as its own, so a
-    validator passes the refusal whole: ``invalid_input("inputs", name, name=name, **refusal)``.
+    validator passes the refusal whole: ``invalid_input("inputs", name, graph_input=name, **refusal)``.
 
     Attributes:
         reason: The first error's message.
@@ -213,6 +231,22 @@ class TypeRefusal(TypedDict):
     reason: str
     errors: list[dict[str, Any]]
     column: NotRequired[str]
+
+
+class Walked(NamedTuple):
+    """Where the first steps of a pydantic error's ``loc`` lead inside a type (``Type._walked``).
+
+    Attributes:
+        type: The type they lead to.
+        places: The steps a host is shown for them. A step that only names a form pydantic read a value in gives none.
+        column: The table column they lead to, if they name one.
+        left: The steps that are left.
+    """
+
+    type: Type
+    places: Loc
+    column: str | None
+    left: Loc
 
 
 class Type:
@@ -248,7 +282,7 @@ class Type:
         """
         _KINDS[of] = cls
         # the generic class's id is its name as a host imports it, so a host can't declare that id
-        OWN_IDS.add(of.__qualname__)
+        OWN_TYPES[of.__qualname__] = of
         if value_class is not None:
             READ_AS[value_class] = of
 
@@ -321,10 +355,13 @@ class Type:
     def or_none(self) -> Type:
         """This type or ``None``, as its JSON schema says it: ``int | None`` for ``int``.
 
-        It is the type itself when its ``json_schema`` takes ``null`` already. That isn't what ``optional`` asks: a
-        host's check may take ``None`` and make a number of it, and its schema is then still a number's.
+        It is the type itself when the ``json_schema`` of its written values takes ``null`` already. That isn't what
+        ``optional`` asks: a host's check may take ``None`` and make a number of it, and its schema is then still a
+        number's.
         """
-        return self if takes_null(self.json_schema) else Type(union_of((self.hint, type(None))))
+        if takes_null(self.json_schema("serialization")):
+            return self
+        return Type(union_of((self.hint, type(None))))
 
     def takes_value(self, value: Any, *, as_it_is: bool = False) -> bool:
         """Says whether the type's argument check (``argument_validator``) takes ``value``, as the run checks it.
@@ -380,8 +417,7 @@ class Type:
         of rules. A ``Type`` conductor makes for itself, like ``UNTYPED``, a saved run's, or one whose type variable
         a graph filled in, is never asked.
 
-        A rule about the hint as its author wrote it, such as pydantic's ``Field(...)`` written where ``Param`` goes,
-        walks every hint inside it (``hint_parts``): a list's item, a ``TypedDict``'s field and a table's row, but not
+        A rule about the hint as its author wrote it, such as an alias in a ``Field(...)``, walks every hint inside it (``hint_parts``): a list's item, a ``TypedDict``'s field and a table's row, but not
         a field of a host's own model. The rules for a set, for bytes and for choices inside the type read the schema
         pydantic built (``_check_built``), which is what really checks and writes a value, so they reach inside a
         host's model too. The rules a type's own schema holds, its ``Param`` among them, reach as far as conductor
@@ -391,14 +427,14 @@ class Type:
         ``TypedDict``'s field (``param_limit_not_supported``).
 
         Raises:
-            NodeDeclarationError: Pydantic's ``Field(...)`` in the hint (``pydantic_field_in_hint``, or
-                ``pydantic_discriminator_in_hint`` with a discriminator), a ``Timezone`` (``timezone_in_hint``), a
-                ``Unit`` (``unit_in_hint``), a named predicate written as metadata (``predicate_alias_in_hint``),
+            NodeDeclarationError: A ``Field(...)`` in the hint with an argument for a model's field
+                (``field_argument_not_supported``), a ``Timezone`` (``timezone_in_hint``), a
+                ``Unit`` (``unit_in_hint``), a check that asks for a value to be converted (``lax_reading_in_hint``), a named predicate written as metadata (``predicate_alias_in_hint``),
                 a set anywhere (``type_not_supported_set``), a secret (``type_not_supported_secret``), an
                 ``ImportString`` (``type_not_supported_import_string``), a type that decodes its value
                 (``type_not_supported_decoding``), a ``Table`` whose row names no columns
-                (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a
-                class with no ``@host_type`` (``type_not_named``), named values that don't read back
+                (``table_row_not_a_typed_dict``), a type pydantic has no schema for (``type_not_supported``), a class it has none for
+                (``type_not_supported_by_pydantic``), a class that needs an ``@host_type`` (``type_not_named``), a class whose name can't be an id (``type_name_not_an_id``), named values that don't read back
                 (``named_value_invalid``), choices that can't be read, at any depth (``choices_invalid``), a
                 ``Param`` that doesn't fit, a class with a config of its own that reads a ``bytes`` field as text
                 (``type_not_supported_bytes_as_text``), or a union that holds a ``Series`` beside another type than
@@ -408,12 +444,17 @@ class Type:
         parts = list(hint_parts(self.hint))
         for part in parts:
             _check_written(part)
+        # Each is kept until all are checked, since a Type is built out of those inside it, and made anew once dropped.
+        inside = [Type(part) for part in parts if get_origin(part) in (*_KINDS, Annotated)]
         # a Series' or Table's own rule comes after what's written in the hint, which names the fault more closely
-        for part in parts:
-            if get_origin(part) in _KINDS:
-                Type(part)._check_own_arguments()
+        for one in inside:
+            if get_origin(one.hint) in _KINDS:
+                one._check_own_arguments()
+            # pydantic itself reads a TypedDict's field, so a check there that doesn't fit is found here
+            elif one._sets_a_check:
+                one.schema  # noqa: B018
         # each of these raises for a fault in what it builds: the schema, a Series of rows stored as a table, a
-        # part of the schema a node may not declare, the id of a class with no @host_type, named values that don't
+        # part of the schema a node may not declare, the id of a class that is no type as it is, named values that don't
         # read back, and choices that can't be read
         self.returned_schema  # noqa: B018
         _check_built(self.schema)
@@ -424,12 +465,12 @@ class Type:
     def check_members_apart(self) -> None:
         """Refuses the type if it is or holds a union with two members JSON writes alike (``_check_union``).
 
-        Compiling asks it of the union a graph's edges bind a type variable to, such as ``str | date`` when a ``str``
+        Compiling asks it of the union a graph binds a type variable to, such as ``str | date`` when a ``str``
         and a ``date`` arrive at ``T``. Each member was declared, and checked, on its own, so only their union is
         new.
 
         Raises:
-            NodeDeclarationError: ``union_members_alike``. The other declaration codes ``_check_built`` raises only
+            NodeDeclarationError: ``union_members_alike``. The other declaration types ``_check_built`` raises only
                 for a member that wasn't checked when it was declared.
         """
         _check_built(self.schema)
@@ -498,6 +539,12 @@ class Type:
         own = all(isinstance(option, type) and option in PYTHON_NAMES for option in options)
         return options if own and not self.limited else ()
 
+    @property
+    def _sets_a_check(self) -> bool:
+        """Whether the hint sets a limit or one of pydantic's own checks, which may not fit the type it is on."""
+        _, param, others = self._parts
+        return bool(param.limits) or any(map(checks_named_by, others))
+
     @functools.cached_property
     def limited(self) -> bool:
         """Whether a value of the right class may still be refused, because the hint has limits, choices or other
@@ -530,7 +577,7 @@ class Type:
 
     @functools.cached_property
     def variables(self) -> tuple[TypeVar, ...]:
-        """The type variables in the hint, which an edge fills in."""
+        """The type variables in the hint, which an edge or a graph input fills in."""
         if isinstance(self.hint, TypeVar):
             return (self.hint,)
         return (
@@ -543,10 +590,10 @@ class Type:
 
         For example:
 
-        - a host's class has the id its ``@host_type`` declares, like ``money``.
+        - a host's class has the id its ``@host_type`` declares, like ``money``, or else its name, like ``Person``.
         - a union joins its members' ids: ``money | int``.
         - a generic has its class and arguments: ``list[int]``, or a bare ``list`` for ``list[Any]``.
-        - a ``Literal`` has the types of its values, and a ``TypedDict`` is ``row``.
+        - a ``Literal`` has the types of its values, and a ``TypedDict`` its fields, like ``{name: str}``.
         - ``Series`` and ``Table`` get their id from their own subclass, like ``Series[int]``.
         - a type alias has its own name, and a type variable the id of its bound, or ``Any``.
         """
@@ -568,7 +615,7 @@ class Type:
 
     @functools.cached_property
     def title(self) -> str:
-        """What a person sees for the type, made from the titles its classes declare."""
+        """What a person sees for the type, made from the titles of its classes."""
         return self._named[1]
 
     @functools.cached_property
@@ -597,9 +644,9 @@ class Type:
             origin is Annotated
         ):  # a union's member keeps what checks it, which doesn't change its name
             return Type(one)._named
-        # a TypedDict has no declared name, so it is named by its fields (_row_name)
+        # a TypedDict is known by its fields, and titled as any other class of a host's is
         if is_typed_dict(one):
-            return _row_name(one, ()), "Row", ()
+            return _row_name(one, ()), written_out(origin.__name__), ()
         # checked before NAMES is looked up, since a value that is no type, like [int], may not be hashable
         _check_is_type(one)
         own_id, title = NAMES[origin] if origin in NAMES else _host_name(origin)
@@ -624,8 +671,8 @@ class Type:
         ``list[int]``, are each built as a ``Type`` of their own first, so conductor's rules reach them too.
 
         Raises:
-            NodeDeclarationError: A ``Param`` that doesn't fit, a misplaced ``Context``, or a type pydantic has no
-                schema for (``type_not_supported``).
+            NodeDeclarationError: A ``Param`` that doesn't fit, a misplaced ``Context``, or something in the type
+                pydantic has no schema for (``unchecked_type``).
         """
         bare, param, others = self._parts
         if isinstance(bare, Mapping):
@@ -645,21 +692,40 @@ class Type:
                 option = Type(option).carried
             options.append(option)
         read: Any = union_of(options)
-        if metadata := (*others, *([param] if param.limits or param.choices is not None else [])):
+        if metadata := (*others, *([param] if _in_the_schema(param) else [])):
             read = annotated(read, *metadata)
         # Every type writes and reads by JSON_CONFIG: a float that isn't finite as text, and bytes as base64. Pydantic
         # refuses a config beside a class that declares its fields, so such a class is handed to it under a type alias.
         # A model and a pydantic dataclass still write their fields by their own config, wherever they sit. A TypedDict
         # or a plain dataclass takes the config it sits in, as inside a list.
         forget_built_hints()  # pydantic builds a field of a host's class written as text
-        try:
+
+        def built(hint: Any) -> TypeAdapter[Any]:
             given: Any = (
-                TypeAliasType("Fields", read)
+                TypeAliasType("Fields", hint)
                 if len(options) == 1 and declares_fields(options[0])
-                else read
+                else hint
             )
-            adapter = TypeAdapter(given, config=JSON_CONFIG)
+            adapter: TypeAdapter[Any] = TypeAdapter(given, config=JSON_CONFIG)
             adapter.rebuild()  # raises for a name written as text that isn't defined, which pydantic waits for
+            return adapter
+
+        try:
+            # pydantic builds some checks and then refuses every value, as max_digits on an int. They are held to the
+            # type by the rule a Param's limits are, each by itself
+            for other in others:
+                checks = checks_named_by(other)
+                if checks and (
+                    unknown := not_taken(
+                        built(annotated(union_of(options), other)).core_schema, checks
+                    )
+                ):
+                    raise NodeDeclarationError(
+                        declaration_problems.param_limit_not_supported(
+                            unknown_limits=unknown, type=as_written(bare)
+                        )
+                    )
+            adapter = built(read)
         # a limit that does not fit the type, like ge=1.5 on an int
         except SchemaError as error:
             refused = shape_error(conductor_error("limit_value_invalid", str(error)))
@@ -668,35 +734,26 @@ class Type:
                     limits=repr(param.limits), type=self.id, reason=refused["msg"], errors=[refused]
                 )
             ) from None
-        except PydanticSchemaGenerationError:
-            raise NodeDeclarationError(
-                declaration_problems.type_not_supported(
-                    type=self.id,
-                    reason="pydantic has no schema for it, as it has for a pydantic model or a dataclass",
-                )
-            ) from None
+        except PydanticSchemaGenerationError as unchecked:
+            raise unchecked_type(self.id, unchecked) from None
         except NameError as undefined:
             raise unreadable_type(self.id, undefined) from None
         except NodeDeclarationError:  # a Table's or a Context's own, raised as pydantic builds it
             raise
+        # a class may need a package that isn't installed, as NameEmail needs email-validator
+        except ImportError as missing:
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(type=self.id, reason=str(missing))
+            ) from None
         # a part that is no type, or a text that can't be read, may make pydantic raise anything
-        except Exception:
+        except Exception as error:
             _ = self.id  # a type that can't be named is refused for that first
             refuse_what_is_no_type(self.hint)
-            raise
-        # a StringConstraints that sets more than a pattern is pydantic's, and held to its type as a Param's limits are
-        for constraints in (other for other in others if isinstance(other, StringConstraints)):
-            given = [
-                f.name
-                for f in dataclasses.fields(constraints)
-                if getattr(constraints, f.name) is not None
-            ]
-            if unknown := not_taken(adapter.core_schema, given):
-                raise NodeDeclarationError(
-                    declaration_problems.param_limit_not_supported(
-                        unknown_limits=unknown, type=as_written(bare)
-                    )
-                )
+            if (reason := refused_by_pydantic(error)) is None:
+                raise
+            raise NodeDeclarationError(
+                declaration_problems.type_not_supported(type=self.id, reason=reason)
+            ) from error
         return read, adapter
 
     @property
@@ -718,16 +775,29 @@ class Type:
         """Pydantic's serializer for a value of the type."""
         return self._built[1].serializer
 
-    @functools.cached_property
-    def json_schema(self) -> dict[str, Any]:
-        """The JSON schema of one value of the type, with every limit it has (``DescribedJsonSchema``).
+    def json_schema(self, mode: JsonSchemaMode) -> dict[str, Any]:
+        """Returns the JSON schema of a value of the type, with every limit it has (``DescribedJsonSchema``).
 
-        It is ``{}`` for a type pydantic can't write a JSON schema for. An editor then offers no control for it.
+        A type may be read from more forms than the one it is written in, as a table is from a list of rows. So it has
+        a schema in each of pydantic's two modes. It is ``{}`` for a type pydantic can't write a JSON schema for. An
+        editor then offers no control for it.
+
+        Args:
+            mode: ``"validation"`` for a value someone gives, and ``"serialization"`` for one conductor writes.
         """
-        try:
-            return self._built[1].json_schema(**WRITE_BY_NAME, schema_generator=DescribedJsonSchema)
-        except PydanticInvalidForJsonSchema:
-            return {}
+        if mode not in self._json_schemas:
+            try:
+                self._json_schemas[mode] = self._built[1].json_schema(
+                    **WRITE_BY_NAME, schema_generator=DescribedJsonSchema, mode=mode
+                )
+            except PydanticInvalidForJsonSchema:
+                self._json_schemas[mode] = {}
+        return self._json_schemas[mode]
+
+    @functools.cached_property
+    def _json_schemas(self) -> dict[JsonSchemaMode, dict[str, Any]]:
+        """The JSON schemas written so far, by mode (``json_schema``)."""
+        return {}
 
     @functools.cached_property
     def takes_any(self) -> bool:
@@ -736,7 +806,7 @@ class Type:
 
         A constant ``{"id": "a"}`` on an input of ``Any`` stays that ``dict``, where on an input of a host's model
         ``Doc`` it becomes a ``Doc``. ``Any``, ``object`` and ``JsonValue`` take any value, and so does a type
-        variable no edge filled in, which reads as ``Any`` (``closed``). So does any of them inside the type: a
+        variable nothing filled in, which reads as ``Any`` (``closed``). So does any of them inside the type: a
         list's item, a dict's value, a tuple's or a union's member, a field of a ``TypedDict``, a model or a
         dataclass, a ``Series``' item and a table's column. ``dict[str, Any]`` and a bare ``list`` take any value,
         and so does a bare ``Table``, whose columns may be anything. A model, dataclass or ``TypedDict`` that allows
@@ -774,7 +844,8 @@ class Type:
 
         They come from ``Param(choices=...)``, as the ``Param`` read them into the type's schema (``CHOICES``), so
         ``Param(choices=[1])`` on a ``float`` has the id ``1.0``. ``Type.check_declared`` reads them again by every
-        other check on the hint, at any depth. Without a ``Param``, they are a ``Literal``'s values or an enum's members, each checked and
+        other check on the hint, at any depth. Without a ``Param``, they are a ``Literal``'s values, an enum's members or
+        the choices a ``type`` alias checks its values by (``_choices_checked_by``), each checked and
         converted by the type's argument check (``declared_choices``), so the enum ``Color``'s are its values, like
         ``"red"``.
 
@@ -791,7 +862,9 @@ class Type:
         given = None
         if len(self.options) == 1:
             (option,) = self.options
-            if get_origin(option) is Literal:
+            if is_alias(option):
+                given = _choices_checked_by(self.schema)
+            elif get_origin(option) is Literal:
                 given = get_args(option)
             elif isinstance(option, type) and issubclass(option, Enum):
                 given = tuple(option)
@@ -896,11 +969,22 @@ class Type:
             variable's bound doesn't fit.
         """
         bound: dict[TypeVar, Any] = {}
-        return bound if fit(self.hint, source.closed, bound, False) else None
+        return bound if fit(self.hint, source.closed, bound, "may") else None
+
+    def always_takes(self, source: Type) -> bool:
+        """Says whether this type takes every value of ``source``, converting it where it has to.
+
+        ``float`` takes every ``int``, and makes a ``float`` of it. ``Annotated[int, Param(ge=0)]`` doesn't, though
+        ``fits`` lets an edge try. A ``None`` that is the whole value doesn't count, as for ``fits``.
+        """
+        return fit(self.closed, source.closed, {}, "always")
 
     def holds(self, source: Type) -> bool:
-        """Says whether every value of ``source`` is already a value of this type, so it needs no check per call."""
-        return fit(self.closed, source.closed, {}, True)
+        """Says whether every value of ``source`` is already a value of this type, so it needs no check per call.
+
+        A ``None`` that is the whole value doesn't count, as for ``fits``.
+        """
+        return fit(self.closed, source.closed, {}, "as_it_is")
 
     def bind(self, bound: Mapping[TypeVar, Any]) -> Type:
         """Returns this type with its type variables replaced by what ``bound`` binds them to."""
@@ -959,16 +1043,12 @@ class Type:
             at, kept, column, owner = self, list[int | str](), None, self
             in_cell: tuple[int | str, ...] = ()
             steps = raw["loc"][start:]
-            for number, step in enumerate(steps):
-                walked = at._walked(step)
-                if walked is None:
-                    break
-                inside, is_a_place, part = walked
+            while steps and (walked := at._walked(steps)) is not None:
+                inside, places, part, steps = walked
                 if part is not None:
-                    column, owner, in_cell = part, at, tuple(steps[number + 1 :])
+                    column, owner, in_cell = part, at, steps
                 at = inside
-                if is_a_place:
-                    kept.append(step)
+                kept += places
             value_free_error["loc"] = kept
             if column is not None:
                 columns.append(column)
@@ -978,10 +1058,13 @@ class Type:
                 value_free_error["ctx"] = {**value_free_error.get("ctx", {}), "column": column}
             # an error conductor raised about a whole column of a frame; a host's error may put anything in its ctx
             elif (
-                is_conductor_error(raw) and (whole := raw.get("ctx", {}).get("column")) is not None
+                is_conductor_error(raw)
+                and (whole := value_free_error.get("ctx", {}).get("column")) is not None
             ):
                 columns.append(whole)
-                value_free_error["loc"] = [whole]
+                # the place of a table's JSON says where the column is, and a frame's column is known by its name
+                if at.row is not None:
+                    kept.append(whole)
         refusal = TypeRefusal(
             reason=self._own_class_refused(pairs[0][1], value_free[0]["msg"], start)
             or value_free[0]["msg"],
@@ -1017,16 +1100,18 @@ class Type:
             return None
         return f"the type's own check refuses a {refused.__name__}, a value of its own class ({message})"
 
-    def _walked(self, step: int | str) -> tuple[Type, bool, str | None] | None:
-        """Follows one step of a pydantic error's ``loc``, a list index or a field name, and returns where it leads.
+    def _walked(self, steps: Loc) -> Walked | None:
+        """Follows the first step of what is left of a pydantic error's ``loc``, a list index or a field name.
 
-        For ``Type(list[Money])`` and the step ``0``, it leads to ``Type(Money)``.
+        For ``Type(list[Money])`` and the steps ``(0, "amount")``, it leads to ``Type(Money)``, with ``("amount",)`` left.
+
+        Args:
+            steps: The steps that are left, at least one.
 
         Returns:
-            Three things: the type the step leads to, whether the step is kept in the ``loc`` a host is shown, and
-            a column name if the step names a table's column. ``None`` if the step isn't an index or a field of
-            this type, such as a dict's key.
+            Where the step leads, or ``None`` if it isn't an index or a field of this type, such as a dict's key.
         """
+        step, *left = steps
         origin = (
             (get_origin(self.options[0]) or self.options[0]) if len(self.options) == 1 else None
         )
@@ -1036,9 +1121,11 @@ class Type:
             and (issubclass(origin, (list, tuple, set, frozenset)) or origin in _KINDS)
         ):
             args = [arg for arg in get_args(self.options[0]) if arg is not Ellipsis]
-            return Type(args[min(step, len(args) - 1)] if args else Any), True, None
+            return Walked(
+                Type(args[min(step, len(args) - 1)] if args else Any), (step,), None, tuple(left)
+            )
         if isinstance(step, str) and step in self.fields:
-            return Type(self.fields[step]), True, None
+            return Walked(Type(self.fields[step]), (step,), None, tuple(left))
         return None
 
     def _fault_in(
@@ -1092,23 +1179,54 @@ def _check_series_alone(hint: Any) -> None:
         raise NodeDeclarationError(declaration_problems.series_beside_another_type())
 
 
+#: The kinds of core schema that check a value by one schema inside them, beside a check of their own.
+_AROUND_ONE = ("nullable", "function-before", "function-after", "function-wrap")
+
+
+def _choices_checked_by(schema: CoreSchema) -> Sequence[Any] | None:
+    """Returns the choices ``schema`` checks each value by, other than ``None``, or ``None`` if it has none.
+
+    They are a ``Param``'s, a ``Literal``'s values or an enum's members. Those of one member of a union are no choices
+    of the union, whose other members take more: ``Annotated[int, Param(choices=[1, 2])] | str`` has none.
+    """
+    part, definitions = under_definitions(schema)
+    while part is not None:
+        if (choices := part.get("metadata", {}).get(CHOICES)) is not None:
+            read: tuple[Choice, ...] = choices[1]
+            return read
+        kind = part["type"]
+        if kind == "definition-ref":
+            part = looked_up(part, definitions)
+        elif kind in _AROUND_ONE:
+            part = part["schema"]
+        else:
+            return part.get({"literal": "expected", "enum": "members"}.get(kind, ""))
+    return None
+
+
 def _check_written(part: Any) -> None:
     """Refuses one hint inside a port's hint, as its author wrote it, if a node may not declare it.
 
     ``check_declared`` calls it for every hint ``hint_parts`` finds, and an ``Annotated``'s metadata is found as a
     part of its own. Pydantic would build ``Timezone`` and ``Unit``, and a named predicate such as ``LowerCase``
-    written as metadata, and check nothing. Its ``Field(...)`` belongs on a model's field, and a ``Param`` goes in
-    a node's hint. A secret writes a mask as its JSON, an ``ImportString`` runs the code its value names, and a type
+    written as metadata, and check nothing. An alias or a default in a ``Field(...)`` means something only on a field of
+    a model. A secret writes a mask as its JSON, an ``ImportString`` runs the code its value names, and a type
     that decodes its value, such as ``Json[int]`` or ``Base64Bytes``, refuses the decoded value the next time it is
     checked.
 
     Raises:
         NodeDeclarationError: The kinds ``check_declared`` lists for each of these.
     """
-    if isinstance(part, FieldInfo):
-        if part.discriminator is not None:
-            raise NodeDeclarationError(declaration_problems.pydantic_discriminator_in_hint())
-        raise NodeDeclarationError(declaration_problems.pydantic_field_in_hint())
+    if isinstance(part, FieldInfo) and (arguments := model_only_arguments(part)):
+        raise NodeDeclarationError(
+            declaration_problems.field_argument_not_supported(arguments=arguments)
+        )
+    for check in field_checks(part) if isinstance(part, FieldInfo) else [part]:
+        for named in checks_named_by(check).items():
+            if named in _LAX:
+                raise NodeDeclarationError(
+                    declaration_problems.lax_reading_in_hint(argument=f"{named[0]}={named[1]}")
+                )
     if isinstance(part, Timezone):
         raise NodeDeclarationError(declaration_problems.timezone_in_hint())
     if isinstance(part, Unit):
@@ -1136,6 +1254,10 @@ def _check_written(part: Any) -> None:
         raise NodeDeclarationError(
             declaration_problems.type_not_supported_decoding(type=as_written(part))
         )
+
+
+#: The checks of pydantic's that ask for a value to be converted.
+_LAX = (("strict", False), ("coerce_numbers_to_str", True))
 
 
 def _marked(hint: Any, classes: tuple[type, ...]) -> bool:
@@ -1225,8 +1347,17 @@ def _check_built(schema: CoreSchema) -> None:
             return
         if kind == "definitions":
             definitions.update(under_definitions(part)[1])
-        if (choices := part.get("metadata", {}).get(CHOICES)) is not None:
+        metadata = part.get("metadata", {})
+        if (choices := metadata.get(CHOICES)) is not None:
             _check_choices(part, choices, definitions)
+        if (suggestions := metadata.get(SUGGESTIONS)) is not None:
+            _check_choices(
+                part,
+                suggestions,
+                definitions,
+                at_least=0,
+                refused=declaration_problems.suggestions_invalid,
+            )
         if kind == "union":
             _check_union(part, held, definitions)
         if kind in _DECLARES_FIELDS and isinstance(cls := part.get("cls"), type):
@@ -1643,19 +1774,24 @@ def _reads_as_another(named: _Member, other: _Member) -> bool:
 
 
 def _check_choices(
-    checked: CoreSchema, choices: tuple[Type, tuple[Choice, ...]], definitions: dict[str, Any]
+    checked: CoreSchema,
+    choices: tuple[Type, Any],
+    definitions: dict[str, Any],
+    *,
+    at_least: int = 1,
+    refused: Callable[..., Problem] = declaration_problems.choices_invalid,
 ) -> None:
-    """Refuses a ``Param``'s choices that the part of a schema it built refuses.
+    """Refuses a ``Param``'s choices, or its suggestions, that the part of a schema it built refuses.
 
     ``checked`` checks one value: the type under the ``Param``, with every other check on the same hint, and then
     whether the value is one of the choices. Conductor hands a ``Param`` to pydantic after the hint's other
     metadata, wherever it is written. Each choice is read by it with ``declared_choices``, the reader ``Param``
-    reads them with, so the fault is the same ``choices_invalid`` at any depth.
+    reads them with, so the fault is the same ``choices_invalid`` or ``suggestions_invalid`` at any depth.
 
     Args:
         checked: The schema ``Param`` built, with its choices in its metadata (``CHOICES``).
         choices: What the metadata keeps: the type the ``Param`` is on, with its limits, which the problem names,
-            and the choices as it read them.
+            and the choices as it read them, or the suggestions as given.
         definitions: The schemas pydantic declared beside the type, which ``checked`` may refer to.
     """
     # reading a value is built on Type, so the reader is imported here
@@ -1685,7 +1821,14 @@ def _check_choices(
         write,
         where=as_written(on.bare),
         changed=changed,
+        at_least=at_least,
+        refused=refused,
     )
+
+
+def _in_the_schema(param: Param) -> bool:
+    """Whether ``param`` says something the schema of its type has: a limit, choices or suggestions."""
+    return bool(param.limits) or param.choices is not None or param.suggestions is not None
 
 
 def _in_field(owner: tuple[str, str] | None, name: str | None) -> tuple[str, str] | None:
@@ -1709,6 +1852,23 @@ def _check_is_type(hint: Any) -> None:
         raise NodeDeclarationError(
             declaration_problems.type_not_supported(type=repr(hint), reason="it is no type")
         )
+    # pydantic calls the hook of a type on the class, and that of metadata, such as a Param, on an instance of it
+    if inspect.isfunction(inspect.getattr_static(hint, "__get_pydantic_core_schema__", None)):
+        raise NodeDeclarationError(
+            declaration_problems.type_not_supported(
+                type=as_written(hint),
+                reason="it is metadata, which goes beside a type in Annotated, and no type",
+            )
+        )
+
+
+#: The problems' types for a part that is no type, and for one written as text that can't be read.
+_NO_TYPE = frozenset(
+    {
+        declaration_problems.type_not_supported.type,
+        declaration_problems.type_not_supported_name_not_defined.type,
+    }
+)
 
 
 def refuse_what_is_no_type(hint: Any, walked: frozenset[int] = frozenset()) -> None:
@@ -1723,12 +1883,12 @@ def refuse_what_is_no_type(hint: Any, walked: frozenset[int] = frozenset()) -> N
         walked: The classes already looked at on the way down (by ``id``), so one that holds itself ends.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported``.
+        NodeDeclarationError: One of ``_NO_TYPE``.
     """
     try:
         _ = Type(hint).id  # naming a type checks each part of it
     except NodeDeclarationError as refused:
-        if refused.problems[0].type == declaration_problems.type_not_supported.code:
+        if refused.problems[0].type in _NO_TYPE:
             raise
     for part in hint_parts(hint):
         if declares_fields(part) and id(part) not in walked:
@@ -1778,13 +1938,13 @@ def _row_name(row: Any, enclosing: tuple[Any, ...]) -> str:
 
 
 def _host_name(cls: type) -> tuple[str, str]:
-    """Returns the id and title a host's class declared with ``@host_type``.
+    """Returns the id and title of a host's class (``declaration_of``).
 
-    For a generic pydantic model ``Box``, pydantic makes a class ``Box[int]``. Its id is ``box[int]``, and its
+    For a generic pydantic model ``Box``, pydantic makes a class ``Box[int]``. Its id is ``Box[int]``, and its
     title is ``Box``'s.
 
     Raises:
-        NodeDeclarationError: ``type_not_named`` if the class has no declaration.
+        NodeDeclarationError: The class is no type as it is, for a reason ``declaration_of`` lists.
     """
     generic = vars(cls).get("__pydantic_generic_metadata__")
     if generic is not None and generic["origin"] is not None:

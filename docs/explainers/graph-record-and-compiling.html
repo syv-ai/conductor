@@ -665,7 +665,7 @@ print(dumps(data))
       <p>Each input's entry, an <code>InputEntry</code>, is one of three kinds, and the one key it has says which (the full shape is in <code>python -m conductor.about the-graph-record</code>):</p>
       <ul class="muted" style="display:grid;gap:.4rem;padding-left:1.1rem">
         <li><code>{"constant": "?"}</code>: the same value on every call of every run.</li>
-        <li><code>{"graph_input": "text"}</code>: the caller gives it when a run starts, as <a href="running-and-streaming.html#start"><code>graph.run({"text": ...})</code></a>. The name is one the record declares in <code>inputs</code>, with the default for when the caller gives none. Several inputs may name one graph input and share its value and its one default.</li>
+        <li><code>{"graph_input": "text"}</code>: the caller gives it when a run starts, as <a href="running-and-streaming.html#start"><code>graph.run_sync({"text": ...})</code></a>. The name is one the record declares in <code>inputs</code>, with the default for when the caller gives none. Several inputs may name one graph input and share its value and its one default. The record may also declare its type, as <code>{"text": {"type": "str"}}</code>. Without one, it has the type of the inputs it feeds.</li>
         <li><code>{"sources": [...]}</code>: the outputs whose edges lead into this input. Several sources are alternatives, from different <a href="nodes-and-types.html#outputs">branches</a> of one node.</li>
       </ul>
     </div>
@@ -687,7 +687,7 @@ print(dumps(data))
     <div class="kind"><b>loud/shout</b><span class="mode">("loud", "shout")</span><p>A <a href="subgraphs.html#places">node path</a> names the node <code>shout</code> inside the <a href="subgraphs.html#open">subgraph node</a> <code>loud</code>. Only the engine and its problems write one. A graph record never does.</p></div>
     <div class="kind"><b>a name</b><span class="mode">"shout", "text-split"</span><p>Every node id, input, output, graph input and graph output in a record is a name. <code>"a.b"</code> and <code>"loud/shout"</code> aren't names, since places are written with those characters. The rule is in <code>python -m conductor.about the-graph-record</code>.</p></div>
   </div>
-  <p class="prose muted" style="margin-top:1.75rem"><code>make_graph</code> is the one place that reads a place written as dotted text. A record stores a source as separate fields, <code>{"node", "output", "field"}</code>, so nothing parses it there. A graph output must be a whole output. One with a <code>field</code> is refused as <code>invalid_record</code>, and the one error in its <code>ctx.errors</code> is <code>output_has_field</code>.</p>
+  <p class="prose muted" style="margin-top:1.75rem"><code>make_graph</code> is the one place that reads a place written as dotted text. A record stores a source as separate fields, <code>{"node", "output", "field"}</code>, so nothing parses it there. A graph output must be a whole output. One with a <code>field</code> is refused as <code>output_has_field</code>.</p>
 </section>
 
 <div class="staff" aria-hidden="true"></div>
@@ -702,12 +702,12 @@ print(dumps(data))
     <p class="muted"><code>Graph.compile</code> takes a <code>GraphRecord</code>, its JSON text, or that JSON as plain data.</p>
   </div>
 
-    <figcaption>Getting the shape right is the caller's job, so a wrong shape raises <a href="problems.html#moments"><code>InvalidCallError</code></a> with one <code>invalid_record</code> <a href="problems.html">problem</a> per fault, at <code>("record", *where)</code>. Each problem's <code>ctx.errors</code> holds the fault's one error, such as <code>extra_forbidden</code> or <code>repeated_key</code>. A record of the right shape can still be a wrong graph. That's the graph's business, so it becomes a <code>Problem</code> and an editor can keep showing the graph while a person draws it.</figcaption>
+    <figcaption>Getting the shape right is the caller's job, so a wrong shape raises <a href="problems.html#moments"><code>InvalidCallError</code></a> with one <a href="problems.html">problem</a> per fault, at its path in the record. Its type is the fault's own, such as <code>extra_forbidden</code> or <code>repeated_key</code>. A record of the right shape can still be a wrong graph. That's the graph's business, so it becomes a <code>Problem</code> and an editor can keep showing the graph while a person draws it.</figcaption>
     <p class="small">Solid boxes are public. The dashed boxes are internal.</p>
     </div>
     <div class="stack">
     <div class="fig">
-      <svg viewBox="0 0 900 230" role="img" aria-label="JSON text goes through read_json and the internal RecordValidator, which raise invalid_record for a wrong shape. The GraphRecord then goes to the internal Compiler, which lists faults as problems on the Graph. graph.run raises if the Graph has problems, unless up_to names nodes that have none.">
+      <svg viewBox="0 0 900 230" role="img" aria-label="JSON text goes through read_json and the internal RecordValidator, which raise InvalidCallError for a wrong shape. The GraphRecord then goes to the internal Compiler, which lists faults as problems on the Graph. graph.run raises if the Graph has problems, unless up_to names nodes that have none.">
         <defs>
           <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 L10 5 L0 10 z"/></marker>
           <marker id="ar2b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow bad" d="M0 0 L10 5 L0 10 z"/></marker>
@@ -732,7 +732,7 @@ print(dumps(data))
         <text class="d-small" x="140" y="184">key written twice,</text>
         <text class="d-small" x="140" y="198">not JSON</text>
         <path class="d-line bad" d="M330 104 L330 150" marker-end="url(#ar2b)"/>
-        <text class="d-bad-text" x="278" y="168">raises invalid_record</text>
+        <text class="d-bad-text" x="278" y="168">raises</text>
         <text class="d-small" x="278" y="184">two kinds in one entry,</text>
         <text class="d-small" x="278" y="198">a name with a dot, ...</text>
 
@@ -763,9 +763,9 @@ try:
     read_json(text)
 except InvalidCallError as error:
     (p,) = error.problems
-    print(p.type, p.loc, p.ctx["errors"][0]["type"])</pre>
+    print(p.type, p.loc)</pre>
       <pre class="out">{'nodes': {'a': {'node': 'join'}}}
-invalid_record ('record',) repeated_key</pre>
+repeated_key ()</pre>
     </div>
   </div>
 </section>
@@ -785,10 +785,10 @@ invalid_record ('record',) repeated_key</pre>
         "line": {"constant": "a", "graph_input": "line"}}}}}, registry)
 except InvalidCallError as error:
     (p,) = error.problems
-    print(p.type, p.loc, p.ctx["errors"][0]["type"])
+    print(p.type, p.loc)
     print(p.msg)</pre>
-      <pre class="out">invalid_record ('record', 'nodes', 's', 'inputs', 'line') one_of_constant_graph_input_sources
-This isn't a valid graph record. At 'nodes.s.inputs.line': an input must get exactly one of a constant, a graph input or sources. Fix the record's JSON.</pre>
+      <pre class="out">one_of_constant_graph_input_sources ('nodes', 's', 'inputs', 'line')
+an input must get exactly one of a constant, a graph input or sources</pre>
     </div>
     <div class="stack">
       <pre data-lang="py">half = Graph.compile({"nodes": {"s": {"node": "shout"}, "j": {"node": "join",
@@ -797,13 +797,13 @@ print(half)
 for p in half.problems:
     print(p.type, p.loc, p.msg)
 try:
-    half.run()
+    half.run_sync()
 except InvalidCallError as error:
     print([p.type for p in error.problems])</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
       <pre class="out labelled">&lt;Graph of 2 nodes, 2 problems&gt;
-input_has_no_value ('s', 'line') 'line' gets no value. Wire an edge into it, give it a constant, or make it a graph input.
-type_mismatch_series_given_one_value ('j', 'texts') 's.result' gives each call of 'j' one str, but 'j.texts' takes a Series of str. To give it every item of a loop, collect them first in a node outside the loop that takes a Series. Else make it an input that takes one str.
+input_has_no_value ('nodes', 's', 'inputs', 'line') 'line' gets no value. Wire an edge into it, give it a constant, or make it a graph input.
+type_mismatch_series_given_one_value ('nodes', 'j', 'inputs', 'texts') 's.result' gives each call of 'j' one str, but 'j.texts' takes a Series of str. To give it every item of a loop, collect them first in a node outside the loop that takes a Series. Else make it an input that takes one str.
 ['input_has_no_value', 'type_mismatch_series_given_one_value']</pre>
       <p class="muted">The half-drawn graph has two problems, and each is true of it as drawn. With no edge into <code>s.line</code>, <code>s</code> is in no <a href="series-and-tables.html#loop">loop</a>. So it gives <code>j</code> one value, and <code>j.texts</code> takes a <code>Series</code>.</p>
     </div>
@@ -887,9 +887,8 @@ type_mismatch_series_given_one_value ('j', 'texts') 's.result' gives each call o
   </div>
   <div class="kinds five">
     <div class="kind"><b><code class="int" title="Internal">ConstantInput</code></b><span class="mode">mode: constant</span><p>It is the record's constant, checked by the input's type when compiling, or else the node's own default, as for <code>shout.mark</code>.</p></div>
-    <div class="kind"><b><code class="int" title="Internal">GraphInput</code></b><span class="mode">mode: graph_input</span><p>The caller gives it, by the graph input's name, as for <code>lines.text</code>.</p></div>
-    <div class="kind"><b><code class="int" title="Internal">EdgeInput</code></b><span class="mode">mode: item, one_value or outer_value</span><p>It gets one value per call through its edges. <code>shout.line</code> gets one item of <code>lines.result</code> per call. One value is never a list of one: a <a href="series-and-tables.html#loop"><code>Series</code></a> input wired to one value per call is <code>type_mismatch_series_given_one_value</code>.</p></div>
-    <div class="kind"><b><code class="int" title="Internal">CollectingInput</code></b><span class="mode">mode: collected</span><p>It is a <code>Series</code> input that gets one value per item of a loop, as a list, as <code>join.texts</code> does.</p></div>
+    <div class="kind"><b><code class="int" title="Internal">EdgeInput</code></b><span class="mode">mode: graph_input, item, one_value or outer_value</span><p>It gets one value per call through its edges. <code>shout.line</code> gets one item of <code>lines.result</code> per call. <code>lines.text</code> gets the caller's value, through an edge from the graph input <code>text</code>. One value is never a list of one: a <a href="series-and-tables.html#loop"><code>Series</code></a> input wired to one value per call is <code>type_mismatch_series_given_one_value</code>.</p></div>
+    <div class="kind"><b><code class="int" title="Internal">CollectingInput</code></b><span class="mode">mode: collected or graph_input</span><p>It is a <code>Series</code> input that gets one value per item of a loop, as a list, as <code>join.texts</code> does, or the whole list a caller gives.</p></div>
     <div class="kind missing"><b><code class="int" title="Internal">MissingInput</code></b><span class="mode">mode: missing</span><p>It has no value, because the graph has a problem there. The node is kept, so an editor can draw this input as unset.</p></div>
   </div>
 </section>
@@ -908,14 +907,14 @@ type_mismatch_series_given_one_value ('j', 'texts') 's.result' gives each call o
 print(graph)
 print(list(graph.inputs), {name: port.type for name, port in graph.outputs.items()})
 for node_id, n in graph.describe().nodes.items():
-    print(node_id, n.per_item_of,
-          [(i.port.name, i.source.mode, i.source.series) for i in n.inputs])
-print(graph.run({"text": "a\nb"}).outputs)</pre>
+    print(node_id, n.loops_over,
+          [(name, i.source.mode, str(i.source.series)) for name, i in n.inputs.items()])
+print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
       <p class="label">printed &middot; the first line is <code>Graph</code>'s repr <span class="lvl int">Internal</span></p>
       <pre class="out labelled">&lt;Graph of 3 nodes, runnable&gt;
 ['text'] {'result': 'str'}
-lines None [('text', 'graph_input', None)]
-shout lines.result [('line', 'item', 'lines.result'), ('mark', 'constant', None)]
+lines None [('text', 'graph_input', 'None')]
+shout lines.result [('line', 'item', 'lines.result'), ('mark', 'constant', 'None')]
 join None [('texts', 'collected', 'lines.result')]
 {'result': 'A?+B?'}</pre>
     </div>
@@ -947,7 +946,7 @@ join None [('texts', 'collected', 'lines.result')]
           <text class="d-small" x="390" y="160">Series[str] in</text>
         </svg>
       </div>
-      <figcaption>A <code>str</code> input wired to a <code>Series[str]</code> output gets one item per call, and a <code>Series[str]</code> input gathers the items back. An editor can show a node's <a href="series-and-tables.html#loop"><code>per_item_of</code></a> before any run. How loops nest is on <a href="series-and-tables.html">the Series and tables page</a>.</figcaption>
+      <figcaption>A <code>str</code> input wired to a <code>Series[str]</code> output gets one item per call, and a <code>Series[str]</code> input gathers the items back. An editor can show a node's <a href="series-and-tables.html#loop"><code>loops_over</code></a> before any run. How loops nest is on <a href="series-and-tables.html">the Series and tables page</a>.</figcaption>
     </figure>
   </div>
 </section>
@@ -1058,11 +1057,11 @@ Person -&gt; Named []
       <div class="section-head">
     <p class="eyebrow">From Python</p>
     <h2 id="make-h"><code>make_graph</code> writes the same record <span class="lvl pub">Public</span></h2>
-    <p class="muted"><code>make_graph(*nodes, edges=None, constants={}, defaults={}, inputs={}, outputs={})</code> writes a <code>GraphRecord</code>. It follows scikit-learn's <code>make_pipeline</code>. With no <code>edges</code>, the nodes form a chain. It declares the graph's inputs and outputs, and compiles nothing.</p>
+    <p class="muted"><code>make_graph(*nodes, edges=None, constants={}, defaults={}, inputs={}, outputs={})</code> writes a <code>GraphRecord</code>. It follows scikit-learn's <code>make_pipeline</code>. With no <code>edges</code>, the nodes form a chain. It declares the graph's inputs and outputs, and returns the record for you to compile.</p>
   </div>
       <pre data-lang="py">record = make_graph(lines, shout, join)
 print(dumps(json.loads(record.model_dump_json())))
-print(Graph.compile(record, registry).run({"text": "a\nb"}).outputs)
+print(Graph.compile(record, registry).run_sync({"text": "a\nb"}).outputs)
 
 print(list(make_graph(lines, shout, shout, join).nodes))
 
@@ -1079,8 +1078,8 @@ except InvalidCallError as error:
     print([(p.type, p.loc) for p in error.problems])</pre>
     </div>
     <div class="stack">
-      <p><b>A chain.</b> Between two nodes, the edge goes from the one output of the first into the one required input of the second that <code>constants=</code>, <code>defaults=</code> and <code>inputs=</code> don't name. A <a href="subgraphs.html#open">subgraph node</a> is chained by the graph inputs and outputs its record declares, so <code>make_graph(lines, loud, join)</code> chains through the subgraph <code>loud</code>. A node whose ports a <a href="nodes-and-types.html#hooks">hook</a> works out takes <code>edges=</code>.</p>
-      <p><b>Graph inputs and outputs.</b> Each required input that gets nothing becomes a graph input under its own name (<code>text</code>), unless it <a href="nodes-and-types.html#hooks">takes only a constant</a>. So does each key of <code>defaults</code>. Each output of a node that no edge leaves becomes a graph output (<code>result</code>). <code>inputs=</code> and <code>outputs=</code> name others. An optional input that <code>inputs=</code> names keeps its own default, so <code>m</code> above defaults to <code>"!"</code> and isn't required. A key of <code>defaults</code> gives its own. A node with a <code>compute_outputs</code> hook that no edge leaves needs <code>outputs=</code> to name what the graph returns from it. Without that, <code>make_graph</code> raises <code>hook_outputs_not_named</code>.</p>
+      <p><b>A chain.</b> Between two nodes, the edge goes from the one output of the first into the one required input of the second that <code>constants=</code>, <code>defaults=</code> and <code>inputs=</code> don't name. A <a href="subgraphs.html#open">subgraph node</a> is chained by the graph inputs and outputs its record declares, so <code>make_graph(lines, loud, join)</code> chains through the subgraph <code>loud</code>. A node with <a href="nodes-and-types.html#hooks">hooks</a> is chained by the ports they give.</p>
+      <p><b>Graph inputs and outputs.</b> Each required input that gets nothing becomes a graph input under its own name (<code>text</code>), unless it <a href="nodes-and-types.html#hooks">takes only a constant</a>. So does each key of <code>defaults</code>. Each output of a node that no edge leaves becomes a graph output (<code>result</code>). <code>inputs=</code> and <code>outputs=</code> name others. An optional input that <code>inputs=</code> names keeps its own default, so <code>m</code> above defaults to <code>"!"</code> and isn't required. A key of <code>defaults</code> gives its own. The ports a <a href="nodes-and-types.html#hooks">hook</a> gives count too: <code>make_graph</code> calls it to learn them. Only the types a subgraph gives aren't known here, so outputs that a hook names by such a type are named in <code>outputs=</code>. If the hook then gives no outputs at all, <code>make_graph</code> raises <code>hook_outputs_not_named</code>.</p>
       <p><b>Ids.</b> A definition used twice gets <code>shout-1</code> and <code>shout-2</code>, so no node keeps the bare id <code>shout</code> for another to take over.</p>
       <p><b>What it raises.</b> <code>make_graph</code> raises one <a href="problems.html#moments"><code>InvalidCallError</code></a> with every fault it can see while writing. In the last call, <code>"lines"</code> isn't <code>"node.name"</code>, so it is <code>invalid_place</code> and that edge isn't written. With an edge left out, <code>make_graph</code> makes no automatic graph inputs or outputs, so a name clash that would only follow from the gap isn't listed.</p>
       <p><b>What it leaves to compiling.</b> It writes some faults as given: an input a node doesn't have, a value its type refuses, types that don't fit. <code>Graph.compile(...).problems</code> reports them.</p>
@@ -1162,7 +1161,7 @@ except InvalidCallError as error:
     <h2 id="hooks-h">Compiling works out the inputs and outputs a graph decides <span class="lvl pub">Public</span></h2>
     <p class="muted">A node can have a <a href="nodes-and-types.html#hooks"><code>compute_outputs</code></a> or <a href="nodes-and-types.html#hooks"><code>compute_added_inputs</code></a> <a href="nodes-and-types.html#hooks">hook</a>. Compiling calls it with the constant, or else the declared default, of each input it names. For a parameter annotated <code>type</code>, <code>compute_outputs</code> gets the type the edge into that input carries. A hook that raises an exception is a <a href="problems.html">problem</a> on its node, not an exception from <code>Graph.compile</code>. The hooks themselves are on <a href="nodes-and-types.html">the page about nodes</a>.</p>
   </div>
-      <p class="muted">The hook ran once, while compiling, with the constant <code>"small,big"</code> and the type <code>int</code> that <code>count.result</code> carries. Each output it returns defaults to <code>SKIPPED</code>, so the two are <a href="nodes-and-types.html#outputs">branches</a> and not required.</p>
+      <p class="muted">The hook ran twice, once for <code>make_graph</code> to learn the outputs and once while compiling. Each time it got the constant <code>"small,big"</code> and the type <code>int</code> that <code>count.result</code> carries. Each output it returns defaults to <code>SKIPPED</code>, so the two are <a href="nodes-and-types.html#outputs">branches</a> and not required.</p>
     </div>
     <div class="stack">
       <pre data-lang="py">calls = []
@@ -1179,13 +1178,12 @@ def route(value: Any, names: str, chosen: str) -> dict[str, Any]:
     return {chosen: value}
 
 graph = Graph.compile(make_graph(count, route,
-    edges=[("count.result", "route.value")], constants={"route.names": "small,big"},
-    outputs={"small": "route.small", "big": "route.big"}), registry)
+    edges=[("count.result", "route.value")], constants={"route.names": "small,big"}), registry)
 print(calls)
-print([(f.name, f.type, f.required) for f in graph.describe().nodes["route"].outputs])
-print(graph.run({"text": "hello", "chosen": "big"}).outputs)
+print([(f.name, f.type, f.required) for f in graph.describe().nodes["route"].outputs.values()])
+print(graph.run_sync({"text": "hello", "chosen": "big"}).outputs)
 </pre>
-      <pre class="out">[('small,big', &lt;class 'int'&gt;)]
+      <pre class="out">[('small,big', &lt;class 'int'&gt;), ('small,big', &lt;class 'int'&gt;)]
 [('small', 'int', False), ('big', 'int', False)]
 {'small': None, 'big': 5}</pre>
     </div>
@@ -1202,7 +1200,7 @@ print(graph.run({"text": "hello", "chosen": "big"}).outputs)
         <p class="eyebrow">Hooks</p>
         <h2 id="hook-raises-h">A hook that raises is a problem of its node</h2>
       </div>
-      <pre data-lang="py">broken = Graph.compile({"inputs": {"text": {}, "chosen": {}}, "nodes": {   # the record by hand: no graph outputs
+      <pre data-lang="py">broken = Graph.compile({"inputs": {"text": {}, "chosen": {}}, "nodes": {   # the record by hand
     "count": {"node": "count", "inputs": {"text": {"graph_input": "text"}}},
     "route": {"node": "route", "inputs": {
         "value": {"sources": [{"node": "count", "output": "result"}]},
@@ -1212,7 +1210,7 @@ for p in broken.problems:
 print(broken.describe().nodes["route"].found)</pre>
     </div>
     <div class="stack">
-      <pre class="out">compute_hook_raised ('route',) ValueError | The node couldn't work out its inputs and outputs: its hook raised ValueError. Check the node's constants and what is wired into it; its developer can find the details in the conductor log.
+      <pre class="out">compute_hook_raised ('nodes', 'route') ValueError | The node couldn't work out its inputs and outputs: its hook raised ValueError. Check the node's constants and what is wired into it; its developer can find the details in the conductor log.
 False</pre>
       <p class="muted">When the hook raised its own <code>ValueError</code>, the problem was <code>compute_hook_raised</code>. Its <code>ctx.error</code> is only the class name, and its message doesn't quote the exception's text, since that text might quote a value. The text and the traceback went to the <a href="running-and-streaming.html#failures"><code>conductor</code> logger</a>. <code>route</code> was left out, so <code>describe()</code> gives it <code>found</code> false.</p>
     </div>
@@ -1227,8 +1225,8 @@ False</pre>
     <div class="stack">
       <div class="section-head">
     <p class="eyebrow">Versions</p>
-    <h2 id="up-h"><code>registry.upgrade</code> moves one node of a saved record <span class="lvl pub">Public</span></h2>
-    <p class="muted">A record names each node's version, and compiling uses that version. To move it, a host calls <code>registry.upgrade(record, node_id, *, to=None)</code>, which runs each newer version's <a href="nodes-and-types.html#versions"><code>Upgrade</code></a> in turn and returns a new record. It compiles nothing.</p>
+    <h2 id="up-h"><code>registry.upgrade</code> moves a saved record to newer versions <span class="lvl pub">Public</span></h2>
+    <p class="muted">A record names each node's version, and compiling uses that version. To move them all, a host calls <code>registry.upgrade(record)</code>, and to move one, <code>registry.upgrade(record, node_id, to=None)</code>. It runs each newer version's <a href="nodes-and-types.html#versions"><code>Upgrade</code></a> in turn and returns a new record. It compiles nothing.</p>
   </div>
     </div>
     <pre data-lang="py">@node("shout", title="Shout", description="Shouts one text.")
@@ -1247,11 +1245,11 @@ saved = GraphRecord.model_validate({"inputs": {"text": {}}, "nodes": {"s": {"nod
     "text": {"graph_input": "text"}, "mark": {"constant": "?"}}}},
     "outputs": {"result": {"node": "s", "output": "result"}}})
 graph = Graph.compile(saved, versions)
-print(graph.problems == [], graph.run({"text": "hi"}).outputs)
-moved = versions.upgrade(saved, "s")
+print(graph.problems == [], graph.run_sync({"text": "hi"}).outputs)
+moved = versions.upgrade(saved)
 print(dumps(json.loads(moved.model_dump_json())))
-print(Graph.compile(moved, versions).run({"text": "hi"}).outputs)
-print(versions.upgrade(moved, "s") == moved)</pre>
+print(Graph.compile(moved, versions).run_sync({"text": "hi"}).outputs)
+print(versions.upgrade(moved) == moved)</pre>
   </div>
 </section>
 
@@ -1403,17 +1401,16 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
   }
   const NOTES = {
     base: "This is the record as it is. It compiles with no problems, and shout is called [once per item](series-and-tables.html#loop) of lines.result.",
-    unknown_node: "shout isn't compiled, so describe() gives it found false and no inputs, and no deprecation, since no definition was found. A node whose definition is found keeps its version's deprecation even when it doesn't compile. join.texts reads it and has no value, but join gets no [problem](problems.html) of its own.",
+    unknown_node: "shout isn't compiled, so describe() gives it found false and no inputs, and no deprecated text, since no definition was found. A node whose definition is found keeps its version's text even when it doesn't compile. join.texts reads it and has no value, but join gets no [problem](problems.html) of its own.",
     unknown_version: "The registry has shout at version 1 only. Compiling doesn't fall back to another version, so shout isn't compiled, as for an unknown node.",
-    edge_names_missing_node: "The [problem](problems.html) is on the input the edge leads into, shout.line. shout still compiles, with that one input missing. With no edge into shout.line, shout is in no [loop](series-and-tables.html#loop), so join.texts gets one value where it takes a Series. That is the second problem.",
-    unknown_output: "The message says which output isn't there, and describe() has the ones lines does have, so an editor can offer them. shout.line is missing, so shout is in no loop and join.texts gets one value, as when the edge names a missing node.",
+    unknown_source_node: "The [problem](problems.html) is on the input the edge leads into, shout.line. shout still compiles, with that one input missing. With no edge into shout.line, shout is in no [loop](series-and-tables.html#loop), so join.texts gets one value where it takes a Series. That is the second problem.",
     type_mismatch: "The node lines now uses count, which returns an int. The edge is refused from the declared types alone. Nothing has run. count returns one value, so shout is in no loop and join.texts gets one value too.",
     invalid_value: "The constant is checked by mark's type while compiling. The message says what the type refused and doesn't quote the value.",
     unknown_input: "The node has no input colour. Its other inputs keep their sources, and shout still runs per line in describe().",
     input_has_no_value: "A required input has no entry. The graph still compiles and describe() still draws lines. Running it would raise [InvalidCallError](problems.html#moments) with this [problem](problems.html). lines.text was the last entry that took the graph input text, so deleting it leaves text declared under inputs with nothing that takes it, and that is a problem of its own, graph_input_not_used: remove the declaration too.",
     several_edges_into_one_input: "A fourth node, more, is added. Several sources on one input must be alternatives, from different [branches](nodes-and-types.html#outputs) of one node. These two can both have a value on the same call. shout.line is missing then, so join.texts gets one value too.",
     cycle: "Every node on the cycle gets the [problem](problems.html). Compiling goes on from join, the first of them by id, so the edge into join.texts comes from a node not compiled yet, and that input is missing. The cycle wires lines.text to join instead of the graph input text, so text is declared and nothing takes it: graph_input_not_used.",
-    graph_output_not_found: "This [problem](problems.html) belongs to the graph, not to a node, so its [loc](subgraphs.html#places) is empty and no node is marked.",
+    unknown_output: "The message says which output isn't there, and describe() has the ones join does have, so an editor can offer them. This [problem](problems.html) is at the graph output, outputs.result in the record, so no node is marked. An edge from an output that isn't there has the same one, at the input it leads into.",
     one_of_constant_graph_input_sources: "This is a fault in the record's shape. Graph.compile raises instead of returning a Graph, so there's nothing to draw.",
     not_a_name: "A name can't contain . / @ or ~, since places are written with them. Reading the record refuses it where it's written.",
   };
@@ -1477,7 +1474,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
       m.append(el("path", { class: c, d: "M0 0 L10 5 L0 10 z" })); defs.append(m);
     });
     svg.append(defs);
-    const probNodes = new Set((b.problems || []).filter((p) => p.loc.length).map((p) => p.loc[0]));
+    const probNodes = new Set((b.problems || []).filter((p) => p.loc[0] === "nodes").map((p) => p.loc[1]));
     const edgesG = el("g", {}), nodesG = el("g", {});
     svg.append(edgesG, nodesG);
     Object.entries(b.record.nodes).forEach(([id, n]) => {
@@ -1492,7 +1489,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
         Object.entries(d.inputs).forEach(([name, mode], k) => {
           nodesG.append(el("text", { class: mode === "missing" ? "d-bad-text" : "d-small", x: pos[0] + 12, y: pos[1] + 38 + k * 14 }, name + " · " + mode));
         });
-        if (d.per_item_of) nodesG.append(el("text", { class: "d-acc-text", x: pos[0], y: pos[1] - 8 }, "per item of " + d.per_item_of));
+        if (d.loops_over) nodesG.append(el("text", { class: "d-acc-text", x: pos[0], y: pos[1] - 8 }, "per item of " + d.loops_over));
       } else if (d) {
         nodesG.append(el("text", { class: "d-bad-text", x: pos[0] + 12, y: pos[1] + 44 }, "found: false"));
       }
@@ -1526,7 +1523,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
     // graph outputs
     Object.entries(b.record.outputs || {}).forEach(([name, s]) => {
       const from = COL[s.node]; if (!from) return;
-      const bad = (b.problems || []).some((p) => p.type === "graph_output_not_found");
+      const bad = (b.problems || []).some((p) => p.loc[0] === "outputs" && p.loc[1] === name);
       const x = from[0] + W, y = from[1] + 20;
       edgesG.append(el("path", { class: bad ? "d-line bad" : "d-line", d: `M${x} ${y} L${x + 34} ${y}`, "marker-end": bad ? "url(#ar-b)" : "url(#ar-n)" }));
       edgesG.append(el("text", { class: bad ? "d-bad-text" : "d-label", x: x + 40, y: y + 4 }, name));
@@ -1552,7 +1549,7 @@ const BREAKS = JSON.parse(document.getElementById("breaks-data").textContent);
     const ps = b.raised || b.problems;
     if (ps.length) {
       html += '<ul class="plist">' + ps.map((p) =>
-        '<li><span class="ptype">' + esc(p.type) + (p.error ? " &middot; " + esc(p.error) : "") + '</span><span class="ploc">loc ' + esc("(" + p.loc.map((x) => JSON.stringify(x)).join(", ") + (p.loc.length === 1 ? "," : "") + ")") + '</span><span class="pmsg">' + esc(p.msg) + "</span></li>").join("") + "</ul>";
+        '<li><span class="ptype">' + esc(p.type) + '</span><span class="ploc">loc ' + esc("(" + p.loc.map((x) => JSON.stringify(x)).join(", ") + (p.loc.length === 1 ? "," : "") + ")") + '</span><span class="pmsg">' + esc(p.msg) + "</span></li>").join("") + "</ul>";
     } else {
       html += '<p class="small">graph.problems is [].</p>';
     }

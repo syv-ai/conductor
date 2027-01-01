@@ -1,7 +1,7 @@
 """Filling a sentence from a ``ctx``, and checking one a host gives.
 
 A sentence is text with a field such as ``{input}`` where a value goes. A kind of problem has one, and a host gives its
-own for a kind or for an error in ``ctx.errors`` (``ProblemCatalogue.with_sentences``). All are filled by the one rule
+own for a kind or for an error in ``ctx.errors`` (``ProblemCatalogue.reword``). All are filled by the one rule
 the reference states ("How a sentence is filled").
 """
 
@@ -52,21 +52,21 @@ def filled(sentence: str, ctx: Mapping[str, object], nothing: str = "none") -> s
     return _FIELD.sub(value, sentence)
 
 
-def sentence_faults(code: str, sentence: object, keys: Collection[str]) -> list[str]:
-    """Returns what is wrong with a host's sentence for ``code``, one text per fault.
+def sentence_faults(worded: str, sentence: object, keys: Collection[str]) -> list[str]:
+    """Returns what is wrong with a host's sentence for ``worded``, one text per fault.
 
     Args:
-        code: The code of the problem or the error it is for.
+        worded: What the sentence is for, the type of a problem or of an error.
         sentence: The host's sentence. It may come from a file of translations, so it may be anything.
         keys: The keys its fields may name.
     """
     if not isinstance(sentence, str):
-        return [f"the sentence for '{code}' is a {type(sentence).__name__}, not text"]
+        return [f"the sentence for '{worded}' is a {type(sentence).__name__}, not text"]
     faults = []
     if re.search(r"[{}]", _FIELD.sub("", sentence)):
-        faults.append(f"the sentence for '{code}' has a brace that is no field such as {{name}}")
+        faults.append(f"the sentence for '{worded}' has a brace that is no field such as {{name}}")
     faults += [
-        f"the sentence for '{code}' has {{{name}}}, and the ctx of '{code}' has {comma_separated(keys, empty='no keys')}"
+        f"the sentence for '{worded}' has {{{name}}}, and the ctx of '{worded}' has {comma_separated(keys, empty='no keys')}"
         for name in dict.fromkeys(_FIELD.findall(sentence))
         if name not in keys
     ]

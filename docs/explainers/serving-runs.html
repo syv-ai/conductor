@@ -512,7 +512,7 @@ body { margin: 0; }
       <pre data-lang="py" data-run="no">worker = Worker(
     store,
     nodes_for=lambda metadata: registry,
-    context=lambda run_id, metadata, stop: ...,
+    context=run_context,  # an async context manager
 )</pre>
     </div>
     <div>
@@ -719,9 +719,9 @@ def dumps(value):
 </script>
       <pre data-lang="py">registry = NodeRegistry()
 
-@registry.node("approve", title="Approve",
-                description="Approves an amount, or asks.", asks=True)
+@registry.node("approve", asks=True)
 def approve(amount: int) -> bool:
+    """Approves an amount, or asks."""
     if amount &lt; 1000:
         return True
     raise Ask(f"Approve {amount} kr.?")
@@ -802,7 +802,7 @@ row.state = {
     "finished": 0,
     "waiting": 1,
     "skipped": 0,
-    "none_input": 0,
+    "left_out": 0,
     "known": 1,
     "total": 1,
     "nodes": {
@@ -810,7 +810,7 @@ row.state = {
         "finished": 0,
         "waiting": 1,
         "skipped": 0,
-        "none_input": 0,
+        "left_out": 0,
         "known": 1,
         "total": 1
       }
@@ -841,7 +841,7 @@ events:
     <p class="eyebrow">worker.py, held_run.py</p>
     <h2 id="load-h">Every load compiles the graph again</h2>
     <p class="muted">No worker keeps a compiled graph or a <code>Run</code> in memory between calls. Each time it needs the run, it builds it from the row with <code>Run.from_json(row.run, Graph.compile(row.graph, nodes))</code>. So any worker can pick up any run. <a href="saved-runs-and-reuse.html#saved">Saved runs and reuse</a> explains <code>to_json</code> and <code>from_json</code>.</p>
-    <p class="muted">Your <code>nodes_for</code> and <code>context</code> are called on a thread, never on the event loop, so either may read a database. The held run passes the run's id to <code>context</code>, as <code>context(run_id, metadata, stop)</code>, and sets it before it starts, so <code>current_run_id()</code> gives it in both, and in every node call on any thread. <code>run_id_filter</code>, added to your log handler, puts it on each record as <code>record.run_id</code>. Calling them on a thread is a change from 2.0: one that needs the running loop now fails.</p>
+    <p class="muted">Your <code>nodes_for</code> is called on a thread, so it may read a database. Your <code>context</code> is an async context manager, entered on the event loop before a resume call and left after it, so it can open a session for the call and close it. The held run passes the run's id to <code>context</code>, as <code>context(run_id, metadata, stop)</code>, and sets it before it starts, so <code>current_run_id()</code> gives it in both, and in every node call on any thread. <code>run_id_filter</code>, added to your log handler, puts it on each record as <code>record.run_id</code>.</p>
   </div>
   <figure>
     <div class="fig">
@@ -1056,13 +1056,15 @@ from conductor import Series
 calls = []
 
 
-@registry.node("many", title="Many", description="Gives n numbers.")
+@registry.node("many")
 def many(n: int) -> Series[int]:
+    """Gives n numbers."""
     return list(range(n))
 
 
-@registry.node("slow", title="Slow", description="Takes its time.")
+@registry.node("slow")
 def slow(x: int) -> int:
+    """Takes its time."""
     time.sleep(0.02)
     calls.append(x)
     return x
@@ -1077,8 +1079,8 @@ def who(owner):
 
 
 def log(run_id, rev, changes, written):
-    """Prints each update that writes owner with the status, without its rev, which depends on timing."""
-    if "owner" in changes and "status" in changes:
+    """Prints each update that wrote owner with the status, without its rev, which depends on timing."""
+    if written and "owner" in changes and "status" in changes:
         lease = changes["lease_until"]
         until = "now + lease" if lease else lease
         back = " (handed back)" if lease == 0.0 else ""
@@ -1230,7 +1232,7 @@ print("responses of /runs/{run_id}",
     list(paths["/runs/{run_id}"]["get"]["responses"]))
 print("responses of /runs/{run_id}/resume",
     list(paths["/runs/{run_id}/resume"]["post"]["responses"]))
-print("SERVING_PROBLEMS:", [kind.code for kind in SERVING_PROBLEMS])
+print("SERVING_PROBLEMS:", [kind.type for kind in SERVING_PROBLEMS])
 print("STATUS:", STATUS)</pre>
   </div>
   </div>
@@ -1244,12 +1246,12 @@ print("STATUS:", STATUS)</pre>
     <div>
       <div class="section-head">
         <p class="eyebrow">Sample 4, what it printed</p>
-        <h2 id="routes-printed-h">Every refusal is a list of problems, and its first code picks the status</h2>
+        <h2 id="routes-printed-h">Every refusal is a list of problems, and its first type picks the status</h2>
       </div>
-      <p class="muted">Every refusal here is <code>{"detail": [problem, ...]}</code>, a list of conductor <a href="problems.html">problems</a>, and the first problem's code picks the status from <code class="int" title="Internal">STATUS</code>, which gives 422 to any code it doesn't list. The OpenAPI entries list the statuses each route declares.</p>
+      <p class="muted">Every refusal here is <code>{"detail": [problem, ...]}</code>, a list of conductor <a href="problems.html">problems</a>, and the first problem's type picks the status from <code class="int" title="Internal">STATUS</code>, which gives 422 to any type it doesn't list. The OpenAPI entries list the statuses each route declares.</p>
       <p class="muted">The decline went to a run that wasn't running, so it was given to the run at once, with no resume call. That is why the events end with a second <code>run_end</code> and no <code>run_start</code> before it.</p>
-    <h3 id="serving-problems">The worker's own codes</h3>
-    <p class="muted"><code>SERVING_PROBLEMS</code> holds them, as sample 4 prints, and everything else a route refuses with is conductor's own, on the <a href="../problems/">problems page</a>. What each of the worker's codes means, with its status and its <code>ctx</code>, is in <a href="../serving-runs/#when-a-call-is-refused">Serving runs over HTTP</a>, which fills them in from the catalogue itself.</p>
+    <h3 id="serving-problems">The worker's own problems</h3>
+    <p class="muted"><code>SERVING_PROBLEMS</code> holds them, as sample 4 prints, and everything else a route refuses with is conductor's own, on the <a href="../problems/">problems page</a>. What each of the worker's problems means, with its status and its <code>ctx</code>, is in <a href="../serving-runs/#when-a-call-is-refused">Serving runs over HTTP</a>, which fills them in from the catalogue itself.</p>
     </div>
     <div class="sample dense">
       <p class="label">What it printed · the <code>STATUS</code> line <span class="lvl int">Internal</span></p>
@@ -1262,8 +1264,8 @@ GET /runs/{id}, four of its keys:
   "refused": {}
 }
 waiting ids: ['approve~60a01e27']
-GET as bo 404 [('no_such_run', {})]
-GET unknown id 404 [('no_such_run', {})]
+GET as bo 404 [('unknown_run', {})]
+GET unknown id 404 [('unknown_run', {})]
 POST resume, new limit 409 [('new_item_limit_not_taken', {'status': 'waiting'})]
 POST answers, wrong type 422 [('invalid_answer', {'waiting_id': 'approve~60a01e27', 'reason': 'Input should be a valid boolean', 'errors': [{'type': 'bool_type', 'loc': [], 'msg': 'Input should be a valid boolean'}]})]
 POST declines, stale id 422 [('answer_stale', {'waiting_id': 'approve~00000000', 'current': 'approve~60a01e27'})]
@@ -1273,8 +1275,8 @@ GET after the decline declined answer_declined {'reason': 'Over budget'} waiting
 event types: ['run_start', 'node_start', 'node_waiting', 'run_end', 'run_end']
 responses of /runs/{run_id} ['200', '404', '422']
 responses of /runs/{run_id}/resume ['202', '404', '409', '422']
-SERVING_PROBLEMS: ['no_such_run', 'new_item_limit_not_taken', 'raised_outside_a_node']
-STATUS: {'no_such_run': 404, 'new_item_limit_not_taken': 409}</pre>
+SERVING_PROBLEMS: ['unknown_run', 'new_item_limit_not_taken', 'raised_outside_a_node']
+STATUS: {'unknown_run': 404, 'new_item_limit_not_taken': 409}</pre>
     </div>
   </div>
 </section>
@@ -1339,9 +1341,9 @@ app.include_router(run_router(worker, metadata=current_member, run_filter=team_r
       <p class="cost"><b>Cost:</b> the read before that write still fetches the whole row, <code>run</code> and <code>outcome</code> included.</p>
     </article>
     <article class="choice">
-      <h3>A body with a graph is read once, as text.</h3>
-      <p><code>POST /runs</code>, <code>/estimate</code> and <code>/compile</code> read their body with conductor's <a href="graph-record-and-compiling.html#read-json"><code>read_json</code></a>, so a key written twice, such as two nodes with one id, is a 422 <a href="graph-record-and-compiling.html#walls"><code>invalid_record</code></a> rather than a node quietly dropped.</p>
-      <p class="cost"><b>Cost:</b> FastAPI doesn't parse these bodies, so it can't derive their schema. <code>bodies.py</code>'s <code class="int" title="Internal">declared()</code> builds it from the model and inlines every <code>$ref</code>, and it goes in through <code>openapi_extra</code>. Your OpenAPI page shows the schema all the same.</p>
+      <h3>Every body is read once, by conductor.</h3>
+      <p>The routes take their bodies as models, as any FastAPI route does, and their route class, <code>RefusalRoute</code>, parses the JSON with conductor's <a href="graph-record-and-compiling.html#read-json"><code>read_json</code></a>, so a key written twice, such as two nodes with one id, is a 422 <a href="graph-record-and-compiling.html#walls"><code>repeated_key</code></a> rather than a node quietly dropped.</p>
+      <p class="cost"><b>Cost:</b> Python's JSON parser calls back for every object in the body, to see each of its keys.</p>
     </article>
   </div>
 </section>

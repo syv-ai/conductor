@@ -28,11 +28,12 @@ import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar, get_args, get_origin
 
-from conductor._internal.base import union_of
+from conductor._internal.base import annotated, union_of
 
 from .hint import (
     a_number,
     aliased,
+    allows_extra,
     field_hints,
     has_own_config,
     is_alias,
@@ -49,33 +50,51 @@ if TYPE_CHECKING:
     from .choice import Choice
 
 
-def fit(target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool) -> bool:
+#: How well a type fits another, each word asking more than the one before:
+#:
+#: - ``may``: a value of it may be taken, and each is checked on its call. ``int`` may fit ``Param(ge=0)``.
+#: - ``always``: every value of it is taken, though one may be converted. ``int`` always fits ``float``.
+#: - ``as_it_is``: every value of it is a value of the other already. ``int`` fits ``int | str`` as it is.
+Fit = Literal["may", "always", "as_it_is"]
+
+#: The pairs of types ``_fit`` has met that hold so far, in the order it met them: a target, a source and how well it
+#: asks them to fit. Only types that may hold themselves are kept, an alias or a ``TypedDict``.
+_Met = list[tuple[Any, Any, Fit]]
+
+
+def fit(target: Any, source: Any, bound: dict[TypeVar, Any], how: Fit) -> bool:
     """Says whether a value of type ``source`` may be passed where ``target`` is expected.
 
     Along the way it binds the type variables in ``target``. For ``target`` ``list[T]`` and ``source``
     ``list[int]``, it returns ``True`` and binds ``T`` to ``int``.
 
-    A ``None`` that arrives as the whole value never reaches an input that doesn't take ``None``: the node isn't
+    A ``None`` that is the whole value never reaches an input that doesn't take ``None``: the node isn't
     called for it, and a loop's ``None`` items are left out of the list an input collects. So ``source`` is
     compared without that ``None``, and ``int | None`` fits ``int``. Inside a value, ``None`` is a value like any
     other, which ``target`` must take: ``list[int | None]`` doesn't fit ``list[int]``. The one place the whole
     value's ``None`` still counts is a ``Literal`` source, which lands when the target takes one of its values:
     ``Literal["x"] | None`` lands on a target that takes ``None`` beside its choices.
 
+    A type may hold itself, as ``type Tree = dict[str, Tree]`` does. Two such types fit when everything on the way
+    down to the same two again does.
+
     Args:
         target: The type expected, which may have type variables.
         source: The type arriving, which has none.
         bound: What each type variable is bound to so far. New bindings are added to it. When a variable appears
             in two places, it is bound to the union of what arrives at each.
-        exact: Ask a stricter question instead: is every ``source`` value already a ``target`` value as it is, so
-            that it needs no checking or converting? A ``TypedDict`` read by a pydantic config of its own holds
-            no other type, since the config may change a value, as ``str_to_lower`` does; so does a model or
-            pydantic dataclass that revalidates instances (``revalidate_instances``).
+        how: How well it has to fit (``Fit``). For ``always`` and ``as_it_is``, a limit, choices or a check of the
+            target's fits a source with the same ones, and no other but a ``Literal`` whose values it takes. A
+            ``TypedDict`` read by a pydantic config of its own fits no other type, since the config may change or refuse
+            a value; so does a model or pydantic dataclass that revalidates instances (``revalidate_instances``).
     """
     if target == source:
         return True
     whole, may_be_none = _split_off_none(source)
-    return _fit(target, whole, bound, exact, may_be_none=may_be_none)
+    if how != "may" and get_origin(source) is Annotated:
+        # the source's own limits, which the target may have too
+        whole = annotated(whole, *get_args(source)[1:])
+    return _fit(target, whole, bound, how, [], may_be_none=may_be_none)
 
 
 def _split_off_none(hint: Any) -> tuple[Any, bool]:
@@ -101,15 +120,62 @@ def _split_off_none(hint: Any) -> tuple[Any, bool]:
 
 
 def _fit(
-    target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool, *, may_be_none: bool = False
+    target: Any,
+    source: Any,
+    bound: dict[TypeVar, Any],
+    how: Fit,
+    met: _Met,
+    *,
+    may_be_none: bool = False,
 ) -> bool:
-    """Says what ``fit`` says, for a ``source`` without the ``None`` its whole value may be.
+    """Says what ``fit`` says, for a ``source`` as it reaches ``target``.
 
-    ``may_be_none`` says whether the whole value may be ``None``, which only a ``Literal`` source asks.
+    Args:
+        target: As for ``fit``.
+        source: As for ``fit``.
+        bound: As for ``fit``.
+        how: As for ``fit``.
+        met: The pairs met so far. One met again counts as fitting: it is being compared further out, or it was
+            compared already.
+        may_be_none: Whether the whole value may be a ``None`` that was taken off ``source``, which only a ``Literal``
+            source asks.
     """
     if target == source:
         return True
-    (bare, param, others), source = split_hint(target), split_hint(source)[0]
+    may_hold_itself = (
+        is_alias(target) or is_alias(source) or (is_typed_dict(target) and is_typed_dict(source))
+    )
+    # a type variable holds nothing, and has to be bound each time it is met
+    if isinstance(target, TypeVar) or not may_hold_itself:
+        return _parts_fit(target, source, bound, how, met, may_be_none=may_be_none)
+    # compared, not hashed: a hint's metadata may have no hash
+    if (target, source, how) in met:
+        return True
+    before = len(met)
+    met.append((target, source, how))
+    fits = _parts_fit(target, source, bound, how, met, may_be_none=may_be_none)
+    has_type_variables = bool(getattr(target, "__parameters__", None))
+    # What was found on the way holds only if this pair does. A type with variables is compared each time, to bind them.
+    if not fits or has_type_variables:
+        del met[before:]
+    return fits
+
+
+def _parts_fit(
+    target: Any,
+    source: Any,
+    bound: dict[TypeVar, Any],
+    how: Fit,
+    met: _Met,
+    *,
+    may_be_none: bool,
+) -> bool:
+    """Says what ``_fit`` says, by comparing what ``target`` and ``source`` are made of. They aren't equal."""
+    whole = source
+    (bare, param, others), (source, source_param, source_others) = (
+        split_hint(target),
+        split_hint(source),
+    )
     checked = bool(param.limits or param.choices is not None or others)
     # the values a Literal source names, or a union of them, maybe with None; a str beside them may be any text
     members = union_members(source)
@@ -130,9 +196,11 @@ def _fit(
         landing = [*values, None] if may_be_none else values
         if not any(checks.takes_value(value) for value in landing):
             return False
-        if not _fit(target, classes, bound, False):
+        if not _fit(target, classes, bound, "may", met):
             return False
-        return not exact or all(checks.takes_value(value, as_it_is=True) for value in values)
+        return how == "may" or all(
+            checks.takes_value(value, as_it_is=how == "as_it_is") for value in values
+        )
     if checked:
         # a limit, a choice or a validator may refuse a value of the right class, so it is checked on each call,
         # unless the target's choices are of a kind of JSON the source never gives, and every call would fail
@@ -142,7 +210,18 @@ def _fit(
             and _gives_none_of(source, bare, choices)
         ):
             return False
-        return not exact and _fit(bare, source, bound, False)
+        if how == "may":
+            return _fit(bare, source, bound, "may", met)
+        same_checks = (param.limits, param.choices, others) == (
+            source_param.limits,
+            source_param.choices,
+            source_others,
+        )
+        # a limit written before a validator checks another value than one after it
+        same_order = get_args(target)[1:] == get_args(whole)[1:]
+        # a check of the host's own may refuse the value a conversion makes
+        own_checks = "as_it_is" if others else how
+        return same_checks and same_order and _fit(bare, source, bound, own_checks, met)
     target = bare
     if target == source:
         return True
@@ -151,29 +230,38 @@ def _fit(
             aliased(target) if is_alias(target) else target,
             aliased(source) if is_alias(source) else source,
             bound,
-            exact,
+            how,
+            met,
         )
     if isinstance(target, TypeVar):
-        if target.__bound__ is not None and not _fit(target.__bound__, source, {}, exact):
+        if target.__bound__ is not None and not _fit(target.__bound__, source, {}, how, met):
             return False
         bound[target] = bound[target] | source if target in bound else source
         return True
     if target is Any:
         return True
     if source is Any:
-        return not exact
+        return how == "may"
     targets, sources = union_members(target), union_members(source)
     if len(targets) > 1 or len(sources) > 1:
-        # Each arriving member goes to a member that holds it as it is, else to a bare type variable, else to any
+        # Each arriving member goes to a member that takes it as it is, else to a bare type variable, else to any
         # member that may take it. So a type variable binds only what no other member holds: fed int | None,
         # T | None binds T to int, and fed int, T | float binds T to int, since float takes an int only by converting.
         variables = [option for option in targets if isinstance(option, TypeVar)]
         plain = [option for option in targets if not isinstance(option, TypeVar)]
-        tries = [(option, True) for option in plain]
-        tries += [(option, exact) for option in (*variables, *plain)]
+        # a member with a limit holds a source with the same limit, which its members don't have
+        if (
+            how != "may"
+            and len(targets) > 1
+            and get_origin(whole) is Annotated
+            and any(_fit(option, whole, {}, how, met) for option in plain)
+        ):
+            return True
+        tries: list[tuple[Any, Fit]] = [(option, "as_it_is") for option in plain]
+        tries += [(option, how) for option in (*variables, *plain)]
         for one in sources:
-            for option, holding in tries:
-                if _fit(option, one, trial := dict(bound), holding):
+            for option, one_fits in tries:
+                if _fit(option, one, trial := dict(bound), one_fits, met):
                     bound.update(trial)
                     break
             else:
@@ -181,30 +269,37 @@ def _fit(
         return True
     if get_origin(target) is Literal:
         # a value of the right class may be one of them, so it is checked on each call
-        return not exact and _fit(literal_classes(target), source, bound, False)
+        return how == "may" and _fit(literal_classes(target), source, bound, "may", met)
     target_class, source_class = get_origin(target) or target, get_origin(source) or source
     if is_typed_dict(source):
         given = types_and_left_out(field_hints(source))
+        # a key the source doesn't name may hold anything, where the source keeps one
+        more_keys = allows_extra(source_class)
         # a TypedDict fits by its keys: every key the target requires must be there for sure, and every key both
         # name must have a type that fits; a key the target may do without may be missing
         if is_typed_dict(target):
-            if exact and has_own_config(target_class):
+            if how != "may" and has_own_config(target_class):
                 # a row read by a config of its own, such as str_to_lower, may change a value of another type
                 return False
             expected = types_and_left_out(field_hints(target))
             # a check drops the keys the target doesn't name, so the value isn't the same as it was
-            same = not exact or expected.keys() == given.keys()
-            return same and all(
-                left_out
+            if how == "as_it_is" and (expected.keys() != given.keys() or more_keys):
+                return False
+            # a key the source doesn't name may still be there, with a value of any type
+            return all(
+                left_out and how == "may"
                 if key not in given
-                else (left_out or not given[key][1]) and _fit(hint, given[key][0], bound, exact)
+                else (left_out or not given[key][1]) and _fit(hint, given[key][0], bound, how, met)
                 for key, (hint, left_out) in expected.items()
             )
         if target_class is not dict:
             return False
         key, value = get_args(target) or (Any, Any)
-        return _fit(key, str, bound, exact) and all(
-            _fit(value, hint, bound, exact) for hint, _ in given.values()
+        # what the other keys hold isn't known, so it binds no type variable
+        return (
+            _fit(key, str, bound, how, met)
+            and all(_fit(value, hint, bound, how, met) for hint, _ in given.values())
+            and (not more_keys or _fit(value, Any, {}, how, met))
         )
     if is_typed_dict(target) or not (
         isinstance(target_class, type) and isinstance(source_class, type)
@@ -212,26 +307,46 @@ def _fit(
         return False
     if issubclass(source_class, bool) and a_number(target_class):
         return False
-    widened = not exact and (
-        (target_class is float and issubclass(source_class, int))
-        or issubclass(source_class, accepted_classes(target_class))
+    # what makes a host's class of an accepted one may refuse a value
+    widened = (how != "as_it_is" and target_class is float and issubclass(source_class, int)) or (
+        how == "may" and issubclass(source_class, accepted_classes(target_class))
     )
     if not (issubclass(source_class, target_class) or widened):
         return False
-    if exact and source_class is not target_class and revalidates_instances(target_class):
-        # pydantic reads a subclass's instance again by the target's own config, which may change it
+    if (
+        how != "may"
+        and not widened
+        and source_class is not target_class
+        and not _keeps(target_class, source_class)
+    ):
         return False
     if target_class is tuple:
-        return _tuple_fits(target, source, bound, exact)
+        return _tuple_fits(target, source, bound, how, met)
     expected_args, given_args = get_args(target), get_args(source)
-    if not given_args:  # a bare generic like ``list`` says nothing about its items
-        return not (exact and expected_args)
-    return len(expected_args) != len(given_args) or all(
-        _fit(a, b, bound, exact) for a, b in zip(expected_args, given_args, strict=True)
-    )
+    if how != "may" and source_class is tuple and given_args:
+        # another collection has one type for its items, which each of the tuple's has to fit. As for ``may``, a
+        # tuple binds no variable there.
+        items = [item for item in given_args if item is not Ellipsis]
+        return all(_fit(expected, one, {}, how, met) for expected in expected_args for one in items)
+    # a bare generic like ``list`` says nothing about its items
+    if len(expected_args) != len(given_args):
+        return how == "may" or not expected_args
+    return all(_fit(a, b, bound, how, met) for a, b in zip(expected_args, given_args, strict=True))
 
 
-def _tuple_fits(target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool) -> bool:
+def _keeps(target_class: type, source_class: type) -> bool:
+    """Says whether ``target_class`` takes an instance of its subclass ``source_class`` as it is.
+
+    It doesn't where pydantic reads the instance again by a config of the target's own, which may change it. Nor does
+    a ``date`` take a ``datetime``, though Python makes one a subclass of the other: it takes only one at midnight, and
+    makes a ``date`` of it.
+    """
+    if target_class is datetime.date and issubclass(source_class, datetime.datetime):
+        return False
+    return not revalidates_instances(target_class)
+
+
+def _tuple_fits(target: Any, source: Any, bound: dict[TypeVar, Any], how: Fit, met: _Met) -> bool:
     """Says whether a tuple type ``source`` fits the tuple type ``target``, as ``_fit`` does.
 
     ``tuple[X, ...]`` holds any number of ``X``, and any other tuple exactly its items, ``tuple[()]`` none. So a
@@ -244,15 +359,15 @@ def _tuple_fits(target: Any, source: Any, bound: dict[TypeVar, Any], exact: bool
         return True
     expected = get_args(target)
     if get_origin(source) is None:
-        return not exact
+        return how == "may"
     given = get_args(source)
     if expected[-1:] == (Ellipsis,):
         items = given[:1] if given[-1:] == (Ellipsis,) else given
-        return all(_fit(expected[0], item, bound, exact) for item in items)
+        return all(_fit(expected[0], item, bound, how, met) for item in items)
     if given[-1:] == (Ellipsis,):
-        return not exact and all(_fit(item, given[0], bound, False) for item in expected)
+        return how == "may" and all(_fit(item, given[0], bound, "may", met) for item in expected)
     return len(expected) == len(given) and all(
-        _fit(a, b, bound, exact) for a, b in zip(expected, given, strict=True)
+        _fit(a, b, bound, how, met) for a, b in zip(expected, given, strict=True)
     )
 
 

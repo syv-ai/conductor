@@ -15,7 +15,7 @@ Each example runs through the engine, as a graph of that one node with the examp
 
 Each problem it finds is a ``Problem``, and its ``loc`` is ``(node_id, version)``. Where a check fails because of a
 problem conductor reports, such as a graph that doesn't compile, it gives one problem for each problem behind it, with
-that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``loc`` in ``ctx.loc``. Here is what each code means:
+that problem's message in ``ctx.reason``, its type in ``ctx.problem`` and its ``loc`` in ``ctx.loc``. Here is each of its own, by type:
 
 - ``hook_failed``: a ``compute_added_inputs`` or ``compute_outputs`` hook fails when it is called with the node's
   defaults and made-up values. ``example_hook_failed``: it fails on an example.
@@ -30,14 +30,14 @@ that problem's message in ``ctx.reason``, its code in ``ctx.problem`` and its ``
   leaves it out.
 - ``upgrade_broken``: ``registry.upgrade`` refuses to move a graph saved with an older version of the node to the
   newest, or the graph it returns doesn't compile. A newest version that no graph can use is told at that version
-  alone, by ``subgraph_broken`` or the codes about the context.
+  alone, by ``subgraph_broken`` or the two about the context.
 - ``changed_its_inputs``: the node changed a value it was given.
 - ``example_run_failed``: an example didn't run to the end, or to a pause for a person. ``example_not_compiled``: its graph
   of one node doesn't compile. ``example_refused``: running it is refused, as for a missing context.
 - ``example_for_no_node``: an example names a node or a version that isn't in the registry. Its ``loc`` is
   ``(node_id,)`` when the example gives no version.
 
-The two about the context are the codes a graph with such a node gets, in ``PROBLEMS``. The others are
+The two about the context are the problems a graph with such a node gets, in ``PROBLEMS``. The others are
 ``check_registry``'s own, in ``REGISTRY_CHECK_PROBLEMS``, and aren't in ``PROBLEMS``. A developer sees them when a test
 fails, and a host never meets them. Each one, with an example, is on the problems page: ``python -m conductor.about problems``.
 
@@ -61,10 +61,11 @@ from typing import Any, Literal
 
 import polars as pl
 from pydantic import BaseModel, ValidationError
-from typing_extensions import sentinel
+from typing_extensions import is_typeddict, sentinel
 
+from conductor._internal.base import GraphInputEntry
 from conductor._internal.context import ContextParameter
-from conductor._internal.graph import Graph
+from conductor._internal.graph import Graph, InstanceValidator
 from conductor._internal.node import (
     EventValidator,
     FunctionDefinition,
@@ -72,7 +73,9 @@ from conductor._internal.node import (
     NodeDefinition,
     SubgraphDefinition,
     context_parameter,
+    hooks_of,
     input_ports,
+    is_async,
     required_constants,
     required_inputs,
 )
@@ -80,7 +83,6 @@ from conductor._internal.port import Port
 from conductor._internal.problem import InvalidCallError, Problem
 from conductor._internal.record import (
     ConstantEntry,
-    GraphInputEntry,
     GraphInputRecord,
     GraphRecord,
     InputEntry,
@@ -90,7 +92,7 @@ from conductor._internal.record import (
 from conductor._internal.registry import NodeRegistry
 from conductor._internal.run import CALL_SCOPE, CallScope
 from conductor._internal.table import own_copy
-from conductor._internal.types import Param
+from conductor._internal.types import Param, type_fields
 
 from . import problems
 from .problems import REGISTRY_CHECK_PROBLEMS
@@ -116,12 +118,16 @@ def check_registry[C](
         examples: Calls to make, by node id. Each call is a mapping from input name to value, such as
             ``{"upper": [{"text": "hi"}]}``. For an older version of a node, use ``(id, version)`` as the key. A
             node with no example has its hooks checked, but its function is never called.
-        context: The run's context, passed to each example's run the way ``graph.run(context=...)`` takes it.
+        context: The run's context, passed to each example's run the way ``graph.run_sync(context=...)`` takes it.
             It is needed when the registry's nodes take ``Context[X]``.
 
     Returns:
         The problems found. Those about ``examples`` come first, then each node's, in the registry's order.
+
+    Raises:
+        InvalidCallError: ``invalid_argument`` if ``registry`` isn't a ``NodeRegistry``.
     """
+    _require_a_registry(registry, "check_registry")
     found: list[Problem] = []
     by_version: dict[tuple[str, int], list[Mapping[str, Any]]] = {}
     for key, calls in examples.items():
@@ -136,7 +142,7 @@ def check_registry[C](
         else:
             place = key
         by_version.setdefault(place, []).extend(calls)
-    for definition in registry:
+    for definition in registry.values():
         found += _problems_of(definition, registry, by_version, context)
     return found
 
@@ -161,7 +167,7 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
             read(Document(pages=["a"]))
 
     With a registry that names no ``event_type``, a stream drops what a node emits, and so does this: the list stays
-    empty. A graph run inside the block sets its own scope for each call, as it always does, so ``run.resume()``
+    empty. A graph run inside the block sets its own scope for each call, as it always does, so ``run.resume_sync()``
     there still drops what its nodes emit.
 
     Args:
@@ -172,8 +178,9 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
 
     Raises:
         InvalidCallError: ``invalid_event``, as the block ends, for the first value the type refused, if the block
-            didn't raise it itself.
+            didn't raise it itself. ``invalid_argument`` if ``registry`` isn't a ``NodeRegistry``.
     """
+    _require_a_registry(registry, "emitted")
     events: list[Any] = []
     event_type = registry.event_type
     scope = CallScope(EventValidator(event_type), events.append) if event_type is not None else None
@@ -186,6 +193,17 @@ def emitted(registry: NodeRegistry[Any], /) -> Iterator[list[Any]]:
             scope.close()
     if scope is not None and scope.refused is not None:
         raise InvalidCallError([scope.refused])
+
+
+def _require_a_registry(given: Any, function: str) -> None:
+    """Refuses what ``function`` was given if it isn't a registry.
+
+    Raises:
+        InvalidCallError: ``invalid_argument``.
+    """
+    InstanceValidator(NodeRegistry, named="NodeRegistry", function=function, argument="registry")(
+        given
+    )
 
 
 def _problems_of(
@@ -318,7 +336,7 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     The node is compiled in a graph of its own, which calls its hooks. Its inputs keep their defaults. Each
     required input that takes only a constant gets a made-up value, so the hooks have a value to read.
     """
-    if version.compute_added_inputs is None and version.compute_outputs is None:
+    if isinstance(version, SubgraphDefinition) or not hooks_of(version):
         return []
     values = _made_up_values(
         {name: input_ports(version)[name] for name in required_constants(version)}
@@ -328,7 +346,7 @@ def _hook_problems(version: NodeDefinition, registry: NodeRegistry[Any]) -> list
     failed = [
         p
         for p in Graph.compile(_one_node_graph(version, values), registry).problems
-        if p.type in Hook.failure_codes
+        if p.type in Hook.failure_types
     ]
     return [
         problems.hook_failed(
@@ -374,7 +392,7 @@ def _upgrade_problems(
             loc=list(p.loc),
         )
         for p in behind
-        if p.type not in ContextParameter.unfit_codes
+        if p.type not in ContextParameter.unfit_types
     ]
 
 
@@ -401,7 +419,7 @@ def _run_problems(
     if graph.problems:
         return _not_compiled(version, graph.problems)
     try:
-        run = graph.run(context=context)
+        run = graph.run_sync(context=context)
     except InvalidCallError as refused:
         return [
             problems.example_refused(
@@ -434,7 +452,7 @@ def _not_compiled(version: NodeDefinition, graph_problems: Sequence[Problem]) ->
     return [
         (
             problems.example_hook_failed
-            if p.type in Hook.failure_codes
+            if p.type in Hook.failure_types
             else problems.example_not_compiled
         )(version.id, version.version, reason=_reason(p), problem=p.type, loc=list(p.loc))
         for p in graph_problems
@@ -467,7 +485,8 @@ def _watched(
     function = version.function
     changed: list[str] = []
 
-    def watched(*context: Any, **kwargs: Any) -> Any:
+    @contextlib.contextmanager
+    def watching(kwargs: Mapping[str, Any]) -> Iterator[None]:
         before: dict[str, object] = {}
         for name, value in kwargs.items():
             try:
@@ -479,7 +498,7 @@ def _watched(
             ):  # a value that isn't equal to its own copy, like NaN or an object without __eq__, can't be checked
                 before[name] = kept
         try:
-            return function(*context, **kwargs)
+            yield
         finally:
             changed.extend(
                 name
@@ -487,16 +506,26 @@ def _watched(
                 if name not in changed and not _same(value, kwargs[name])
             )
 
+    def watched(*context: Any, **kwargs: Any) -> Any:
+        with watching(kwargs):
+            return function(*context, **kwargs)
+
+    async def watched_async(*context: Any, **kwargs: Any) -> Any:
+        with watching(kwargs):
+            return await function(*context, **kwargs)
+
     return dataclasses.replace(
-        version, function=watched, policy=dataclasses.replace(version.policy, retries=0)
+        version,
+        function=watched_async if is_async(version) else watched,
+        policy=dataclasses.replace(version.policy, retries=0),
     ), changed
 
 
 def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     """Makes up a value for each port that one can be made up for.
 
-    A list is made up only where a constant has to give it. Any other list input may be a graph input, so a hook or an
-    ``Upgrade`` that wants certain items isn't failed for not getting them.
+    A list or a ``TypedDict`` is made up only where a constant has to give it. Any other such input may be a graph
+    input, so a hook or an ``Upgrade`` that wants certain items or values isn't failed for not getting them.
 
     Returns:
         The values, by name. Or, when a required port that takes only a constant gets none, the names of every
@@ -505,7 +534,7 @@ def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     values = {
         name: made
         for name, port in ports.items()
-        if (port.needs_a_constant or not _is_a_list(port))
+        if (port.needs_a_constant or not _has_parts(port))
         and (made := _made_up(port)) is not _CANNOT
     }
     missing = sorted(
@@ -516,20 +545,26 @@ def _made_up_values(ports: Mapping[str, Port]) -> dict[str, Any] | list[str]:
     return values
 
 
-def _is_a_list(port: Port) -> bool:
-    """Whether a port's type is ``list[X]``, or ``list[X] | None``."""
-    return [typing.get_origin(option) for option in port.type.options] == [list]
+def _has_parts(port: Port) -> bool:
+    """Whether a port's type is ``list[X]`` or a ``TypedDict``, or one of them ``| None``."""
+    options = port.type.options
+    return len(options) == 1 and (typing.get_origin(options[0]) is list or is_typeddict(options[0]))
 
 
-def _made_up(port: Port) -> Any:
+def _made_up(port: Port, within: tuple[Any, ...] = ()) -> Any:
     """Makes up a value for a port, within its limits.
+
+    Args:
+        port: The port, or one part of a port's type.
+        within: Each ``TypedDict`` around this port that a value is being made up for. None can be made up for one that
+            requires itself, since the value would never end.
 
     Returns:
         The value, as the port's type reads it, or ``_CANNOT`` when no value can be made up.
     """
     read = port.whole.argument_validator.validate_python
     for item in _candidates(
-        port.type.options[0] if len(port.type.options) == 1 else None, port.param
+        port.type.options[0] if len(port.type.options) == 1 else None, port.param, within
     ):
         try:
             return read([item, item] if port.is_series else item)
@@ -539,18 +574,28 @@ def _made_up(port: Port) -> Any:
     return _CANNOT
 
 
-def _candidates(hint: Any, param: Param) -> list[Any]:
+def _candidates(hint: Any, param: Param, within: tuple[Any, ...]) -> list[Any]:
     """Returns values a port of type ``hint`` might take, to be tried in order.
 
     The port's own type checks each one, and the first it accepts is used. A list gets as few items as its limits
-    allow, and at least one, since a hook that reads an empty list may have nothing to do.
+    allow, and at least one, since a hook that reads an empty list may have nothing to do. A ``TypedDict`` gets the keys
+    it can't leave out, and nothing when it is one of ``within``.
     """
     origin = typing.get_origin(hint)
     if origin is Literal:
         return [typing.get_args(hint)[0]]
     if origin is list:
-        item = _made_up(Port("item", *typing.get_args(hint), is_output=False))
+        item = _made_up(Port("item", *typing.get_args(hint), is_output=False), within)
         return [] if item is _CANNOT else [[item] * (param.min_length or 1)]
+    if is_typeddict(hint):
+        if hint in within:
+            return []
+        fields = type_fields(hint)
+        given = {
+            name: _made_up(Port(name, fields[name], is_output=False), (*within, hint))
+            for name in hint.__required_keys__
+        }
+        return [] if any(value is _CANNOT for value in given.values()) else [given]
     if not isinstance(hint, type):
         return []
     if issubclass(hint, bool):
@@ -610,9 +655,15 @@ def _same(one: Any, other: Any) -> bool:
 
 
 def _fields(value: Any) -> dict[str, Any] | None:
-    """Returns the fields of a dataclass or a pydantic model by name, or ``None`` for any other value."""
+    """Returns the fields of a dataclass or a pydantic model by name, or ``None`` for any other value.
+
+    A model's extra fields and private attributes are among them, and a ``functools.cached_property`` it worked out
+    isn't, since reading one changes no value.
+    """
     if isinstance(value, BaseModel):
-        return dict(value)
+        extra, private = value.model_extra or {}, value.__pydantic_private__ or {}
+        own = {name: given for name, given in value if name in type(value).model_fields}
+        return {**own, **extra, **private}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
     return None

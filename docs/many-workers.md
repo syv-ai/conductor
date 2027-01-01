@@ -34,6 +34,10 @@ Each stored event has `at`, the time it happened, such as `"2026-12-26T09:30:00.
 
 When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
 
+## The upgrade from 4.x
+
+Stop every 4.x worker before the first 5.0 one starts: [Upgrading from 4.x to 5.0](upgrading-to-5.0.md#stop-the-4x-workers-first) says why.
+
 ## The upgrade from 3.0
 
 Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
@@ -77,6 +81,6 @@ If your store raises, the worker never fails the run for it. It stops the run an
 
 ## Two answers at once
 
-Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same code, at once. Either way, the question was answered once.
+Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same `type`, at once. Either way, the question was answered once.
 
 The worker's docstrings have the finer points, such as a cancel during a take-over, a run that can't be saved, or an answer that lands while a run's end is being written.

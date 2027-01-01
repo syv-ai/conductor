@@ -10,7 +10,7 @@ a table. The fields of a host's own model or dataclass are left to the host's ru
   that is never read laxly (``with_strict_rules``) leaves its ``int`` and ``float`` to pydantic, with no call into
   Python per number, and guards only a ``Literal`` and an enum that name a number. Pydantic's strict refusal,
   ``int_type`` or ``float_type``, is named ``bool_is_not_a_number`` in a problem (``value_free_errors``), so both
-  schemas report the same code.
+  schemas report the same type.
 - A number written as text is not a date. Pydantic takes ``"20260102"`` for a ``datetime`` as a count of seconds since
   1970, so it gives 1970-08-23, and ``"0"`` for a ``date`` as 1970-01-01. With the rule each is refused with
   ``number_is_not_a_date``. Pydantic reads no such text as a ``time`` or a ``timedelta``, so they need no rule.
@@ -69,7 +69,7 @@ _DATES = frozenset({"date", "datetime"})
 _TAKEN = "conductor_taken"
 
 
-def _not_a_bool(value: Any, named: tuple[bool, ...] = ()) -> Any:
+def not_a_bool(value: Any, named: tuple[bool, ...] = ()) -> Any:
     """Raises for a ``bool``, and returns any other value unchanged for pydantic to check as a number.
 
     ``bool`` can't be subclassed, so ``True`` and ``False`` are its only values.
@@ -188,8 +188,8 @@ def _with_its_rule(
         return schema
     # a type that names a bool as well, like Literal[1, False], takes that one
     named = tuple(value for value in _named_values(checks) if isinstance(value, bool))
-    not_a_bool = functools.partial(_not_a_bool, named=named) if named else _not_a_bool
-    return _guarded_key(schema, not_a_bool) if key else _guarded(schema, not_a_bool)
+    check = functools.partial(not_a_bool, named=named) if named else not_a_bool
+    return _guarded_key(schema, check) if key else _guarded(schema, check)
 
 
 def _check_named_values(schema: Mapping[str, Any]) -> None:
@@ -290,7 +290,7 @@ def _walked_already(schema: Mapping[str, Any]) -> bool:
     if schema["type"] != "function-before":
         return False
     function = schema["function"]["function"]
-    return getattr(function, "func", function) is _not_a_bool
+    return getattr(function, "func", function) is not_a_bool
 
 
 def _named_values(schema: Mapping[str, Any]) -> list[Any]:
@@ -324,17 +324,17 @@ def _strict_refuses_a_bool(number: Any) -> bool:
     return number["type"] in ("int", "float")
 
 
-def _guarded(number: Any, not_a_bool: Callable[[Any], Any]) -> CoreSchema:
+def _guarded(number: Any, check: Callable[[Any], Any]) -> CoreSchema:
     """Returns a schema that refuses a ``bool`` and checks any other value with ``number``.
 
     Args:
         number: The schema of one number, or a reference to one.
-        not_a_bool: ``_not_a_bool``, given the ``bool`` the type itself names, if it names one.
+        check: ``not_a_bool``, given the ``bool`` the type itself names, if it names one.
     """
-    return core_schema.no_info_before_validator_function(not_a_bool, number)
+    return core_schema.no_info_before_validator_function(check, number)
 
 
-def _guarded_key(number: Any, not_a_bool: Callable[[Any], Any]) -> CoreSchema:
+def _guarded_key(number: Any, check: Callable[[Any], Any]) -> CoreSchema:
     """Returns the schema of a dict's key that refuses a ``bool`` and checks any other key with ``number``.
 
     Pydantic reads a key like ``"1"`` from its text only when the key's schema is its own, so ``_guarded`` would
@@ -342,12 +342,12 @@ def _guarded_key(number: Any, not_a_bool: Callable[[Any], Any]) -> CoreSchema:
 
     Args:
         number: As ``_guarded`` takes it.
-        not_a_bool: As ``_guarded`` takes it.
+        check: As ``_guarded`` takes it.
     """
 
     def taken(key: Any) -> bool:
         try:
-            not_a_bool(key)
+            check(key)
         except PydanticCustomError:
             return False
         return True

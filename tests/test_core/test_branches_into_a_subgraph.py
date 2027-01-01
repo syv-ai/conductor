@@ -67,7 +67,7 @@ def totals(these: Series[int], those: Series[int]) -> int:
 
 
 def _subgraph(node_id: str, *nodes: Any, **wired: Any) -> None:
-    REGISTRY.add(subgraph(node_id, title=node_id, description=node_id)(make_graph(*nodes, **wired)))
+    REGISTRY.add(subgraph(node_id, make_graph(*nodes, **wired), title=node_id, description=node_id))
 
 
 _subgraph(
@@ -114,7 +114,7 @@ def test_an_output_that_has_a_value_without_the_branch_shares_no_input_with_anot
         edges=[("route.small", "s.b"), (f"s.{output}", "out.n"), ("route.big", "out.n")],
         inputs={"x": ["route.n", "s.a"]},
     )
-    assert problems(graph) == [("several_edges_into_one_input", ("out", "n"))]
+    assert problems(graph) == [("several_edges_into_one_input", ("nodes", "out", "inputs", "n"))]
 
 
 @pytest.mark.parametrize("node", ["pair", "pair-inside"])
@@ -126,8 +126,8 @@ def test_an_output_that_reads_the_branch_shares_an_input_with_another(node: str)
         inputs={"x": ["route.n", "s.a"]},
     )
     assert graph.problems == []
-    assert graph.run({"x": 1}).outputs == {"out": 3}
-    assert graph.run({"x": 10}).outputs == {"out": 11}
+    assert graph.run_sync({"x": 1}).outputs == {"out": 3}
+    assert graph.run_sync({"x": 10}).outputs == {"out": 11}
 
 
 def test_an_output_made_per_item_of_a_list_on_a_branch_is_on_that_branch():
@@ -146,8 +146,8 @@ def test_an_output_made_per_item_of_a_list_on_a_branch_is_on_that_branch():
         inputs={"x": ["route.n", "s.a"]},
     )
     assert graph.problems == []
-    assert graph.run({"x": 2}).outputs == {"out": 7}
-    assert graph.run({"x": 10}).outputs == {"out": 11}
+    assert graph.run_sync({"x": 2}).outputs == {"out": 7}
+    assert graph.run_sync({"x": 10}).outputs == {"out": 11}
 
 
 def test_two_lists_may_be_collected_when_one_has_every_item():
@@ -167,8 +167,8 @@ def test_two_lists_may_be_collected_when_one_has_every_item():
         for output in ("left", "right")
     )
     assert whole.problems == []
-    assert whole.run({"n": 12}).outputs == {"out": 11 + 12 + 10 + 11}
-    assert problems(never) == [("series_from_different_branches", ("out",))]
+    assert whole.run_sync({"n": 12}).outputs == {"out": 11 + 12 + 10 + 11}
+    assert problems(never) == [("series_from_different_branches", ("nodes", "out"))]
 
 
 def test_a_saved_run_of_a_refused_graph_is_refused_with_the_graphs_problems():
@@ -178,5 +178,5 @@ def test_a_saved_run_of_a_refused_graph_is_refused_with_the_graphs_problems():
     taken = graph_with("pair", edges=[*wired, ("s.right", "out.n")], inputs=inputs)
     refused = graph_with("pair", edges=[*wired, ("s.left", "out.n")], inputs=inputs)
     with pytest.raises(InvalidCallError) as raised:
-        Run.from_json(taken.run({"x": 1}).to_json(), refused)
+        Run.from_json(taken.run_sync({"x": 1}).to_json(), refused)
     assert raised.value.problems == refused.problems

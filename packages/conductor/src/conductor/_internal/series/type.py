@@ -14,11 +14,13 @@ import polars as pl
 from pydantic import Discriminator, GetCoreSchemaHandler, GetPydanticSchema, Tag
 from pydantic_core import CoreSchema, core_schema
 
-from conductor._internal.base import annotated, union_of, with_arguments
+from conductor._internal.base import Loc, annotated, union_of, with_arguments
 from conductor._internal.table import Table, is_bare_table_row, table_and_cells_schema
 from conductor._internal.types import (
+    Choice,
     Param,
     Type,
+    Walked,
     is_typed_dict,
     split_hint,
     union_members,
@@ -58,6 +60,14 @@ else:
     Series = _Series
 
 
+def _with_items(series: Any, item: Any) -> Any:
+    """Returns the bare hint ``series``, a ``Series`` with or without ``| None``, with items of the type ``item``."""
+    return union_of(
+        option if option is type(None) else with_arguments(get_origin(option) or option, (item,))
+        for option in union_members(series)
+    )
+
+
 class SeriesType(Type, of=_Series):
     """The ``Type`` of a ``Series[T]`` hint, with or without ``| None``.
 
@@ -87,13 +97,11 @@ class SeriesType(Type, of=_Series):
         bare, param, others = split_hint(self.closed)
         if not others and param == Param():
             return bare, param, others
-        lifted = union_of(
-            option
-            if option is type(None)
-            else with_arguments(get_origin(option) or option, (self.item.closed,))
-            for option in union_members(bare)
-        )
-        return lifted, Param(), ()
+        return _with_items(bare, self.item.closed), Param(), ()
+
+    def narrowed(self, choices: tuple[Choice, ...]) -> Type:
+        """Returns this type with its items limited to ``choices``, as ``Type.narrowed`` says of one value."""
+        return Type(_with_items(self.bare, self.item.narrowed(choices).hint))
 
     def _check_own_arguments(self) -> None:
         """Refuses the items' choices if they can't be read, as ``Type._check_own_arguments`` says.
@@ -200,16 +208,17 @@ class SeriesType(Type, of=_Series):
         table = self._table
         return Type(Annotated[Any, GetPydanticSchema(both_forms)]).schema
 
-    def _walked(self, step: int | str) -> tuple[Type, bool, str | None] | None:
-        """Follows one step of a pydantic error's ``loc``, as ``Type._walked`` does.
+    def _walked(self, steps: Loc) -> Walked | None:
+        """Follows the first step of a pydantic error's ``loc``, as ``Type._walked`` does.
 
         For a Series of rows, the first step can be the name of a stored form, which ``returned_schema`` adds.
         That step is dropped from the ``loc``. ``"SeriesItems"`` leads to this type, and ``"SeriesRows"`` to the table
         type of the rows.
         """
+        step, *left = steps
         if self._table is not None:
             if step == SeriesItems.__name__:
-                return self, False, None
+                return Walked(self, (), None, tuple(left))
             if step == SeriesRows.__name__:
-                return self._table, False, None
-        return super()._walked(step)
+                return Walked(self._table, (), None, tuple(left))
+        return super()._walked(steps)

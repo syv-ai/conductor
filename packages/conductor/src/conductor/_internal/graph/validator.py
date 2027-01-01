@@ -1,10 +1,12 @@
 """The validators for what a graph is given.
 
-There are three:
+There are four:
 
 - ``InputsValidator`` checks the graph inputs a caller gives to start a run.
 - ``LimitsValidator`` checks a run's limits, and ``check_limits`` is how a host calls it with no run.
 - ``ConstantValidator`` checks a constant, or a graph input's default, written in the graph record.
+- ``InstanceValidator`` checks an argument that is an object of one class, such as the registry a graph is compiled
+  against, or the mapping the graph inputs are given in (``INPUTS_MAPPING``).
 
 Inputs. Take ``make_graph(shout, defaults={"shout.mark": "!"})``, a graph of one node. It has the graph inputs
 ``line``, which is required, and ``mark``, which defaults to ``"!"``. ``graph.run({"line": "b"})`` gives the validator ``{"line": "b"}``, and it returns
@@ -19,7 +21,7 @@ refused.
 
 Constants. These are checked by their input's type when the graph is compiled. Take ``shout(line: str, mark: str =
 "!")`` with ``{"node": "shout", "inputs": {"mark": {"constant": "?"}}}``. It gets ``"?"`` on every call. The
-constant ``3`` is refused with ``invalid_value`` at ``("shout", "mark")``. The problem says what the type refused,
+constant ``3`` is refused with ``invalid_value`` at ``("nodes", "shout", "inputs", "mark")``. The problem says what the type refused,
 without quoting the value. A record stores JSON, so a value is read strictly, as a caller's graph input is:
 ``"2026-01-02"`` is a ``date`` for an input that takes one, and ``"3"`` is no ``int``.
 """
@@ -32,7 +34,7 @@ from threading import Event as ThreadEvent
 from typing import Any, TypedDict, cast
 
 from pydantic import JsonValue, ValidationError
-from pydantic_core import SchemaValidator, core_schema
+from pydantic_core import PydanticKnownError, SchemaValidator, core_schema
 
 from conductor._internal.base import REQUIRED, Validator
 from conductor._internal.port import Port
@@ -41,9 +43,10 @@ from conductor._internal.problem import (
     Problem,
     call_problems,
     compile_problems,
+    shape_error,
 )
 from conductor._internal.table import own_copy, untyped_as_json
-from conductor._internal.types import UNTYPED, read_as_argument
+from conductor._internal.types import UNTYPED, Type, read_as_argument
 from conductor._internal.utils import comma_separated
 
 
@@ -64,7 +67,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
     A frame is read as it is where the type has a table, and is refused anywhere else, as the reader says.
 
     Raises (when called):
-        InvalidCallError: Lists every fault, in this order. First, each name the caller gave that the graph doesn't
+        InvalidCallError: ``invalid_argument`` for anything but a mapping. Else every fault, in this order. First, each name the caller gave that the graph doesn't
             offer (``unknown_graph_input``), in the order given. Then each graph input, in the graph's order, that's
             missing (``missing_input``) or whose value its type refuses (``invalid_input``), or
             ``invalid_input_list_for_one_value`` for a list given to an input whose type takes no list.
@@ -102,8 +105,9 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
         Raises:
             InvalidCallError: See the class.
         """
+        INPUTS_MAPPING(given)
         problems = [
-            call_problems.unknown_graph_input("inputs", name, name=str(name))
+            compile_problems.unknown_graph_input("inputs", name, graph_input=str(name))
             for name in given
             if name not in self._inputs and name not in self._untyped
         ]
@@ -116,7 +120,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                     problems.append(_refused(port, given[name], error))
             elif port.default is REQUIRED:
                 if needs(name):
-                    problems.append(call_problems.missing_input("inputs", name, name=name))
+                    problems.append(call_problems.missing_input("inputs", name, graph_input=name))
             else:
                 # the run's own copy, so a node that changes it can't change a later run
                 values[name] = own_copy(port.default)
@@ -128,7 +132,7 @@ class InputsValidator(Validator[Mapping[Any, Any], dict[str, Any]]):
                 except ValidationError as error:
                     problems.append(
                         call_problems.invalid_input(
-                            "inputs", name, name=name, **UNTYPED.refusal(error)
+                            "inputs", name, graph_input=name, **UNTYPED.refusal(error)
                         )
                     )
         if problems:
@@ -140,11 +144,51 @@ def _refused(port: Port, value: Any, error: ValidationError) -> Problem:
     """Returns the problem of a graph input whose value its type refuses."""
     if type(value) is list and not port.is_series and port.whole.refuses_as_a_list(value):
         return call_problems.invalid_input_list_for_one_value(
-            "inputs", port.name, name=port.name, expected=port.whole.id, length=len(value)
+            "inputs", port.name, graph_input=port.name, expected=port.whole.id, length=len(value)
         )  # the one mistake whose fix is in the graph, not in the value
     return call_problems.invalid_input(
-        "inputs", port.name, name=port.name, **port.whole.refusal(error)
+        "inputs", port.name, graph_input=port.name, **port.whole.refusal(error)
     )
+
+
+class InstanceValidator(Validator[Any, Any]):
+    """The validator for an argument that is an object of one class, such as a ``Graph`` or a mapping.
+
+    Raises (when called):
+        InvalidCallError: One ``invalid_argument``, with pydantic's ``is_instance_of`` in ``ctx.errors``.
+    """
+
+    def __init__(self, cls: type[Any], *, named: str, function: str, argument: str) -> None:
+        """Builds the validator for one argument.
+
+        Args:
+            cls: The class the argument is an instance of, or a protocol it follows.
+            named: The class as the refusal names it.
+            function: The function that takes the argument, such as ``Graph.compile``.
+            argument: The argument, as the function's signature names it.
+        """
+        self._cls, self._named, self._function, self._argument = cls, named, function, argument
+
+    def __call__(self, given: Any) -> Any:
+        """Returns ``given`` as it is.
+
+        Raises:
+            InvalidCallError: See the class.
+        """
+        if isinstance(given, self._cls):
+            return given
+        error = shape_error(PydanticKnownError("is_instance_of", {"class": self._named}))
+        raise InvalidCallError(
+            [
+                call_problems.invalid_argument(
+                    self._argument, function=self._function, reason=error["msg"], errors=[error]
+                )
+            ]
+        )
+
+
+#: Checks what the graph inputs are given in, before any name in it is read.
+INPUTS_MAPPING = InstanceValidator(Mapping, named="Mapping", function="Run", argument="inputs")
 
 
 class Limits(TypedDict, total=False):
@@ -276,20 +320,25 @@ def _refusal(limit: str, error: ValidationError) -> Problem:
 
 
 class ConstantValidator(Validator[JsonValue, Any]):
-    """The validator for a value the graph record gives one input of a node.
+    """The validator for a value the graph record gives one input of a node, or one graph input.
 
     The value is a constant, or a graph input's default. The record stores it as JSON, and this validator reads it
     by the input's type strictly, as a caller's graph input is read (``read_as_argument``). So ``"3"`` is refused for an
     ``int``, as ``graph.run({"n": "3"})`` is, and ``"2026-01-02"`` is a ``date``.
 
     Raises (when called):
-        InvalidCallError: The type refuses the value: one ``invalid_value`` problem at ``(node_id, input)``.
+        InvalidCallError: The type refuses the value: the one problem ``problem_for`` makes.
     """
 
-    def __init__(self, node_id: str, port: Port) -> None:
-        """Builds the validator for the input ``port`` of the node ``node_id``."""
-        self._node_id = node_id
-        self._port = port
+    def __init__(self, type: Type, problem_for: Callable[..., Problem]) -> None:
+        """Builds the validator for the value of one input.
+
+        Args:
+            type: The type of the node's input or of the graph input, the whole value's.
+            problem_for: Makes the problem from why the type refuses the value (``Type.refusal``): ``invalid_value`` of
+                a node's input, or ``graph_input_default_invalid`` of a graph input.
+        """
+        self._type, self._problem_for = type, problem_for
 
     def __call__(self, value: JsonValue) -> Any:
         """Checks ``value`` and returns it read by the input's type.
@@ -297,9 +346,8 @@ class ConstantValidator(Validator[JsonValue, Any]):
         Raises:
             InvalidCallError: See the class.
         """
-        whole, name = self._port.whole, self._port.name
         try:
-            return read_as_argument(whole, value)
+            return read_as_argument(self._type, value)
         except ValidationError as error:
-            found = compile_problems.invalid_value(self._node_id, name, **whole.refusal(error))
+            found = self._problem_for(**self._type.refusal(error))
         raise InvalidCallError([found])

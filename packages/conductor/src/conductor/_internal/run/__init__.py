@@ -7,18 +7,19 @@ even in another process, and it goes on from there.
 
 The files, roughly in the order a run uses them:
 
-- ``type.py``: ``Run`` itself, and ``make_run``, which ``graph.with_inputs`` calls.
+- ``type.py``: ``Run`` itself.
 - ``blueprint.py``: the function nodes a run calls, with what each call reads. It is built once per graph.
 - ``how_far.py``: how far a run is to go (``up_to=``), and what it asks for to get there.
 - ``outcome.py``: the outcome of one call, such as ``Done`` or ``Unanswered``.
 - ``outcomes.py``: ``RunOutcomes``, the outcome of every call so far, and the arguments of a call worked out from
   them.
-- ``scheduler.py``: calls every node that is ready, for ``run.resume()`` and ``run.stream()``.
+- ``scheduler.py``: calls every node that is ready, for ``run.resume_sync()`` and ``run.stream()``.
+- ``event_loop.py``: the event loop the calls of ``async def`` nodes run on.
 - ``call.py``: one call of a node's function.
 - ``emitted.py``: ``emit``, which hands the host a value while a node's call runs, and the scope that says where it
   goes.
 - ``stream.py``, ``events.py`` and ``node_events.py``: ``run.stream()`` and the events it yields.
-- ``waiting.py``: ``Question``, a call that asked as a person is shown it, and ``Waiting``, one still waiting, with the id to answer it by.
+- ``waiting.py``: ``Waiting``, a call that waits as a person is shown it, with the id to answer it by, and what it shares with ``Asked``.
 - ``asked.py``: ``Asked``, a call a person answered or declined, with their reply, for ``run.asked``.
 - ``results.py``: ``run.results`` and ``run.outputs``.
 - ``progress.py``: ``run.progress``, how far a run is.
@@ -26,8 +27,7 @@ The files, roughly in the order a run uses them:
 - ``reuse.py``: reusing outcomes from a previous run, for ``run.again()``.
 - ``validator.py``: ``EdgeValidator``, which checks a value an edge gives an input that is stricter than the
   output it is wired to; ``WaitingIdValidator``, which reads the id of a waiting call a host answers or declines;
-  ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``; and
-  ``YesOrNoValidator``, which checks ``only_costs_nothing=``.
+  and ``NodeIdsValidator``, which checks the node ids a host gives as ``forget=`` or ``up_to=``.
 - ``json/``: saving a run as JSON and reading it back.
 
 Only ``type.py`` and ``json/`` read a ``Run``'s private fields. Every other module is given the run's
@@ -56,12 +56,11 @@ from .json import RunCodec, codec_of
 from .progress import CallCount, RunProgress
 from .state import RUN_ENDED_EARLY, RUN_ENDED_FOR_GOOD, RUN_GOING_ON, RunStatus
 from .type import (
-    NoneInputCall,
+    LeftOut,
     Run,
-    make_run,
 )
 from .validator import NodeIdsValidator, WaitingIdValidator
-from .waiting import Question, Waiting
+from .waiting import Waiting
 
 __all__ = [
     "RUN_ENDED_EARLY",
@@ -82,8 +81,7 @@ __all__ = [
     "NodeRetry",
     "NodeStart",
     "NodeWaiting",
-    "NoneInputCall",
-    "Question",
+    "LeftOut",
     "Run",
     "RunBlueprint",
     "RunCodec",
@@ -96,5 +94,4 @@ __all__ = [
     "WaitingIdValidator",
     "codec_of",
     "emit",
-    "make_run",
 ]

@@ -26,6 +26,7 @@ from conductor import (
     NodeDeclarationError,
     NodeDefinition,
     Param,
+    Run,
     Series,
     Table,
     node,
@@ -137,15 +138,15 @@ def _faults(graph: Graph) -> list[tuple[str, tuple[str | int, ...]]]:
 
 
 def _port(graph: Graph, node_id: str, name: str) -> Any:
-    return next(one.port for one in graph.describe().nodes[node_id].inputs if one.port.name == name)
+    return graph.describe().nodes[node_id].inputs[name].port
 
 
 def test_a_constant_is_one_of_the_arriving_tables_columns() -> None:
     right = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amount"}}})
     wrong = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amuont"}}})
 
-    assert right.problems == [] and right.run().status == "complete"
-    assert _faults(wrong) == [("invalid_value", ("sort", "by"))]
+    assert right.problems == [] and right.run_sync().status == "complete"
+    assert _faults(wrong) == [("invalid_value", ("nodes", "sort", "inputs", "by"))]
     assert "'region' or 'amount'" in wrong.problems[0].msg
 
 
@@ -155,7 +156,7 @@ def test_the_columns_of_a_bare_table_are_not_known_so_a_wrong_name_fails_in_the_
     graph = _graph(
         {"unknown": {}, "sort": {"table": _from("unknown"), "by": {"constant": "amuont"}}}
     )
-    run = graph.run()
+    run = graph.run_sync()
 
     assert graph.problems == [] and _port(graph, "sort", "by").choices is None
     assert (run.status, run.cause and run.cause.type) == ("failed", "execution_failed")
@@ -164,7 +165,7 @@ def test_the_columns_of_a_bare_table_are_not_known_so_a_wrong_name_fails_in_the_
 def test_a_compiled_input_is_described_as_a_literal_of_the_columns() -> None:
     """In the node's own description, where no table has arrived, it is text that follows ``R``."""
     graph = _graph({"sales": {}, "sort": {"table": _from("sales"), "by": {"constant": "amount"}}})
-    compiled, declared = _port(graph, "sort", "by"), sort.describe().inputs[1]
+    compiled, declared = _port(graph, "sort", "by"), sort.describe().inputs["by"]
 
     assert (compiled.type, compiled.widget) == ("str", None)
     assert [choice.id for choice in compiled.choices] == ["region", "amount"]
@@ -182,16 +183,31 @@ def test_a_graph_input_that_gives_a_column_takes_and_describes_the_columns() -> 
     assert [choice.id for choice in graph.inputs["by"].choices or ()] == ["region", "amount"]
     schema: Any = graph.schemas.inputs_schema()
     assert schema["properties"]["by"]["enum"] == ["region", "amount"]
-    assert graph.run({"by": "region"}).status == "complete"
+    assert graph.run_sync({"by": "region"}).status == "complete"
     with pytest.raises(Exception, match="'region' or 'amount'"):
-        graph.with_inputs({"by": "amuont"})
+        Run(graph, {"by": "amuont"})
+
+
+def test_a_table_given_as_a_graph_input_has_the_columns_another_input_names() -> None:
+    def graph(by: str) -> Graph:
+        table = {"graph_input": "table"}
+        nodes = {"sort": {"table": table, "by": {"constant": by}}, "tally": {"table": table}}
+        return _graph(nodes, tally, inputs=("table",))
+
+    @node("tally", title="Tally", description="For a test.")
+    def tally(table: Table[Sale]) -> int:
+        return table.height
+
+    assert graph("amount").problems == []
+    assert _port(graph("amount"), "sort", "table").type == "Table[region: str, amount: int]"
+    assert _faults(graph("amuont")) == [("invalid_value", ("nodes", "sort", "inputs", "by"))]
 
 
 @pytest.mark.parametrize(
     ("other", "faults"),
     [
         ("sales-again", []),
-        ("visits", [("graph_input_used_two_ways", ("sort_2", "by"))]),
+        ("visits", [("graph_input_used_two_ways", ("nodes", "sort_2", "inputs", "by"))]),
     ],
 )
 def test_two_inputs_share_a_graph_input_when_their_tables_have_the_same_columns(
@@ -236,8 +252,8 @@ def test_a_column_inside_another_type_is_checked_there(hint: Any, right: Any, wr
             {"sales": {}, "use": {"table": _from("sales"), "by": {"constant": value}}}, used
         )
 
-    assert given(right).problems == [] and given(right).run().status == "complete"
-    assert _faults(given(wrong)) == [("invalid_value", ("use", "by"))]
+    assert given(right).problems == [] and given(right).run_sync().status == "complete"
+    assert _faults(given(wrong)) == [("invalid_value", ("nodes", "use", "inputs", "by"))]
 
 
 def test_a_default_that_the_arriving_table_has_no_column_for_is_refused() -> None:
@@ -249,7 +265,9 @@ def test_a_default_that_the_arriving_table_has_no_column_for_is_refused() -> Non
     refused = _graph({"sales": {}, "by-page": {"table": _from("sales")}}, by_page)
 
     assert fits.problems == []
-    assert _faults(refused) == [("invalid_value_bound_default", ("by-page", "by"))]
+    assert _faults(refused) == [
+        ("invalid_value_bound_default", ("nodes", "by-page", "inputs", "by"))
+    ]
 
 
 def test_an_edge_lands_on_a_column_as_on_any_literal() -> None:
@@ -267,14 +285,14 @@ def test_an_edge_lands_on_a_column_as_on_any_literal() -> None:
     def page() -> Literal["page"]:
         return "page"
 
-    from_text = wired("text").run()
+    from_text = wired("text").run_sync()
     assert (from_text.status, from_text.cause and from_text.cause.type) == (
         "failed",
         "invalid_edge_value",
     )
-    assert wired("first-column", "sales").run().status == "complete"
-    assert wired("first-column", "visits").run().status == "complete"
-    assert _faults(wired("page")) == [("type_mismatch", ("sort", "by"))]
+    assert wired("first-column", "sales").run_sync().status == "complete"
+    assert wired("first-column", "visits").run_sync().status == "complete"
+    assert _faults(wired("page")) == [("type_mismatch", ("nodes", "sort", "inputs", "by"))]
 
 
 def test_a_returned_column_is_one_the_table_has() -> None:
@@ -282,7 +300,7 @@ def test_a_returned_column_is_one_the_table_has() -> None:
     def liar[R](table: Table[R]) -> Column[R]:
         return "amuont"
 
-    run = _graph({"sales": {}, "liar": {"table": _from("sales")}}, liar).run()
+    run = _graph({"sales": {}, "liar": {"table": _from("sales")}}, liar).run_sync()
 
     assert (run.status, run.cause and run.cause.type) == ("failed", "invalid_output")
 
@@ -302,8 +320,8 @@ def test_an_edge_still_binds_a_variable_that_stands_beside_a_column() -> None:
         rename,
     )
 
-    assert graph.problems == [] and graph.run().status == "complete"
-    assert graph.describe().nodes["rename"].outputs[0].type == "int"
+    assert graph.problems == [] and graph.run_sync().status == "complete"
+    assert graph.describe().nodes["rename"].outputs["result"].type == "int"
 
 
 @dataclass(frozen=True)
@@ -350,7 +368,7 @@ def test_a_table_collected_from_rows_has_no_known_columns() -> None:
         {"rows": {}, "sort": {"table": _from("rows"), "by": {"constant": "amount"}}}, rows
     )
 
-    assert graph.run().status == "complete"
+    assert graph.run_sync().status == "complete"
     assert _port(graph, "sort", "by").choices is None
 
 
@@ -529,7 +547,7 @@ def test_a_bare_column_is_text() -> None:
 
     described = named.describe()
 
-    assert [port.type for port in (*described.inputs, *described.outputs)] == [
+    assert [port.type for port in (*described.inputs.values(), *described.outputs.values())] == [
         "str",
         "list[str]",
         "str",
@@ -580,13 +598,13 @@ def test_a_column_is_declared_with_no_table_beside_it() -> None:
         return by
 
     names = {"enum": ["region", "amount"], "type": "string"}
-    assert [port.json_schema for port in known.describe().inputs] == [
+    assert [port.json_schema for port in known.describe().inputs.values()] == [
         names,
         {"items": names, "type": "array"},
         {"type": "string"},
         {"items": {"type": "string"}, "type": "array"},
     ]
-    assert [port.json_schema for port in as_text.describe().inputs] == [
+    assert [port.json_schema for port in as_text.describe().inputs.values()] == [
         names,
         {"items": names, "type": "array"},
     ]
@@ -621,9 +639,13 @@ def test_a_hook_reads_the_names_and_makes_columns() -> None:
             choose,
         )
 
-    assert compiled(["amount"], "amount").run().status == "complete"
-    assert _faults(compiled(["amount"], "region")) == [("invalid_value", ("sort", "by"))]
-    assert ("invalid_value", ("choose", "columns")) in _faults(compiled(["amuont"], "amount"))
+    assert compiled(["amount"], "amount").run_sync().status == "complete"
+    assert _faults(compiled(["amount"], "region")) == [
+        ("invalid_value", ("nodes", "sort", "inputs", "by"))
+    ]
+    assert ("invalid_value", ("nodes", "choose", "inputs", "columns")) in _faults(
+        compiled(["amuont"], "amount")
+    )
 
 
 def test_a_hook_adds_an_input_that_is_a_column() -> None:
@@ -639,8 +661,8 @@ def test_a_hook_adds_an_input_that_is_a_column() -> None:
             {"keyed": {"columns": {"constant": ["a", "b"]}, "key": {"constant": key}}}, keyed
         )
 
-    assert compiled("b").run().status == "complete"
-    assert _faults(compiled("c")) == [("invalid_value", ("keyed", "key"))]
+    assert compiled("b").run_sync().status == "complete"
+    assert _faults(compiled("c")) == [("invalid_value", ("nodes", "keyed", "inputs", "key"))]
 
 
 def test_check_registry_finds_nothing_wrong_with_nodes_that_take_columns() -> None:

@@ -1055,7 +1055,7 @@ def _over_an_edge_from_any(value: Any) -> Run:
         return [str(cell) for cell in table["cell"].to_list()]
 
     record = make_graph(fetch, cells, edges=[("fetch.result", "cells.table")])
-    return Graph.compile(record, registry_of(fetch, cells)).run({"text": "x"})
+    return Graph.compile(record, registry_of(fetch, cells)).run_sync({"text": "x"})
 
 
 def test_an_edge_from_any_reads_a_tables_json_laxly_but_never_a_yes_or_no_as_a_number():
@@ -1110,7 +1110,7 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     def rows(table: Table) -> Table:
         return table
 
-    def codes(problem: Any) -> tuple[str, list[str]]:
+    def problem_types(problem: Any) -> tuple[str, list[str]]:
         return problem.type, [error["type"] for error in problem.ctx["errors"]]
 
     registry = registry_of(rows)
@@ -1119,18 +1119,21 @@ def test_a_record_and_a_saved_run_that_hold_such_a_table_are_refused(
     with_default = record.model_dump(mode="json")
     with_default["inputs"]["table"]["default"] = table
     default = Graph.compile(GraphRecord.model_validate(with_default), registry)
-    for graph in (constant, default):
-        assert [codes(problem) for problem in graph.problems] == [("invalid_value", [code])]
+    for graph, refused_as in (
+        (constant, "invalid_value"),
+        (default, "graph_input_default_invalid"),
+    ):
+        assert [problem_types(problem) for problem in graph.problems] == [(refused_as, [code])]
 
     graph = Graph.compile(record, registry)
     moment = "2030-05-05T05:05:05"
-    saved = graph.run({"table": _written("datetime", moment)}).to_json()
+    saved = graph.run_sync({"table": _written("datetime", moment)}).to_json()
     cells = json.dumps(table["columns"][0]["values"], separators=(",", ":"))
     edited = saved.replace(f'["{moment}"]', cells)
     assert edited != saved
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(edited, graph)
-    assert codes(refused.value.problems[0]) == ("saved_run_unreadable", [code])
+    assert problem_types(refused.value.problems[0]) == ("saved_run_unreadable", [code])
 
 
 @host_type("tag-list", title="Tag list")
@@ -1248,7 +1251,7 @@ def _given_to_a_graph(hint: Any, value: Any) -> Any:
         return 1
 
     taking = node("takes", title="Takes", description="For a test.")(takes)
-    Graph.compile(make_graph(taking), registry_of(taking)).run({"given": value})
+    Graph.compile(make_graph(taking), registry_of(taking)).run_sync({"given": value})
     return received[0]
 
 
@@ -1393,12 +1396,12 @@ def _answered_with(hint: Any, value: Any, *, queued: bool) -> Any:
         raise Ask("Which?")
 
     asking = node("asks", title="Asks", description="For a test.", asks=True)(asks)
-    run = Graph.compile(make_graph(asking), registry_of(asking)).run({"text": "x"})
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run_sync({"text": "x"})
     (waiting,) = run.waiting
     answers = {waiting.id: value}
     if queued:
         answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
-    return run.with_answers(answers).resume().results["asks"]["result"]
+    return run.answer(answers).resume_sync().results["asks"]["result"]
 
 
 #: Every way a caller or a person gives a value.
@@ -1597,6 +1600,121 @@ def test_each_fault_in_rows_a_caller_gives_is_at_its_row_and_column():
         [1, "cost"],
         [1, "entry", "day"],
     ]
+
+
+class Sale(TypedDict):
+    region: str
+    amount: float
+
+
+_REGION = {"name": "region", "type": "str", "values": ["N", "S"]}
+
+
+@pytest.mark.parametrize(
+    ("columns", "loc", "column", "msg"),
+    [
+        (
+            [_REGION, {"name": "amount", "type": "float", "values": [1.0, "x"]}],
+            ["columns", 1, "values", 1],
+            None,
+            "Input should be a valid number",
+        ),
+        (
+            [_REGION, {"name": "amount", "type": "str", "values": ["x", "y"]}],
+            ["columns", 1, "values", 0],
+            "amount",
+            "column 'amount': Input should be a valid number",
+        ),
+        (
+            [_REGION, {"name": "amount", "values": [1.0, 2.0]}],
+            ["columns", 1],
+            None,
+            "a column's 'type' must be one of bool, int, float, str, bytes, date, datetime, time, timedelta, "
+            "Decimal, json",
+        ),
+        (
+            [_REGION, {"name": "amount", "type": "float"}],
+            ["columns", 1, "values"],
+            None,
+            "required",
+        ),
+        (
+            [_REGION, {"name": "amount", "type": "float", "values": [1.0, None]}],
+            ["columns", 1],
+            "amount",
+            "column 'amount' has a blank cell, and its type doesn't allow blanks",
+        ),
+        (
+            [_REGION],
+            ["columns"],
+            "amount",
+            "the column 'amount' is missing, and the row type needs it",
+        ),
+    ],
+    ids=["not of its word", "not of its row type", "no type", "no values", "blank", "left out"],
+)
+@pytest.mark.parametrize("inside", [False, True], ids=["alone", "in a list"])
+def test_a_fault_in_a_tables_json_is_at_its_path_there(
+    columns: list[dict[str, Any]], loc: list[Any], column: str | None, msg: str, inside: bool
+):
+    """So an editor marks the cell in what it sent, whichever check found the fault."""
+    table = {"columns": columns}
+    with pytest.raises(InvalidCallError) as refused:
+        if inside:
+            _given_to_a_graph(list[Table[Sale]], [table])
+        else:
+            _given_to_a_graph(Table[Sale], table)
+
+    (problem,) = refused.value.problems
+    first = problem.ctx["errors"][0]
+    assert (first["loc"], problem.ctx.get("column")) == ([0, *loc] if inside else loc, column)
+    assert msg in first["msg"]
+
+
+class Stock(TypedDict):
+    region: str
+    count: int
+
+
+@pytest.mark.parametrize(
+    ("table", "loc"),
+    [
+        (
+            {"columns": [_REGION, {"name": "count", "type": "int", "values": [1, 2**70]}]},
+            ["columns", 1],
+        ),
+        (
+            {"columns": [_REGION, {"name": "count", "type": "json", "values": [1, 2**70]}]},
+            ["columns", 1],
+        ),
+        ([{"region": "N", "count": 1}, {"region": "S", "count": 2**70}], ["count"]),
+    ],
+    ids=["columns", "columns, as json", "rows"],
+)
+@pytest.mark.parametrize("hint", [Table[Stock], Table], ids=["with a row type", "bare"])
+@pytest.mark.parametrize("inside", [False, True], ids=["alone", "in a list"])
+def test_a_column_a_saved_run_cant_keep_is_at_its_place_in_the_form_it_was_given_in(
+    table: Any, loc: list[Any], hint: Any, inside: bool
+):
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(list[hint] if inside else hint, [table] if inside else table)
+
+    (problem,) = refused.value.problems
+    (error,) = problem.ctx["errors"]
+    assert error["type"] == "column_not_saved"
+    assert error["loc"] == ([0, *loc] if inside else loc)
+    assert problem.ctx["column"] == "count"
+
+
+def test_what_is_no_table_is_told_the_forms_json_has_for_one():
+    with pytest.raises(InvalidCallError) as refused:
+        _given_to_a_graph(Table[Sale], {"region": ["N"]})
+
+    (problem,) = refused.value.problems
+    assert problem.ctx["reason"] == (
+        "a table must be a list with one object per row, or an object with its columns, as "
+        '{"columns": [{"name", "type", "values"}]}; in Python it may be a polars.DataFrame too'
+    )
 
 
 @pytest.mark.parametrize("hint", [Table, Table[TaskRow]], ids=["bare", "declared"])
@@ -1963,7 +2081,7 @@ def test_a_saved_run_with_a_table_of_no_rows_reads_back(hint: Any):
         make_graph(making, passing, edges=[("makes.result", "passes.table")]),
         registry_of(making, passing),
     )
-    run = graph.run({"count": 1})
+    run = graph.run_sync({"count": 1})
 
     read = Run.from_json(run.to_json(), graph)
 
@@ -2121,14 +2239,14 @@ def test_rows_a_person_answers_a_bare_table_with_keep_their_cells(queued: bool):
     def which(text: str) -> Table:
         raise Ask("Which rows?")
 
-    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    run = Graph.compile(make_graph(which), registry_of(which)).run_sync({"text": "x"})
     (waiting,) = run.waiting
 
     def answered(*cells: Any) -> Run[None]:
         answers = {waiting.id: _rows(*cells)}
         if queued:
             answers = json.loads(json.dumps(run.graph.answers_as_json(answers)))
-        return run.with_answers(answers).resume()
+        return run.answer(answers).resume_sync()
 
     assert answered(DAY, None).results["which"]["result"]["cell"].to_list() == [DAY, None]
     with pytest.raises(InvalidCallError) as refused:
@@ -2168,7 +2286,7 @@ def test_a_column_named_by_an_empty_text_keeps_its_name(hint: Any, form: str):
         "frame": pl.DataFrame({"": [1, 2], "column": ["a", "b"]}),
     }[form]
 
-    run = Graph.compile(make_graph(same), registry_of(same)).run({"table": given})
+    run = Graph.compile(make_graph(same), registry_of(same)).run_sync({"table": given})
 
     for read in (run, Run.from_json(run.to_json(), run.graph)):
         assert read.outputs["result"].to_dicts() == UNNAMED_ROWS
@@ -2192,11 +2310,11 @@ def test_a_column_named_by_an_empty_text_keeps_its_name_in_a_queued_answer():
     def which(text: str) -> Table:
         raise Ask("Which rows?")
 
-    run = Graph.compile(make_graph(which), registry_of(which)).run({"text": "x"})
+    run = Graph.compile(make_graph(which), registry_of(which)).run_sync({"text": "x"})
     (waiting,) = run.waiting
     queued = run.graph.answers_as_json({waiting.id: UNNAMED_ROWS})
 
-    assert run.with_answers(queued).resume().outputs["result"].to_dicts() == UNNAMED_ROWS
+    assert run.answer(queued).resume_sync().outputs["result"].to_dicts() == UNNAMED_ROWS
 
 
 #: The most lists and objects a table keeps inside one another in a cell.

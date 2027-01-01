@@ -45,8 +45,11 @@ from conductor import (
     PortDescription,
     Problem,
     Run,
+    RunError,
     Series,
+    Source,
     SubgraphDefinition,
+    SubgraphSource,
     Table,
     make_graph,
     node,
@@ -440,8 +443,11 @@ REGISTRY = registry_of(
 )
 for _id, _record in INNER.items():
     REGISTRY.add(
-        subgraph(_id, title=_id.capitalize(), description=f"The {_id} node.")(
-            GraphRecord.model_validate(_record)
+        subgraph(
+            _id,
+            GraphRecord.model_validate(_record),
+            title=_id.capitalize(),
+            description=f"The {_id} node.",
         )
     )
 
@@ -530,9 +536,9 @@ def test_a_subgraph_node_offers_the_inputs_and_outputs_its_record_declares():
     graph = compile_graph({"e": "shout-inner"})
     assert list(graph.inputs) == ["text"]
     described = graph.describe().nodes["e"]
-    assert [i.port.name for i in described.inputs] == ["text"] and [
-        o.name for o in described.outputs
-    ] == ["result"]
+    assert list(described.inputs) == ["text"] and [o.name for o in described.outputs.values()] == [
+        "result"
+    ]
     two = compile_graph({"a": "shout-inner", "b": "shout-inner"}, [("a.result", "b.text")])
     assert two.is_runnable
 
@@ -541,7 +547,7 @@ def test_an_edge_reads_a_subgraph_output_by_its_declared_name():
     graph = compile_graph({"e": "columns-inner", "u": "upper"}, [("e.a", "u.text")])
     assert graph.is_runnable and list(graph.outputs) == ["result"]
     assert problems(compile_graph({"e": "shout-inner", "u": "upper"}, [("e.ex", "u.text")])) == [
-        ("unknown_output", ("u", "text"))
+        ("unknown_output", ("nodes", "u", "inputs", "text"))
     ]
 
 
@@ -555,21 +561,23 @@ def test_an_unwired_required_input_of_a_subgraph_node_is_a_problem_as_on_any_nod
         },
         "outputs": {"e": {"node": "e", "output": "result"}, "x": {"node": "x", "output": "result"}},
     }
-    assert problems(Graph.compile(record, REGISTRY)) == [("input_has_no_value", ("e", "text"))]
+    assert problems(Graph.compile(record, REGISTRY)) == [
+        ("input_has_no_value", ("nodes", "e", "inputs", "text"))
+    ]
 
 
 def test_an_inner_input_a_hook_reads_is_set_inside_and_not_offered():
     assert list(compile_graph({"e": "columns-inner"}).inputs) == ["text"]
     with_constant = compile_graph({"e": "columns-inner"}, constants={"e.names": "a,b"})
-    assert problems(with_constant) == [("unknown_input", ("e", "names"))]
+    assert problems(with_constant) == [("unknown_input", ("nodes", "e", "inputs", "names"))]
 
 
 def test_a_node_that_uses_a_broken_subgraph_has_one_problem_and_no_ports():
     graph = inside_a_loop_with_problems("broken-inner")
-    assert problems(graph) == [("subgraph_has_problems", ("e",))]
+    assert problems(graph) == [("subgraph_has_problems", ("nodes", "e"))]
     described = graph.describe().nodes["e"]
-    assert not described.found and described.problems == graph.problems
-    assert described.inputs == [] and described.outputs == []
+    assert not described.found
+    assert described.inputs == {} and described.outputs == {}
 
 
 def inside_a_loop_with_problems(inner: str):
@@ -579,8 +587,16 @@ def inside_a_loop_with_problems(inner: str):
 def test_a_subgraph_that_contains_itself_is_refused_at_each_node_that_uses_it():
     graph = Graph.compile({"nodes": {"e": {"node": "self-a"}, "f": {"node": "self-b"}}}, REGISTRY)
     assert [(p.type, p.loc, p.ctx) for p in graph.problems] == [
-        ("subgraph_contains_itself", ("e",), {"node": "self-a", "version": 1, "through": "x"}),
-        ("subgraph_contains_itself", ("f",), {"node": "self-b", "version": 1, "through": "y"}),
+        (
+            "subgraph_contains_itself",
+            ("nodes", "e"),
+            {"node_id": "e", "node": "self-a", "version": 1, "through": "x"},
+        ),
+        (
+            "subgraph_contains_itself",
+            ("nodes", "f"),
+            {"node_id": "f", "node": "self-b", "version": 1, "through": "y"},
+        ),
     ]
 
 
@@ -600,7 +616,7 @@ def _nested(
                 },
                 "outputs": {"result": {"node": next(iter(nodes)), "output": "result"}},
             }
-            registry.add(subgraph(name, title=name, description="For a test.")(record))
+            registry.add(subgraph(name, record, title=name, description="For a test."))
     return registry
 
 
@@ -662,7 +678,7 @@ def test_subgraphs_that_all_contain_each_other_give_one_problem_for_each_node_th
     calls.clear()
     graph = Graph.compile(make_graph(registry["g0"]), registry)
 
-    assert problems(graph) == [("subgraph_contains_itself", ("g0",))] and calls == []
+    assert problems(graph) == [("subgraph_contains_itself", ("nodes", "g0"))] and calls == []
 
 
 def _broken(*levels: Mapping[str, Mapping[str, str]]) -> NodeRegistry[None]:
@@ -680,16 +696,24 @@ def test_a_broken_subgraphs_problems_are_in_its_own_graph_and_one_is_on_each_nod
     )
     graph = _a_and_b(registry, "both", "broken")
 
-    assert problems(graph) == [("subgraph_has_problems", ("a",)), ("subgraph_has_problems", ("b",))]
+    assert problems(graph) == [
+        ("subgraph_has_problems", ("nodes", "a")),
+        ("subgraph_has_problems", ("nodes", "b")),
+    ]
     assert [(p.ctx["node"], p.ctx["version"], p.ctx["count"]) for p in graph.problems] == [
         ("both", 1, 2),
         ("broken", 1, 2),
     ]
-    assert [p.loc for p in graph.describe().nodes["b"].problems] == [("b",)]
     assert {name: problems(_own_graph(registry, name)) for name in ("both", "left", "broken")} == {
-        "both": [("subgraph_has_problems", ("l",)), ("subgraph_has_problems", ("r",))],
-        "left": [("subgraph_has_problems", ("x",)), ("subgraph_has_problems", ("y",))],
-        "broken": [("unknown_node", ("gone",)), ("unknown_node", ("lost",))],
+        "both": [
+            ("subgraph_has_problems", ("nodes", "l")),
+            ("subgraph_has_problems", ("nodes", "r")),
+        ],
+        "left": [
+            ("subgraph_has_problems", ("nodes", "x")),
+            ("subgraph_has_problems", ("nodes", "y")),
+        ],
+        "broken": [("unknown_node", ("nodes", "gone")), ("unknown_node", ("nodes", "lost"))],
     }
 
 
@@ -720,15 +744,15 @@ def test_what_is_wrong_beside_a_broken_subgraph_is_still_told():
         _broken(),
     )
     assert sorted(problems(graph)) == [
-        ("input_has_no_value", ("unfed", "text")),
-        ("subgraph_has_problems", ("e",)),
-        ("subgraph_has_problems", ("off",)),
+        ("input_has_no_value", ("nodes", "unfed", "inputs", "text")),
+        ("subgraph_has_problems", ("nodes", "e")),
+        ("subgraph_has_problems", ("nodes", "off")),
     ]
 
 
 def test_an_input_of_a_subgraph_node_with_no_value_is_on_the_node():
     graph = Graph.compile({"nodes": {"e": {"node": "s"}}}, _nested([{"s": {"in": "upper"}}], upper))
-    assert problems(graph) == [("input_has_no_value", ("e", "text"))]
+    assert problems(graph) == [("input_has_no_value", ("nodes", "e", "inputs", "text"))]
 
 
 def _run_the_line_in(message: str, registry: NodeRegistry[None]) -> list[Problem]:
@@ -744,12 +768,12 @@ def test_the_line_in_the_message_lists_the_problems_of_the_subgraph(subgraph_id:
     """An id may have any quote or a backslash in it, so the line writes it as Python does."""
     registry = _nested([{subgraph_id: {"gone": "nowhere"}}])
     with pytest.raises(InvalidCallError) as refused:
-        Graph.compile(make_graph(("e", registry[subgraph_id])), registry).run({"text": "a"})
+        Graph.compile(make_graph(("e", registry[subgraph_id])), registry).run_sync({"text": "a"})
 
     (problem,) = refused.value.problems
     assert problem.ctx["node"] == subgraph_id
     assert [(p.type, p.loc) for p in _run_the_line_in(problem.msg, registry)] == [
-        ("unknown_node", ("gone",))
+        ("unknown_node", ("nodes", "gone"))
     ]
     assert PROBLEMS.words(problem) == problem.msg
 
@@ -761,9 +785,9 @@ def test_the_line_in_the_message_leads_through_the_levels_to_the_problem():
     (last,) = _run_the_line_in(second.msg, registry)
 
     assert [(p.type, p.loc) for p in (first, second, last)] == [
-        ("subgraph_has_problems", ("outer",)),
-        ("subgraph_has_problems", ("in",)),
-        ("unknown_node", ("gone",)),
+        ("subgraph_has_problems", ("nodes", "outer")),
+        ("subgraph_has_problems", ("nodes", "in")),
+        ("unknown_node", ("nodes", "gone")),
     ]
 
 
@@ -785,9 +809,9 @@ def _wraps(node_ids: str, used: str, version: int = 1) -> GraphRecord:
 def test_the_line_in_the_message_reads_the_version_the_graph_uses(wrong: int):
     """The subgraph has two versions. One of them compiles, and the graph uses the other."""
     used = {1: "upper", 2: "upper", wrong: "nowhere"}
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(_wraps("x", used[1]))
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
-        _wraps("x", used[2])
+    loud_v1 = subgraph("loud", _wraps("x", used[1]), title="Loud", description="For a test.")
+    loud_v2 = subgraph(
+        "loud", _wraps("x", used[2]), title="Loud", description="For a test.", replaces=loud_v1
     )
     registry = registry_of(upper, loud_v2)
     (problem,) = Graph.compile(make_graph(loud_v2.versions[wrong]), registry).problems
@@ -800,16 +824,16 @@ def test_a_subgraph_left_out_of_the_palette_is_warned_about_with_the_line_that_l
     caplog: LogCaptureFixture,
 ):
     """The broken version isn't the newest, so no warning of its own names what is wrong with it."""
-    wrong = subgraph("loud", title="Loud", description="For a test.")(
-        '{"nodes": {"gone": {"node": "nowhere"}}}'
+    wrong = subgraph(
+        "loud", '{"nodes": {"gone": {"node": "nowhere"}}}', title="Loud", description="For a test."
     )
-    fixed = subgraph("loud", title="Loud", description="For a test.", replaces=wrong)(
-        make_graph(upper)
+    fixed = subgraph(
+        "loud", make_graph(upper), title="Loud", description="For a test.", replaces=wrong
     )
-    uses = subgraph("uses", title="Uses", description="For a test.")(make_graph(wrong))
+    uses = subgraph("uses", make_graph(wrong), title="Uses", description="For a test.")
     registry = registry_of(upper, fixed, uses)
 
-    assert "uses" not in [described.id for described in registry.describe().nodes]
+    assert "uses" not in list(registry.describe().nodes)
     (warning,) = caplog.messages
     (inside,) = _run_the_line_in(warning, registry)
     assert [p.type for p in _run_the_line_in(inside.msg, registry)] == ["unknown_node"]
@@ -871,8 +895,8 @@ def test_what_a_circle_s_problem_says_is_true_of_each_subgraph_and_mending_it_en
 def test_a_subgraph_between_two_circles_is_on_neither():
     registry = _nested([CIRCLES["two-circles-with-one-between"]], upper)
     assert problems(_a_and_b(registry, "p", "between")) == [
-        ("subgraph_contains_itself", ("a",)),
-        ("subgraph_has_problems", ("b",)),
+        ("subgraph_contains_itself", ("nodes", "a")),
+        ("subgraph_has_problems", ("nodes", "b")),
     ]
 
 
@@ -897,9 +921,9 @@ def test_a_graph_nested_too_deep_is_a_problem_on_the_node_that_adds_one_too_many
     graph, registry = _chain(subgraphs)
 
     outermost = "subgraphs_nested_too_deep" if subgraphs == 51 else "subgraph_has_problems"
-    assert problems(graph) == [(outermost, (f"s{subgraphs}",))]
+    assert problems(graph) == [(outermost, ("nodes", f"s{subgraphs}"))]
     (problem,) = Graph.compile(make_graph(registry["s51"]), registry).problems
-    assert (problem.type, problem.loc) == ("subgraphs_nested_too_deep", ("s51",))
+    assert (problem.type, problem.loc) == ("subgraphs_nested_too_deep", ("nodes", "s51"))
     assert problem.ctx["node"] == "s51" and problem.ctx["limit"] == 50
     assert len(graph.describe().nodes) == 1
     assert Graph.compile(make_graph(registry["s50"]), registry).problems == []
@@ -911,7 +935,7 @@ def test_a_long_circle_of_subgraphs_is_a_problem_and_never_raises():
     registry = _nested([{name: {"on": after} for name, after in zip(names, following)}])
 
     graph = Graph.compile(make_graph(registry["c0"]), registry)
-    assert problems(graph) == [("subgraph_contains_itself", ("c0",))]
+    assert problems(graph) == [("subgraph_contains_itself", ("nodes", "c0"))]
 
 
 def test_everything_a_graph_at_the_limit_is_asked_works_from_a_call_deep_already():
@@ -925,13 +949,13 @@ def test_everything_a_graph_at_the_limit_is_asked_works_from_a_call_deep_already
         assert GraphDescription.model_validate_json(graph.describe().model_dump_json())
         assert len(registry.describe().nodes) == 52
         assert list(graph.values_of(int, inputs={"text": "a"})) == []
-        waiting = Run.from_json(graph.run({"text": "a"}).to_json(), graph)
+        waiting = Run.from_json(graph.run_sync({"text": "a"}).to_json(), graph)
         (call,) = waiting.waiting
-        run = waiting.with_answers({call.id: "yes"}).resume()
+        run = waiting.answer({call.id: "yes"}).resume_sync()
         assert repr(run) and run.progress and run.results["s50"]
         assert Run.from_json(run.to_json(), graph).to_json() == run.to_json()
         asyncio.run(_streamed(graph))
-        return graph.run({"text": "a"}, previous=run.again()).outputs
+        return graph.run_sync({"text": "a"}, previous=run.again_sync()).outputs
 
     assert _called_deep(600, ask_everything) == {"result": "A"}
 
@@ -947,7 +971,7 @@ def test_node_count_is_the_function_nodes_a_run_has_each_use_of_a_subgraph_count
     record["nodes"]["b"]["off"] = True
     graph = Graph.compile(record, registry)
 
-    counted = graph.with_inputs({"text": "a"}).progress.nodes
+    counted = Run(graph, {"text": "a"}).progress.nodes
     subgraph_nodes = {"a", "a/p", "a/q", "b"}
     assert graph.is_runnable and graph.node_count == len(counted.keys() - subgraph_nodes) == 7
 
@@ -977,22 +1001,26 @@ def test_node_count_lays_nothing_out():
 
 
 async def _streamed(graph: Graph[None]) -> None:
-    async for _ in graph.with_inputs({"text": "a"}).stream():
+    async for _ in Run(graph, {"text": "a"}).stream():
         pass
 
 
 def test_a_subgraphs_new_version_may_contain_its_previous_version():
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
-        make_graph(("first", loud_v1), ("then", upper), edges=[("first.result", "then.text")])
+    loud_v1 = subgraph("loud", make_graph(upper), title="Loud", description="For a test.")
+    loud_v2 = subgraph(
+        "loud",
+        make_graph(("first", loud_v1), ("then", upper), edges=[("first.result", "then.text")]),
+        title="Loud",
+        description="For a test.",
+        replaces=loud_v1,
     )
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
     assert problems(graph) == []
-    assert graph.run({"text": "hi"}).outputs == {"result": "HI"}
+    assert graph.run_sync({"text": "hi"}).outputs == {"result": "HI"}
 
 
 def test_a_subgraph_that_contains_its_own_version_is_still_refused():
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
+    loud_v1 = subgraph("loud", make_graph(upper), title="Loud", description="For a test.")
     looping = GraphRecord.model_validate(
         {
             "inputs": {"text": {}},
@@ -1002,32 +1030,59 @@ def test_a_subgraph_that_contains_its_own_version_is_still_refused():
             "outputs": {"result": {"node": "again", "output": "result"}},
         }
     )
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(looping)
+    loud_v2 = subgraph("loud", looping, title="Loud", description="For a test.", replaces=loud_v1)
     graph = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2))
-    assert problems(graph) == [("subgraph_contains_itself", ("loud",))]
+    assert problems(graph) == [("subgraph_contains_itself", ("nodes", "loud"))]
 
 
 def test_a_circle_is_told_with_the_version_used_and_the_first_node_by_id_that_leads_back():
     """The record lists ``b`` first, and ``a`` leads back too. The version before it is on no circle."""
-    loud_v1 = subgraph("loud", title="Loud", description="For a test.")(make_graph(upper))
-    loud_v2 = subgraph("loud", title="Loud", description="For a test.", replaces=loud_v1)(
-        _wraps("bac", "loud", 2)
+    loud_v1 = subgraph("loud", make_graph(upper), title="Loud", description="For a test.")
+    loud_v2 = subgraph(
+        "loud", _wraps("bac", "loud", 2), title="Loud", description="For a test.", replaces=loud_v1
     )
     (problem,) = Graph.compile(make_graph(loud_v2), registry_of(upper, loud_v2)).problems
 
     assert problem.type == "subgraph_contains_itself"
-    assert problem.ctx == {"node": "loud", "version": 2, "through": "a"}
+    assert problem.ctx == {"node_id": "loud", "node": "loud", "version": 2, "through": "a"}
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        lambda record: record,
+        lambda record: record.model_dump_json(),
+        lambda record: record.model_dump_json().encode(),
+        lambda record: record.model_dump(mode="json"),
+    ],
+    ids=["record", "text", "bytes", "dict"],
+)
+def test_a_subgraph_and_an_upgrade_take_a_record_in_every_form_graph_compile_does(given):
+    record = make_graph(upper)
+    registry = NodeRegistry()
+    registry.add(upper)
+    loud = registry.subgraph("loud", given(record), title="Loud", description="For a test.")
+    assert (registry["loud"], loud.graph) == (loud, record)
+    assert registry.upgrade(given(record), "upper") == Graph.compile(given(record), registry).record
+
+
+def test_a_record_of_the_wrong_shape_given_to_a_subgraph_is_refused_as_graph_compile_refuses_it():
+    with pytest.raises(InvalidCallError) as refused:
+        subgraph("loud", {"nodes": {"shout": {}}}, title="Loud", description="For a test.")
+    with pytest.raises(InvalidCallError) as by_compile:
+        Graph.compile({"nodes": {"shout": {}}}, NodeRegistry())
+    assert refused.value.problems == by_compile.value.problems
 
 
 def test_a_subgraph_keeps_its_own_record_so_changing_the_callers_does_not_change_it():
     record = make_graph(upper)
-    loud = subgraph("loud", title="Loud", description="For a test.")(record)
+    loud = subgraph("loud", record, title="Loud", description="For a test.")
     record.nodes["b"] = NodeRecord(node="exclaim", inputs={"text": input_entry({"constant": "x"})})  # type: ignore[index]
     record.nodes["upper"].inputs["text"] = input_entry({"constant": "y"})  # type: ignore[index]
     assert list(loud.graph.nodes) == ["upper"]
     assert loud.graph.nodes["upper"].inputs["text"] == input_entry({"graph_input": "text"})
     graph = Graph.compile(make_graph(loud), registry_of(upper, exclaim, loud))
-    assert graph.run({"text": "hi"}).outputs == {"result": "HI"}
+    assert graph.run_sync({"text": "hi"}).outputs == {"result": "HI"}
 
 
 def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
@@ -1037,11 +1092,14 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
         outputs={"n": "n.result", "x": "x.result"},
     )
     assert deep.is_runnable and (
-        deep.describe().nodes["n"].per_item_of,
-        deep.describe().nodes["x"].per_item_of,
-    ) == ("e/w.result", "e/c.result")  # each loop is named by its series inside
+        deep.describe().nodes["n"].loops_over,
+        deep.describe().nodes["x"].loops_over,
+    ) == (
+        SubgraphSource(node="e", inside=Source("w", "result")),
+        SubgraphSource(node="e", inside=Source("c", "result")),
+    )  # each loop is named by its series inside
     described = {
-        inner: compile_graph({"e": inner}).describe().nodes["e"].outputs[0]
+        inner: compile_graph({"e": inner}).describe().nodes["e"].outputs["result"]
         for inner in ("lines-inner", "deep-inner", "series-per-item-inner")
     }
     assert [(output.is_series, output.type) for output in described.values()] == [
@@ -1050,10 +1108,82 @@ def test_an_output_returned_inside_loops_is_offered_as_one_series_per_loop():
         (True, "str"),
     ]  # the value inside; loops says how deep
     assert [output.loops for output in described.values()] == [
-        ["w.result"],
-        ["w.result", "c.result"],
-        ["w.result", "c.result"],
+        [Source("w", "result")],
+        [Source("w", "result"), Source("c", "result")],
+        [Source("w", "result"), Source("c", "result")],
     ]
+
+
+def test_a_place_inside_subgraph_nodes_is_named_as_each_of_their_graphs_names_it():
+    """The node is always one of the graph's own, and ``inside`` is what the ``loops`` of the subgraph's output say."""
+
+    @node("split")
+    def split(text: str) -> Series[str]:
+        return text.split()
+
+    @node("loud")
+    def loud(word: str) -> str:
+        return word.upper()
+
+    @node("total")
+    def total(words: Series[str]) -> int:
+        return len(words)
+
+    each = subgraph(
+        "each",
+        make_graph(
+            *(loud, total),
+            edges=[],
+            inputs={"words": ["loud.word", "total.words"]},
+            outputs={"result": "loud.result", "total": "total.result"},
+        ),
+    )
+    each_split = subgraph(
+        "each-split", make_graph(split, loud, edges=[("split.result", "loud.word")])
+    )
+    both = subgraph(
+        "both",
+        make_graph(
+            *(each, each_split),
+            edges=[],
+            inputs={"words": "each.words", "text": "each-split.text"},
+            outputs={"given": "each.result", "split": "each-split.result"},
+        ),
+    )
+    registry = registry_of(split, loud, total, each, each_split, both)
+    graph = Graph.compile(
+        make_graph(
+            *(both, loud, loud),
+            edges=[("both.given", "loud-1.word"), ("both.split", "loud-2.word")],
+            outputs={"given": "both.given", "one": "loud-1.result", "two": "loud-2.result"},
+        ),
+        registry,
+    )
+    nodes = graph.describe().nodes
+    given = {"node": "each", "inside": {"graph_input": "words"}}
+    split_inside = {"node": "each-split", "inside": {"node": "split", "output": "result"}}
+    assert nodes["loud-1"].model_dump(mode="json")["loops_over"] == {
+        "node": "both",
+        "inside": given,
+    }
+    assert nodes["loud-2"].model_dump(mode="json")["loops_over"] == {
+        "node": "both",
+        "inside": split_inside,
+    }
+    outputs = nodes["both"].model_dump(mode="json")["outputs"]
+    assert [outputs[name]["loops"] for name in ("given", "split")] == [[given], [split_inside]]
+    place = nodes["loud-1"].loops_over
+    assert isinstance(place, SubgraphSource)
+    assert place.node in nodes and nodes["both"].outputs["given"].loops == [place.inside]
+    assert nodes["loud-1"].inputs["word"].source.series == place
+    assert graph.outputs["given"].loops == [place]
+    saved = graph.describe().model_dump_json()
+    assert type(graph.describe()).model_validate_json(saved) == graph.describe()
+    assert graph.run_sync({"words": ["a"], "text": "b c"}).outputs == {
+        "given": ["A"],
+        "one": ["A"],
+        "two": ["B", "C"],
+    }
 
 
 def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_item_as_in_one_graph():
@@ -1070,23 +1200,26 @@ def test_a_series_from_a_subgraph_and_a_value_per_item_of_it_pair_up_item_by_ite
     )
     assert problems(inside) == problems(one_graph) == []
     assert (
-        inside.describe().nodes["g"].per_item_of,
-        one_graph.describe().nodes["g"].per_item_of,
-    ) == ("e/c.result", "c.result")  # one loop, named by its series inside
+        inside.describe().nodes["g"].loops_over,
+        one_graph.describe().nodes["g"].loops_over,
+    ) == (
+        SubgraphSource(node="e", inside=Source("c", "result")),
+        Source("c", "result"),
+    )  # one loop, named by its series inside
     assert (
-        inside.run({"text": "ab"}).outputs
-        == one_graph.run({"text": "ab"}).outputs
+        inside.run_sync({"text": "ab"}).outputs
+        == one_graph.run_sync({"text": "ab"}).outputs
         == {"g": ["A a", "B b"]}
     )
 
 
 def test_a_table_returned_per_item_inside_a_subgraph_is_offered_as_a_series_of_tables():
     graph = compile_graph({"e": "table-per-item-inner"})
-    tables = graph.describe().nodes["e"].outputs[0]
+    tables = graph.describe().nodes["e"].outputs["result"]
     assert graph.problems == [] and (tables.is_series, tables.type, tables.loops) == (
         True,
         "Table",
-        ["w.result"],
+        [Source("w", "result")],
     )
 
 
@@ -1100,22 +1233,22 @@ def test_a_branch_inside_a_subgraph_is_not_a_branch_of_the_subgraph_node():
     last = compile_graph({"e": subgraph_of("decide")})
     assert {
         output.name: (output.required, output.default)
-        for output in last.describe().nodes["e"].outputs
+        for output in last.describe().nodes["e"].outputs.values()
     } == {"long": (False, MISSING), "short": (False, MISSING)}
-    downstream = compile_graph({"e": "deciding-inner"}).describe().nodes["e"].outputs
+    downstream = compile_graph({"e": "deciding-inner"}).describe().nodes["e"].outputs.values()
     # read from nodes after the branches inside, so they may be skipped too
     assert {output.name: output.required for output in downstream} == {
         "short": False,
         "long": False,
     }
-    plain = compile_graph({"e": "shout-inner"}).describe().nodes["e"].outputs
+    plain = compile_graph({"e": "shout-inner"}).describe().nodes["e"].outputs.values()
     assert [(output.name, output.required) for output in plain] == [("result", True)]
     joined = compile_graph(
         {"e": subgraph_of("decide"), "j": "exclaim"}, [("e.short", "j.text"), ("e.long", "j.text")]
     )
-    assert problems(joined) == [("several_edges_into_one_input", ("j", "text"))]
+    assert problems(joined) == [("several_edges_into_one_input", ("nodes", "j", "inputs", "text"))]
     one = compile_graph({"e": subgraph_of("decide"), "j": "exclaim"}, [("e.long", "j.text")])
-    assert one.run({"text": "ab"}).results["j"] == {
+    assert one.run_sync({"text": "ab"}).results["j"] == {
         "result": None
     }  # "ab" is short, so j is skipped
 
@@ -1140,9 +1273,9 @@ def test_two_outputs_on_different_branches_inside_a_subgraph_are_merged_inside_i
             ("j.result", "n.items"),
         ],
     )
-    assert problems(inside) == [("several_edges_into_one_input", ("j", "text"))]
+    assert problems(inside) == [("several_edges_into_one_input", ("nodes", "j", "inputs", "text"))]
     assert problems(one_graph) == []
-    ran_flat = one_graph.run({"text": "ab long cd"})
+    ran_flat = one_graph.run_sync({"text": "ab long cd"})
     assert ran_flat.results["j"] == {"result": ["ab!!", "LONG!", "cd!!"]}
     assert ran_flat.results["n"] == {"result": 3}
 
@@ -1163,7 +1296,7 @@ def test_two_collected_branches_of_a_loop_inside_a_subgraph_cannot_share_one_inp
     assert (
         problems(inside)
         == problems(one_graph)
-        == [("several_edges_into_one_input", ("g", "value"))]
+        == [("several_edges_into_one_input", ("nodes", "g", "inputs", "value"))]
     )
 
 
@@ -1179,7 +1312,11 @@ def test_two_lists_collected_from_different_branches_inside_a_subgraph_are_refus
     )
     # a word is short or long, so each list leaves some words out. p takes one item of each, but no word is in both.
     # The compiler follows each output of the subgraph node to the branch it needs inside.
-    assert problems(inside) == problems(one_graph) == [("series_from_different_branches", ("p",))]
+    assert (
+        problems(inside)
+        == problems(one_graph)
+        == [("series_from_different_branches", ("nodes", "p"))]
+    )
 
 
 def subgraph_of(node_id: str) -> str:
@@ -1192,8 +1329,11 @@ def subgraph_of(node_id: str) -> str:
         record = chain(("d", node_id), outputs=("short", "long"))
         REGISTRY.add(
             subgraph(
-                subgraph_id, title=subgraph_id.capitalize(), description=f"The {subgraph_id} node."
-            )(GraphRecord.model_validate(record))
+                subgraph_id,
+                GraphRecord.model_validate(record),
+                title=subgraph_id.capitalize(),
+                description=f"The {subgraph_id} node.",
+            )
         )
     return subgraph_id
 
@@ -1202,18 +1342,18 @@ def subgraph_of(node_id: str) -> str:
 
 
 def test_a_subgraph_runs_once_or_per_item_as_its_nodes_do_in_one_graph():
-    run = compile_graph({"e": "shout-inner"}).run({"text": "ab"})
+    run = compile_graph({"e": "shout-inner"}).run_sync({"text": "ab"})
     assert run.status == "complete" and run.outputs == {"result": "AB!"}
     graph = inside_a_loop("shout-inner")
-    assert graph.describe().nodes["e"].per_item_of == "w.result"
-    run = graph.run({"text": "ab cd"})
+    assert graph.describe().nodes["e"].loops_over == Source("w", "result")
+    run = graph.run_sync({"text": "ab cd"})
     assert run.status == "complete" and run.results["e"] == {"result": ["AB!", "CD!"]}
     assert (
         run.results["e"]["result"]
-        == in_one_graph("shout-inner").run({"text": "ab cd"}).results["ex"]["result"]
+        == in_one_graph("shout-inner").run_sync({"text": "ab cd"}).results["ex"]["result"]
     )
     two = compile_graph({"a": "shout-inner", "b": "shout-inner"}, [("a.result", "b.text")])
-    assert two.run({"text": "x"}).outputs == {"result": "X!!"}
+    assert two.run_sync({"text": "x"}).outputs == {"result": "X!!"}
 
 
 def test_two_uses_of_one_subgraph_keep_their_own_outcomes_when_one_is_called_once_and_one_per_item():
@@ -1227,7 +1367,7 @@ def test_two_uses_of_one_subgraph_keep_their_own_outcomes_when_one_is_called_onc
         inputs={"once": "a.text", "text": "w.text"},
         outputs={"a": "a.result", "b": "b.result"},
     )
-    run = graph.run({"once": "xy", "text": "ab cd"})
+    run = graph.run_sync({"once": "xy", "text": "ab cd"})
     assert run.outputs == {"a": "XY!", "b": ["AB!", "CD!"]}
     assert Run.from_json(run.to_json(), graph).results == run.results
 
@@ -1238,38 +1378,40 @@ def test_a_constant_a_default_and_an_edge_on_a_subgraph_node_act_as_on_any_node(
         [("w.result", "e.text")],
         constants={"e.greeting": "hej"},
     )
-    assert graph.run({"text": "ab cd"}).results["e"]["result"] == ["hej ab", "hej cd"]
+    assert graph.run_sync({"text": "ab cd"}).results["e"]["result"] == ["hej ab", "hej cd"]
     first = compile_graph({"e": "greet-inner"}, defaults={"e.greeting": "hi"})
     assert first.inputs["greeting"].default == "hi"
-    assert first.run({"text": "ab"}).outputs == {
+    assert first.run_sync({"text": "ab"}).outputs == {
         "result": "hi ab"
     }  # the subgraph node's default, offered to the caller
-    assert first.run({"text": "ab", "greeting": "yo"}).outputs == {"result": "yo ab"}
-    assert inside_a_loop("greet-inner").run({"text": "ab"}).results["e"]["result"] == [
+    assert first.run_sync({"text": "ab", "greeting": "yo"}).outputs == {"result": "yo ab"}
+    assert inside_a_loop("greet-inner").run_sync({"text": "ab"}).results["e"]["result"] == [
         "hello ab"
     ]  # the default greet-inner's record gives greeting
     wired = compile_graph(
         {"w": "words", "g": "upper", "e": "greet-inner"},
         [("w.result", "e.text"), ("w.result", "g.text"), ("g.result", "e.greeting")],
     )
-    assert wired.run({"text": "ab cd"}).results["e"]["result"] == ["AB ab", "CD cd"]
+    assert wired.run_sync({"text": "ab cd"}).results["e"]["result"] == ["AB ab", "CD cd"]
 
 
 def test_an_output_two_loops_deep_is_the_same_nested_list_alone_and_inside_a_subgraph():
-    alone = Graph.compile(INNER["deep-inner"], REGISTRY).run({"text": "ab cd"}).outputs["result"]
+    alone = (
+        Graph.compile(INNER["deep-inner"], REGISTRY).run_sync({"text": "ab cd"}).outputs["result"]
+    )
     assert alone == [["A", "B"], ["C", "D"]]  # two loops deep: a list for each word, in item order
     graph = compile_graph(
         {"e": "deep-inner", "n": "count", "x": "exclaim"},
         [("e.result", "n.items"), ("e.result", "x.text")],
         outputs={"n": "n.result", "x": "x.result"},
     )
-    run = graph.run({"text": "ab cd"})
+    run = graph.run_sync({"text": "ab cd"})
     assert run.results["e"]["result"] == alone and run.results["n"]["result"] == [
         2,
         2,
     ]  # count is called once per word
     assert run.results["x"]["result"] == [["A!", "B!"], ["C!", "D!"]]
-    assert compile_graph({"e": "series-per-item-inner"}).run({"text": "ab cd"}).outputs == {
+    assert compile_graph({"e": "series-per-item-inner"}).run_sync({"text": "ab cd"}).outputs == {
         "result": [["a", "b"], ["c", "d"]]
     }
 
@@ -1280,7 +1422,7 @@ def test_a_skipped_branch_inside_a_subgraph_skips_the_nodes_downstream_as_in_one
         [("w.result", "e.text"), ("e.short", "s.text"), ("e.long", "l.text")],
         outputs={"s": "s.result", "l": "l.result"},
     )
-    run = graph.run({"text": "ab long"})
+    run = graph.run_sync({"text": "ab long"})
     assert (
         run.status == "complete"
         and run.results["s"]["result"] == ["ab!", None]
@@ -1292,7 +1434,7 @@ def test_a_skipped_branch_inside_a_subgraph_skips_the_nodes_downstream_as_in_one
         [("w.result", "e.text"), ("e.short", "n.items")],
     )
     assert (
-        inside.run({"text": "ab long cd"}).results["n"]["result"] == 2
+        inside.run_sync({"text": "ab long cd"}).results["n"]["result"] == 2
     )  # the item whose branch was skipped is left out of what count collects
 
 
@@ -1301,10 +1443,10 @@ def test_an_item_whose_branch_was_skipped_outside_skips_the_inner_nodes_for_that
         {"w": "words", "d": "decide", "e": "shout-inner", "n": "count"},
         [("w.result", "d.text"), ("d.short", "e.text"), ("e.result", "n.items")],
     )
-    run = graph.run({"text": "ab long cd"})
+    run = graph.run_sync({"text": "ab long cd"})
     assert run.status == "complete" and run.results["e"] == {"result": ["AB!", None, "CD!"]}
     # skipped, not None: the item is left out of what count collects
-    assert run.results["n"]["result"] == 2 and run.none_input_calls == []
+    assert run.results["n"]["result"] == 2 and run.left_out == []
     assert CALLS["upper"] == 2 and CALLS["exclaim"] == 2
 
 
@@ -1322,7 +1464,7 @@ def test_a_subgraph_nodes_count_adds_up_the_calls_and_skipped_calls_of_the_nodes
     def complete(text: str) -> dict[tuple, tuple[int, int]]:
         return {
             e.loc: (e.count.finished, e.count.skipped)
-            for e in stream(graph.with_inputs({"text": text}))
+            for e in stream(Run(graph, {"text": text}))
             if isinstance(e, NodeComplete) and e.loc not in {("w",), ("d",)}
         }
 
@@ -1332,7 +1474,7 @@ def test_a_subgraph_nodes_count_adds_up_the_calls_and_skipped_calls_of_the_nodes
         ("e", "ex"): (3, 1),
         ("e",): (6, 2),
     }
-    every_one_skipped = stream(graph.with_inputs({"text": "long longer"}))
+    every_one_skipped = stream(Run(graph, {"text": "long longer"}))
     assert [e.loc for e in every_one_skipped if isinstance(e, NodeStart)] == [
         ("w",),
         ("d",),
@@ -1352,7 +1494,7 @@ def test_a_subgraph_nodes_count_adds_up_the_calls_and_skipped_calls_of_the_nodes
     once = compile_graph({"e": "words-deciding-inner"}, inputs={"text": "e.text"})
     assert [
         (e.count.finished, e.count.skipped)
-        for e in stream(once.with_inputs({"text": "ab long"}))
+        for e in stream(Run(once, {"text": "ab long"}))
         if isinstance(e, NodeComplete) and e.loc == ("e",)
     ] == [(7, 2)]  # words, two decisions, and four calls after them, one per skipped branch
     skipped_once = compile_graph(
@@ -1360,7 +1502,7 @@ def test_a_subgraph_nodes_count_adds_up_the_calls_and_skipped_calls_of_the_nodes
     )
     assert [
         (e.count.finished, e.count.skipped)
-        for e in stream(skipped_once.with_inputs({"text": "long"}))
+        for e in stream(Run(skipped_once, {"text": "long"}))
         if isinstance(e, NodeComplete) and e.loc == ("e",)
     ] == [(2, 2)]
     nested = compile_graph(
@@ -1369,7 +1511,7 @@ def test_a_subgraph_nodes_count_adds_up_the_calls_and_skipped_calls_of_the_nodes
     )
     nested_complete = {
         e.loc: (e.count.finished, e.count.skipped)
-        for e in stream(nested.with_inputs({"text": "ab long"}))
+        for e in stream(Run(nested, {"text": "ab long"}))
         if isinstance(e, NodeComplete)
     }
     assert (nested_complete[("e", "in")], nested_complete[("e",)]) == (
@@ -1382,7 +1524,7 @@ def test_a_subgraph_nodes_count_adds_up_the_calls_and_skipped_calls_of_the_nodes
     )
     greeted_complete = {
         e.loc: (e.count.finished, e.count.skipped)
-        for e in stream(greeted.with_inputs({"text": "hi;long one"}))
+        for e in stream(Run(greeted, {"text": "hi;long one"}))
         if isinstance(e, NodeComplete)
     }
     assert (greeted_complete[("e", "g")], greeted_complete[("e",)]) == (
@@ -1396,34 +1538,34 @@ def test_a_series_input_inside_a_subgraph_collects_the_loop_its_subgraph_node_is
         {"w": "words", "up": "upper", "e": "count-inner"},
         [("w.result", "up.text"), ("up.result", "e.items")],
     )
-    assert graph.describe().nodes["e"].per_item_of is None
-    assert graph.run({"text": "ab cd ef"}).outputs == {"result": 3}
+    assert graph.describe().nodes["e"].loops_over is None
+    assert graph.run_sync({"text": "ab cd ef"}).outputs == {"result": 3}
     per_document = compile_graph(
         {"s": "sentences", "w": "words", "e": "count-inner"},
         [("s.result", "w.text"), ("w.result", "e.items")],
     )
-    assert per_document.run({"text": "a b;c"}).outputs == {"result": [2, 1]}
+    assert per_document.run_sync({"text": "a b;c"}).outputs == {"result": [2, 1]}
 
 
 def test_an_inner_node_given_none_is_listed_as_a_none_input_call_by_its_node_path():
-    run = inside_a_loop("maybe-inner").run({"text": "a none b"})
+    run = inside_a_loop("maybe-inner").run_sync({"text": "a none b"})
     assert run.status == "complete" and run.results["e"]["result"] == ["A", None, "B"]
-    assert [(n.loc, n.input) for n in run.none_input_calls] == [(("e", 1, "up"), "text")]
+    assert [(n.loc, n.input) for n in run.left_out] == [(("e", 1, "up"), "text")]
     assert reads_the_same_saved_and_read_back(run)
     none_in = compile_graph(
         {"w": "words", "m": "maybe", "e": "shout-inner"},
         [("w.result", "m.text"), ("m.result", "e.text")],
-    ).run({"text": "a none"})
+    ).run_sync({"text": "a none"})
     assert none_in.results["e"]["result"] == ["A!", None]
-    assert [(n.loc, n.input) for n in none_in.none_input_calls] == [
+    assert [(n.loc, n.input) for n in none_in.left_out] == [
         (("e", 1, "up"), "text"),
         (("e", 1, "ex"), "text"),
     ]  # the nodes inside, as in one graph
     one_graph = compile_graph(
         {"w": "words", "m": "maybe", "up": "upper", "ex": "exclaim"},
         [("w.result", "m.text"), ("m.result", "up.text"), ("up.result", "ex.text")],
-    ).run({"text": "a none"})
-    assert [(n.loc, n.input) for n in one_graph.none_input_calls] == [
+    ).run_sync({"text": "a none"})
+    assert [(n.loc, n.input) for n in one_graph.left_out] == [
         (("up", 1), "text"),
         (("ex", 1), "text"),
     ]
@@ -1431,19 +1573,19 @@ def test_an_inner_node_given_none_is_listed_as_a_none_input_call_by_its_node_pat
 
 def test_the_item_limit_applies_inside_a_subgraph_and_is_raised_on_resume():
     graph = inside_a_loop("deep-inner")
-    run = graph.run({"text": "ab cdef"}, max_items=3)
+    run = graph.run_sync({"text": "ab cdef"}, max_items=3)
     assert (
         run.status == "stopped"
         and run.cause.type == "item_limit"
         and run.cause.loc == ("e", 1, "c", 0)
     )
-    resumed = Run.from_json(run.to_json(), graph).with_max_items(10).resume()
+    resumed = Run.from_json(run.to_json(), graph).resume_sync(max_items=10)
     assert resumed.status == "complete" and resumed.results["e"]["result"] == [
         [["A", "B"]],
         [["C", "D", "E", "F"]],
     ]
     assert (
-        Run.from_json(run.to_json(), graph).resume().status == "stopped"
+        Run.from_json(run.to_json(), graph).resume_sync().status == "stopped"
     )  # the item limit saved with the run still applies inside
 
 
@@ -1459,7 +1601,7 @@ spec.loader.exec_module(nodes)
 graph = nodes.inside_a_loop("asking-inner")
 run = Run.from_json(open({path!r}).read(), graph)
 ids = [w.id for w in run.waiting]
-half = run.with_answers(ids[0], "first").resume()
+half = run.answer(ids[0], "first").resume_sync()
 open({path!r}, "w").write(half.to_json())
 print(json.dumps({{"status": half.status, "ids": ids, "left": [w.id for w in half.waiting], "calls": dict(nodes.CALLS)}}))
 """
@@ -1469,7 +1611,7 @@ def test_a_waiting_subgraph_inside_a_loop_is_half_answered_in_another_process_an
     tmp_path: Path,
 ):
     graph = inside_a_loop("asking-inner")
-    run = graph.run({"text": "ab cd"})
+    run = graph.run_sync({"text": "ab cd"})
     assert run.status == "waiting"
     ids = [w.id for w in run.waiting]
     assert ids[0].startswith("e@0/q~") and ids[1].startswith("e@1/q~")
@@ -1494,7 +1636,7 @@ def test_a_waiting_subgraph_inside_a_loop_is_half_answered_in_another_process_an
         "left": ids[1:],
         "calls": {},
     }  # the other process calls nothing again
-    done = Run.from_json(path.read_text(), graph).with_answers(ids[1], "second").resume()
+    done = Run.from_json(path.read_text(), graph).answer(ids[1], "second").resume_sync()
     assert done.status == "complete" and done.results["e"]["result"] == ["first", "second"]
     assert CALLS == {}
     assert (
@@ -1507,50 +1649,52 @@ def test_a_waiting_subgraph_inside_a_loop_is_half_answered_in_another_process_an
     ]  # an inner node is saved as any node is, under its node path
 
 
-def test_a_wrong_answer_inside_a_subgraph_is_refused_by_its_node_path():
+def test_a_wrong_answer_inside_a_subgraph_is_refused_at_the_id_it_was_given_for():
     graph = inside_a_loop("asking-inner")
-    run = graph.run({"text": "ab cd"})
+    run = graph.run_sync({"text": "ab cd"})
     first, second = (w.id for w in run.waiting)
     with pytest.raises(InvalidCallError) as refused:
-        run.with_answers(
+        run.answer(
             {"e@5/q": "x", "e@1/q~00000000": "y", "e@0/up": "z", "e@x/q": "w", "e@1/q@x": "v"}
         )
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("not_waiting", ("e", 5, "q")),
-        ("answer_stale", ("e", 1, "q")),
-        ("not_waiting", ("e", 0, "up")),
-        ("not_waiting", ("e",)),
-        ("not_waiting", ("e", 1, "q")),  # an id is read up to the index that is not a number
+        ("not_waiting", ("answers", "e@5/q")),
+        ("answer_stale", ("answers", "e@1/q~00000000")),
+        ("not_waiting", ("answers", "e@0/up")),
+        ("not_waiting", ("answers", "e@x/q")),
+        ("not_waiting", ("answers", "e@1/q@x")),
     ]
     assert refused.value.problems[1].ctx["current"] == second
     with pytest.raises(InvalidCallError) as twice:
-        run.with_answers({first: "a", "e@0/q": "b"})
+        run.answer({first: "a", "e@0/q": "b"})
     assert [(p.type, p.loc) for p in twice.value.problems] == [
-        ("answer_given_twice", ("e", 0, "q"))
+        ("answer_given_twice", ("answers", "e@0/q"))
     ]
-    assert run.with_answers("e@1/q", "by place").resume().results["e"]["result"] == [
+    assert run.answer("e@1/q", "by place").resume_sync().results["e"]["result"] == [
         None,
         "by place",
     ]
     with pytest.raises(InvalidCallError) as misplaced:
-        run.with_answers("e/q@1", "an index after the node outside whose loop it is")
-    assert [(p.type, p.loc) for p in misplaced.value.problems] == [("not_waiting", ("e", "q", 1))]
+        run.answer("e/q@1", "an index after the node outside whose loop it is")
+    assert [(p.type, p.loc) for p in misplaced.value.problems] == [
+        ("not_waiting", ("answers", "e/q@1"))
+    ]
 
 
 @pytest.mark.parametrize(
-    ("waiting_id", "loc"),
+    "waiting_id",
     [
-        ("", ()),
-        ("~00000000", ()),
-        ("/q", ()),
-        ("e@0//q", ("e", 0)),
-        ("e@0/q/", ("e", 0, "q")),
-        ("e@0/q.x", ("e", 0)),
-        ("e@01/q", ("e",)),
-        ("e@+1/q", ("e",)),
-        ("e@ 1/q", ("e",)),
-        ("e@1_0/q", ("e",)),
-        ("e@١/q", ("e",)),
+        "",
+        "~00000000",
+        "/q",
+        "e@0//q",
+        "e@0/q/",
+        "e@0/q.x",
+        "e@01/q",
+        "e@+1/q",
+        "e@ 1/q",
+        "e@1_0/q",
+        "e@١/q",
     ],
     ids=[
         "empty",
@@ -1566,22 +1710,23 @@ def test_a_wrong_answer_inside_a_subgraph_is_refused_by_its_node_path():
         "an-index-in-another-script",
     ],
 )
-def test_a_waiting_id_is_read_only_up_to_a_node_id_or_an_item_index_the_run_would_not_write(
-    waiting_id: str, loc: tuple[str | int, ...]
+def test_a_waiting_id_with_a_node_id_or_an_item_index_the_run_would_not_write_names_no_call(
+    waiting_id: str,
 ):
-    """A node id is a name, so a waiting id is read up to the first one that isn't, as up to a wrong index. An index
-    Python's ``int`` reads, but that the run would write otherwise, names no item."""
-    run = inside_a_loop("asking-inner").run({"text": "ab cd"})
+    """A node id is a name. An index Python's ``int`` reads, but that the run would write otherwise, names no item."""
+    run = inside_a_loop("asking-inner").run_sync({"text": "ab cd"})
     with pytest.raises(InvalidCallError) as refused:
-        run.with_answers(waiting_id, "x")
-    assert [(p.type, p.loc) for p in refused.value.problems] == [("not_waiting", loc)]
+        run.answer(waiting_id, "x")
+    assert [(p.type, p.loc) for p in refused.value.problems] == [
+        ("not_waiting", ("answers", waiting_id))
+    ]
 
 
 # -- policy: an inner node is called, retried, timed out and cancelled as in one graph -------------
 
 
 def test_an_inner_nodes_concurrency_limit_counts_its_calls_across_every_item_of_the_loop():
-    run = inside_a_loop("fetch-inner").run({"text": "a b c d e f"})
+    run = inside_a_loop("fetch-inner").run_sync({"text": "a b c d e f"})
     assert run.status == "complete" and run.results["e"]["result"] == [
         "A?",
         "B?",
@@ -1594,7 +1739,7 @@ def test_an_inner_nodes_concurrency_limit_counts_its_calls_across_every_item_of_
     assert CALLS["fetch"] == 6 and AT_ONCE["peak"] == 2
     AT_ONCE.update(now=0, peak=0)
     assert (
-        in_one_graph("fetch-inner").run({"text": "a b c d e f"}).status == "complete"
+        in_one_graph("fetch-inner").run_sync({"text": "a b c d e f"}).status == "complete"
         and AT_ONCE["peak"] == 2
     )
 
@@ -1602,7 +1747,7 @@ def test_an_inner_nodes_concurrency_limit_counts_its_calls_across_every_item_of_
 def test_a_hand_back_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_repeats_none():
     graph = inside_a_loop("fetch-inner")
     events = stream(
-        graph.with_inputs({"text": "a b c d"}),
+        Run(graph, {"text": "a b c d"}),
         hand_back_when=lambda e: isinstance(e, NodeStart) and e.loc == ("e", "f"),
     )
     left = events[-1].run
@@ -1611,7 +1756,7 @@ def test_a_hand_back_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_rep
         CALLS["fetch"] in (1, 2)
     )  # the calls that had a thread when the hand back came. Those still waiting for a thread were dropped
     assert left.results["e"] == {"result": [None, None, None, None]}
-    resumed = Run.from_json(left.to_json(), graph).resume()
+    resumed = Run.from_json(left.to_json(), graph).resume_sync()
     assert resumed.status == "complete" and resumed.results["e"]["result"] == [
         "A?",
         "B?",
@@ -1623,14 +1768,17 @@ def test_a_hand_back_inside_a_subgraph_keeps_the_calls_on_threads_and_resume_rep
 
 def test_the_run_timeout_stops_the_calls_inside_a_subgraph():
     graph = inside_a_loop("fetch-inner")
-    run = graph.run({"text": "a b c d"}, timeout=0.05)
+    run = graph.run_sync({"text": "a b c d"}, timeout=0.05)
     assert run.status == "timed_out" and run.cause.type == "run_timed_out"
     assert CALLS["fetch"] in (1, 2)  # the calls that had a thread before the deadline
-    assert Run.from_json(run.to_json(), graph).resume().status == "complete" and CALLS["fetch"] == 4
+    assert (
+        Run.from_json(run.to_json(), graph).resume_sync().status == "complete"
+        and CALLS["fetch"] == 4
+    )
 
 
 def test_an_inner_node_is_retried_by_its_own_policy():
-    events = stream(inside_a_loop("flaky-inner").with_inputs({"text": "a b"}))
+    events = stream(Run(inside_a_loop("flaky-inner"), {"text": "a b"}))
     assert events[-1].run.status == "complete" and events[-1].run.results["e"]["result"] == [
         "a~",
         "b~",
@@ -1645,18 +1793,18 @@ def test_an_inner_node_is_retried_by_its_own_policy():
 
 def test_an_inner_nodes_attempt_timeout_fails_the_run_at_its_node_path_and_keeps_the_other_items_outcomes():
     graph = inside_a_loop("stuck-inner")
-    run = graph.run({"text": "ok slow"})
+    run = graph.run_sync({"text": "ok slow"})
     assert run.status == "failed" and run.cause.type == "timeout" and run.cause.loc == ("e", 1, "s")
     assert run.results["e"]["result"] == ["OK", None]
     CALLS.clear()
-    assert Run.from_json(run.to_json(), graph).resume().status == "failed" and CALLS == {
+    assert Run.from_json(run.to_json(), graph).resume_sync().status == "failed" and CALLS == {
         "stuck": 1
     }  # only the call that failed
 
 
 def test_a_failure_inside_a_subgraph_keeps_the_other_inner_outcomes_for_resume():
     graph = inside_a_loop("boom-inner")
-    events = stream(graph.with_inputs({"text": "ok bad cd"}))
+    events = stream(Run(graph, {"text": "ok bad cd"}))
     run = events[-1].run
     assert (
         run.status == "failed" and run.cause.loc == ("e", 1, "b") and run.cause.type == "node_error"
@@ -1666,14 +1814,14 @@ def test_a_failure_inside_a_subgraph_keeps_the_other_inner_outcomes_for_resume()
     assert [(e.loc, e.cause.loc) for e in events if isinstance(e, NodeFailed)] == [
         (("e", "b"), ("e", 1, "b"))
     ]  # the event names the node, and its cause the call
-    again = Run.from_json(run.to_json(), graph).resume()
+    again = Run.from_json(run.to_json(), graph).resume_sync()
     # only the failed call is made again
     assert again.status == "failed" and CALLS["upper"] == 3 and CALLS["boom"] == 3
 
 
 def test_a_checkpoint_taken_mid_run_resumes_with_no_inner_call_repeated():
     graph = inside_a_loop("fetch-inner")
-    events = stream(graph.with_inputs({"text": "a b c d"}), checkpoint_every=0.01)
+    events = stream(Run(graph, {"text": "a b c d"}), checkpoint_every=0.01)
     assert events[-1].run.status == "complete" and CALLS["fetch"] == 4
     mid = next(
         e.run
@@ -1684,7 +1832,7 @@ def test_a_checkpoint_taken_mid_run_resumes_with_no_inner_call_repeated():
     with_outcome = _outcome_count(mid, "e", "f")
     resumed = Run.from_json(
         mid.to_json(), graph
-    ).resume()  # as a process that died during the run would
+    ).resume_sync()  # as a process that died during the run would
     assert resumed.status == "complete" and resumed.results["e"]["result"] == [
         "A?",
         "B?",
@@ -1704,7 +1852,7 @@ def _outcome_count(run, subgraph_node: str, node_id: str) -> int:
 
 
 def test_an_inner_node_sends_its_events_once_by_its_node_path_as_in_one_graph():
-    events = stream(inside_a_loop("asking-inner").with_inputs({"text": "ab cd"}))
+    events = stream(Run(inside_a_loop("asking-inner"), {"text": "ab cd"}))
     starts = [e.loc for e in events if isinstance(e, NodeStart)]
     assert starts == [
         ("w",),
@@ -1716,7 +1864,7 @@ def test_an_inner_node_sends_its_events_once_by_its_node_path_as_in_one_graph():
         (("w",), 1),
         (("e", "up"), 2),
     ]
-    flat_events = stream(in_one_graph("asking-inner").with_inputs({"text": "ab cd"}))
+    flat_events = stream(Run(in_one_graph("asking-inner"), {"text": "ab cd"}))
     assert [e.loc for e in flat_events if isinstance(e, NodeStart)] == [("outer",), ("up",), ("q",)]
     waiting = [e.waiting for e in events if isinstance(e, NodeWaiting)]
     assert [w.id for w in waiting] == [w.id for w in events[-1].run.waiting] and waiting[1].loc == (
@@ -1734,7 +1882,7 @@ def test_an_inner_node_sends_its_events_once_by_its_node_path_as_in_one_graph():
         ("e", "q")
     }  # the event names the node, and its waiting call the call
     assert isinstance(events[-1], RunEnd) and events[-1].status == "waiting"
-    answered = events[-1].run.with_answers({w.id: "yes" for w in waiting})
+    answered = events[-1].run.answer({w.id: "yes" for w in waiting})
     later = stream(answered)
     assert not [
         e for e in later if isinstance(e, NodeStart)
@@ -1748,7 +1896,7 @@ def test_an_inner_node_sends_its_events_once_by_its_node_path_as_in_one_graph():
 def test_a_subgraph_inside_a_subgraph_is_addressed_by_its_node_path():
     graph = inside_a_loop("wrapping")
     assert list(graph.outputs) == ["result"]
-    run = graph.run({"text": "ab cd"})
+    run = graph.run_sync({"text": "ab cd"})
     ids = [w.id for w in run.waiting]
     assert (
         ids[0].startswith("e@0/in/q~")
@@ -1756,12 +1904,12 @@ def test_a_subgraph_inside_a_subgraph_is_addressed_by_its_node_path():
         and run.waiting[1].loc == ("e", 1, "in", "q")
     )
     with pytest.raises(InvalidCallError) as refused:
-        run.with_answers("e@1/in/q~00000000", "x")
-    assert refused.value.problems[0].loc == ("e", 1, "in", "q")
+        run.answer("e@1/in/q~00000000", "x")
+    assert refused.value.problems[0].loc == ("answers", "e@1/in/q~00000000")
     done = (
-        Run.from_json(run.with_answers({ids[1]: "two"}).resume().to_json(), graph)
-        .with_answers(ids[0], "one")
-        .resume()
+        Run.from_json(run.answer({ids[1]: "two"}).resume_sync().to_json(), graph)
+        .answer(ids[0], "one")
+        .resume_sync()
     )
     assert (
         done.status == "complete"
@@ -1778,12 +1926,12 @@ def test_again_calls_inside_a_subgraph_only_what_it_calls_in_one_graph_after_a_c
         (inside_a_loop("shout-inner"), ("e", "result")),
         (in_one_graph("shout-inner"), ("ex", "result")),
     ):
-        run = graph.run({"text": "ab cd ef"})
+        run = graph.run_sync({"text": "ab cd ef"})
         CALLS.clear()
-        assert run.again({"text": "ab xx ef"}).results[at[0]][at[1]] == ["AB!", "XX!", "EF!"]
+        assert run.again_sync({"text": "ab xx ef"}).results[at[0]][at[1]] == ["AB!", "XX!", "EF!"]
         assert CALLS == {"words": 1, "upper": 1, "exclaim": 1}
         CALLS.clear()
-        assert run.again({"text": "zz ab cd ef"}).results[at[0]][at[1]] == [
+        assert run.again_sync({"text": "zz ab cd ef"}).results[at[0]][at[1]] == [
             "ZZ!",
             "AB!",
             "CD!",
@@ -1792,8 +1940,8 @@ def test_again_calls_inside_a_subgraph_only_what_it_calls_in_one_graph_after_a_c
         assert CALLS == {"words": 1, "upper": 1, "exclaim": 1}
         CALLS.clear()
         assert (
-            Run.from_json(run.again({"text": "ab"}).to_json(), graph)
-            .again({"text": "ab cd"})
+            Run.from_json(run.again_sync({"text": "ab"}).to_json(), graph)
+            .again_sync({"text": "ab cd"})
             .status
             == "complete"
         )
@@ -1805,9 +1953,9 @@ def test_again_calls_inside_a_subgraph_only_what_it_calls_in_one_graph_after_a_c
 
 
 def test_an_inner_node_whose_policy_forbids_reuse_is_called_again_by_again():
-    run = inside_a_loop("stamped-inner").run({"text": "ab cd"})
+    run = inside_a_loop("stamped-inner").run_sync({"text": "ab cd"})
     CALLS.clear()
-    assert run.again().results["e"]["result"] == ["AB", "CD"]
+    assert run.again_sync().results["e"]["result"] == ["AB", "CD"]
     assert CALLS == {
         "stamp": 2
     }  # the subgraph node is never reused whole: stamp is called again, upper is reused
@@ -1815,38 +1963,36 @@ def test_an_inner_node_whose_policy_forbids_reuse_is_called_again_by_again():
 
 def test_two_documents_with_the_same_line_each_keep_their_own_answer_inside_a_subgraph():
     graph = inside_a_loop("lines-inner", "sentences")  # a question per word of each document
-    run = graph.run({"text": "a b;a c"})
-    run = run.with_answers(
-        {w.id: f"doc{w.loc[1]}:{w.inputs['text']}" for w in run.waiting}
-    ).resume()
+    run = graph.run_sync({"text": "a b;a c"})
+    run = run.answer({w.id: f"doc{w.loc[1]}:{w.inputs['text']}" for w in run.waiting}).resume_sync()
     assert run.status == "complete" and run.results["e"]["result"] == [
         ["doc0:a", "doc0:b"],
         ["doc1:a", "doc1:c"],
     ]
-    changed = run.again({"text": "a b d;a c"})
+    changed = run.again_sync({"text": "a b d;a c"})
     assert [w.loc[:2] for w in changed.waiting] == [
         ("e", 0)
     ] * 3  # document 0 changed, so its lines are asked again, as in one graph
-    assert changed.with_answers({w.id: "new" for w in changed.waiting}).resume().results["e"][
+    assert changed.answer({w.id: "new" for w in changed.waiting}).resume_sync().results["e"][
         "result"
     ] == [["new", "new", "new"], ["doc1:a", "doc1:c"]]
-    inserted = run.again({"text": "x;a b;a c"})
+    inserted = run.again_sync({"text": "x;a b;a c"})
     assert [(w.loc, w.inputs["text"]) for w in inserted.waiting] == [(("e", 0, "q", 0), "x")]
-    assert inserted.with_answers(inserted.waiting[0], "x").resume().results["e"]["result"] == [
+    assert inserted.answer(inserted.waiting[0], "x").resume_sync().results["e"]["result"] == [
         ["x"],
         ["doc0:a", "doc0:b"],
         ["doc1:a", "doc1:c"],
     ]
-    swapped = run.again({"text": "a c;a b"})
+    swapped = run.again_sync({"text": "a c;a b"})
     assert swapped.status == "complete" and swapped.results["e"]["result"] == [
         ["doc1:a", "doc1:c"],
         ["doc0:a", "doc0:b"],
     ]
-    flat_run = in_one_graph("lines-inner", "sentences").run({"text": "a b;a c"})
-    flat_run = flat_run.with_answers(
+    flat_run = in_one_graph("lines-inner", "sentences").run_sync({"text": "a b;a c"})
+    flat_run = flat_run.answer(
         {w.id: f"doc{w.loc[1]}:{w.inputs['text']}" for w in flat_run.waiting}
-    ).resume()
-    assert flat_run.again({"text": "a c;a b"}).results["q"]["result"] == [
+    ).resume_sync()
+    assert flat_run.again_sync({"text": "a c;a b"}).results["q"]["result"] == [
         ["doc1:a", "doc1:c"],
         ["doc0:a", "doc0:b"],
     ]  # the same, in one graph
@@ -1854,39 +2000,39 @@ def test_two_documents_with_the_same_line_each_keep_their_own_answer_inside_a_su
 
 def test_identical_items_reuse_their_answers_in_item_order_whichever_thread_finishes_first():
     graph = inside_a_loop("staggered-inner")
-    run = graph.run({"text": "ab ab ab"})
-    run = run.with_answers({w.id: f"answer {w.loc[1]}" for w in run.waiting}).resume()
+    run = graph.run_sync({"text": "ab ab ab"})
+    run = run.answer({w.id: f"answer {w.loc[1]}" for w in run.waiting}).resume_sync()
     assert run.results["e"]["result"] == ["answer 0", "answer 1", "answer 2"]
     CALLS.clear()
     again = Run.from_json(
         run.to_json(), graph
-    ).again()  # stagger is called again, and its first call returns last
+    ).again_sync()  # stagger is called again, and its first call returns last
     assert again.status == "complete" and CALLS["stagger"] == 3 and CALLS["ask"] == 0
     assert again.results["e"]["result"] == ["answer 0", "answer 1", "answer 2"]
     CALLS.clear()
-    longer = run.again({"text": "zz ab ab ab"})
+    longer = run.again_sync({"text": "zz ab ab ab"})
     assert [w.loc for w in longer.waiting] == [("e", 0, "q")]
     assert longer.results["e"]["result"] == [None, "answer 0", "answer 1", "answer 2"]
 
 
 def test_reuse_reaches_a_subgraph_inside_a_subgraph_and_forget_forgets_every_inner_outcome():
     graph = inside_a_loop("wrapping")
-    run = graph.run({"text": "ab cd"})
-    done = run.with_answers({w.id: w.inputs["text"].lower() for w in run.waiting}).resume()
+    run = graph.run_sync({"text": "ab cd"})
+    done = run.answer({w.id: w.inputs["text"].lower() for w in run.waiting}).resume_sync()
     assert done.outputs == {"result": ["ab", "cd"]}
     CALLS.clear()
-    longer = done.again({"text": "ab cd ef"})
+    longer = done.again_sync({"text": "ab cd ef"})
     assert longer.status == "waiting" and CALLS == {"words": 1, "upper": 1, "ask": 1}
     assert [w.id.partition("~")[0] for w in longer.waiting] == ["e@2/in/q"]
     CALLS.clear()
-    forgotten = done.with_inputs(forget=["e"]).resume()
+    forgotten = done.again_sync(forget=["e"])
     assert forgotten.status == "waiting" and CALLS == {"upper": 2, "ask": 2}
 
 
 @pytest.mark.parametrize("inner", ["shout-inner", "asking-inner", "wrapping"])
 def test_results_name_each_inner_node_by_its_path_with_what_it_gave(inner):
     """``run.progress.nodes`` has the same names in the same order, and the JSON the same shape."""
-    run = inside_a_loop(inner).run({"text": "ab cd"})
+    run = inside_a_loop(inner).run_sync({"text": "ab cd"})
 
     assert list(run.results) == list(run.progress.nodes)
     assert json.loads(run.results_to_json()) == run.results
@@ -1908,13 +2054,13 @@ def test_results_name_each_inner_node_by_its_path_with_what_it_gave(inner):
 def test_an_inner_node_shows_what_it_would_in_one_graph_whatever_loops_are_inside(inner):
     ids = inner_nodes(inner)[0]
     for text in ("ab cde", "a", ""):
-        shown = inside_a_loop(inner).run({"text": text}).results
-        expected = in_one_graph(inner).run({"text": text}).results
+        shown = inside_a_loop(inner).run_sync({"text": text}).results
+        expected = in_one_graph(inner).run_sync({"text": text}).results
         assert {i: shown[f"e/{i}"] for i in ids} == {i: expected[i] for i in ids}
 
 
 def test_an_inner_node_on_a_branch_not_taken_shows_none_for_that_item():
-    run = inside_a_loop("words-deciding-inner").run({"text": "ab cdefghij"})
+    run = inside_a_loop("words-deciding-inner").run_sync({"text": "ab cdefghij"})
     assert run.status == "complete"
     for branch, node_id in (("short", "s"), ("long", "l")):
         assert run.results[f"e/{node_id}"]["result"] == run.results["e"][branch]
@@ -1929,13 +2075,15 @@ def test_results_as_json_refuse_an_inner_value_with_no_json_form_at_its_path():
     def closes(handle: Any) -> str:
         return "closed"
 
-    inside = subgraph("inside", title="Inside", description="For a test.")(
-        make_graph(opens, closes)
+    inside = subgraph(
+        "inside", make_graph(opens, closes), title="Inside", description="For a test."
     )
-    run = Graph.compile(make_graph(inside), registry_of(opens, closes, inside)).run({"text": "a"})
+    run = Graph.compile(make_graph(inside), registry_of(opens, closes, inside)).run_sync(
+        {"text": "a"}
+    )
 
     assert run.outputs_to_json() == '{"result":"closed"}'
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.results_to_json()
     assert [(p.type, p.loc, p.ctx) for p in refused.value.problems] == [
         (
@@ -1948,8 +2096,8 @@ def test_results_as_json_refuse_an_inner_value_with_no_json_form_at_its_path():
 
 def test_forget_takes_one_inner_node_by_its_path_at_any_depth():
     graph = inside_a_loop("wrapping")
-    run = graph.run({"text": "ab cd"})
-    done = run.with_answers({w.id: w.inputs["text"].lower() for w in run.waiting}).resume()
+    run = graph.run_sync({"text": "ab cd"})
+    done = run.answer({w.id: w.inputs["text"].lower() for w in run.waiting}).resume_sync()
 
     for forget, called in (
         (["e/in/up"], {"upper": 2}),
@@ -1958,29 +2106,29 @@ def test_forget_takes_one_inner_node_by_its_path_at_any_depth():
         (["e/in/up", "e"], {"upper": 2, "ask": 2}),
     ):
         CALLS.clear()
-        again = Run.from_json(done.to_json(), graph).again(forget=forget)
+        again = Run.from_json(done.to_json(), graph).again_sync(forget=forget)
         assert called == CALLS
         assert again.status == ("waiting" if "ask" in called else "complete")
 
 
 @pytest.mark.parametrize("path", ["e/nope", "nope/up", "e/", "/e", "e//in", "e/in/up/x", "up", ""])
 def test_forget_refuses_a_path_that_names_no_node(path):
-    run = inside_a_loop("wrapping").run({"text": "ab"})
+    run = inside_a_loop("wrapping").run_sync({"text": "ab"})
     with pytest.raises(InvalidCallError) as refused:
-        run.with_inputs(forget=["e/in/up", path])
+        Run(run.graph, run.inputs, previous=run, forget=["e/in/up", path])
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("node_not_in_graph", ("forget", path))
+        ("node_not_in_graph", ("forget", 1))
     ]
 
 
 def test_a_previous_run_of_another_graph_is_reused_inside_a_subgraph_whose_nodes_are_unchanged():
-    run = inside_a_loop("shout-inner").run({"text": "ab cd"})
+    run = inside_a_loop("shout-inner").run_sync({"text": "ab cd"})
     edited = compile_graph(
         {"w": "words", "e": "shout-inner", "n": "count"},
         [("w.result", "e.text"), ("e.result", "n.items")],
     )
     CALLS.clear()
-    assert edited.with_inputs({"text": "ab cd"}, previous=run).resume().results["n"]["result"] == 2
+    assert Run(edited, {"text": "ab cd"}, previous=run).resume_sync().results["n"]["result"] == 2
     assert CALLS == {}
 
 
@@ -1991,17 +2139,23 @@ def test_a_previous_run_of_another_graph_is_reused_inside_a_subgraph_whose_nodes
             {"w": "words", "t": "letters", "h": "height"},
             [("w.result", "t.text"), ("t.result", "h.table")],
             "ab c",
-            "w.result",
+            Source("w", "result"),
             [2, 1],
         ),
         (
             {"e": "letters-per-word-inner", "h": "height"},
             [("e.result", "h.table")],
             "ab c",
-            "e/w.result",
+            SubgraphSource(node="e", inside=Source("w", "result")),
             [2, 1],
         ),
-        ({"s": "sheets", "h": "height"}, [("s.result", "h.table")], "ab c", "s.result", [2, 1]),
+        (
+            {"s": "sheets", "h": "height"},
+            [("s.result", "h.table")],
+            "ab c",
+            Source("s", "result"),
+            [2, 1],
+        ),
         (
             {"w": "words", "r": "record", "h": "height"},
             [("w.result", "r.text"), ("r.result", "h.table")],
@@ -2032,8 +2186,8 @@ def test_values_returned_per_item_reach_a_table_input_wherever_they_are_returned
     collected into one table of records."""
     graph = compile_graph(nodes, edges)
     assert not graph.problems, graph.problems
-    run = graph.run({"text": text})
-    assert (graph.describe().nodes["h"].per_item_of, run.status, run.results["h"]["result"]) == (
+    run = graph.run_sync({"text": text})
+    assert (graph.describe().nodes["h"].loops_over, run.status, run.results["h"]["result"]) == (
         series,
         "complete",
         result,
@@ -2046,12 +2200,12 @@ def test_values_returned_per_item_reach_a_table_input_wherever_they_are_returned
 def what_a_host_reads(run) -> tuple[Any, ...]:
     """Returns everything a host reads of ``run``."""
     waiting = [waiting_call.model_dump() for waiting_call in run.waiting]
-    none_input_calls = [call.model_dump() for call in run.none_input_calls]
+    left_out = [call.model_dump() for call in run.left_out]
     return (
         run.status,
         run.results,
         waiting,
-        none_input_calls,
+        left_out,
         run.outputs if run.status == "complete" else None,
     )
 
@@ -2067,11 +2221,11 @@ def test_a_subgraph_reads_the_same_saved_and_read_back_whenever_it_waits_and_aft
     inner: str, per_item: bool
 ):
     graph = inside_a_loop(inner, "sentences") if per_item else compile_graph({"e": inner})
-    run = graph.run({"text": "ab cd;ef"})
+    run = graph.run_sync({"text": "ab cd;ef"})
     assert run.status == "waiting" and reads_the_same_saved_and_read_back(run)
     while run.status == "waiting":
         first, *rest = run.waiting
-        one = run.with_answers(
+        one = run.answer(
             first, "yes"
         )  # one answer, not resumed: what it completes reads the same saved and read back
         assert reads_the_same_saved_and_read_back(one) and what_a_host_reads(
@@ -2079,24 +2233,26 @@ def test_a_subgraph_reads_the_same_saved_and_read_back_whenever_it_waits_and_aft
         ) == what_a_host_reads(
             Run.from_json(run.to_json(), run.graph)
         )  # and the run it was given to is unchanged
-        answered = one.with_answers({waiting_call.id: "yes" for waiting_call in rest})
+        answered = one.answer({waiting_call.id: "yes" for waiting_call in rest})
         assert reads_the_same_saved_and_read_back(answered)
-        run = answered.resume()
+        run = answered.resume_sync()
         assert reads_the_same_saved_and_read_back(run)
     assert run.status == "complete"
 
 
 def test_an_answer_inside_a_subgraph_shows_in_its_results_before_resume_as_in_one_graph():
     in_subgraph, one_graph = (
-        compile_graph({"e": "asking-inner"}).run({"text": "a"}),
-        compile_graph({"up": "upper", "q": "ask"}, [("up.result", "q.text")]).run({"text": "a"}),
+        compile_graph({"e": "asking-inner"}).run_sync({"text": "a"}),
+        compile_graph({"up": "upper", "q": "ask"}, [("up.result", "q.text")]).run_sync(
+            {"text": "a"}
+        ),
     )
-    assert in_subgraph.with_answers(in_subgraph.waiting[0], "yes").results == {
+    assert in_subgraph.answer(in_subgraph.waiting[0], "yes").results == {
         "e/up": {"result": "A"},
         "e/q": {"result": "yes"},
         "e": {"result": "yes"},
     }
-    assert one_graph.with_answers(one_graph.waiting[0], "yes").results == {
+    assert one_graph.answer(one_graph.waiting[0], "yes").results == {
         "up": {"result": "A"},
         "q": {"result": "yes"},
     }
@@ -2111,11 +2267,11 @@ def test_the_item_limit_names_the_inner_call_that_returned_a_series_a_node_outsi
     """
     alone = compile_graph(
         {"e": "series-per-item-inner", "up": "upper"}, [("e.result", "up.text")]
-    ).run({"text": "ab cdef"}, max_items=3)
+    ).run_sync({"text": "ab cdef"}, max_items=3)
     in_a_loop = compile_graph(
         {"s": "sentences", "e": "series-per-item-inner", "up": "upper"},
         [("s.result", "e.text"), ("e.result", "up.text")],
-    ).run({"text": "a;b cdef"}, max_items=3)
+    ).run_sync({"text": "a;b cdef"}, max_items=3)
 
     assert (alone.cause.type, alone.cause.loc, alone.cause.ctx["series"]) == (
         "item_limit",
@@ -2132,7 +2288,7 @@ def test_a_run_stopped_at_the_item_limit_keeps_the_calls_on_threads_inside_a_sub
         inputs={"few": "e.text", "many": "many.text"},
         outputs={"e": "e.result", "each": "each.result"},
     )
-    stopped = graph.run({"few": "a b", "many": "x y z"}, max_items=2)
+    stopped = graph.run_sync({"few": "a b", "many": "x y z"}, max_items=2)
     assert stopped.status == "stopped" and stopped.cause.loc == ("many",)
     assert stopped.results["e"] == {"result": ["a?", "b?"]} and reads_the_same_saved_and_read_back(
         stopped
@@ -2141,7 +2297,7 @@ def test_a_run_stopped_at_the_item_limit_keeps_the_calls_on_threads_inside_a_sub
 
 def test_every_checkpoint_inside_a_subgraph_read_back_reads_the_same_saved_again_whichever_calls_returned():
     graph = inside_a_loop("upper-fetch-inner")
-    events = stream(graph.with_inputs({"text": "a b c d"}), checkpoint_every=0.01)
+    events = stream(Run(graph, {"text": "a b c d"}), checkpoint_every=0.01)
     read_back = [
         Run.from_json(event.run.to_json(), graph)
         for event in events
@@ -2165,16 +2321,16 @@ def test_answers_given_at_once_to_subgraphs_side_by_side_inside_another_complete
         else [],
     )
     assert not graph.problems, graph.problems
-    run = graph.run(dict.fromkeys(graph.inputs, "ab cd"))
-    answered = run.with_answers({waiting_call.id: "yes" for waiting_call in run.waiting})
+    run = graph.run_sync(dict.fromkeys(graph.inputs, "ab cd"))
+    answered = run.answer({waiting_call.id: "yes" for waiting_call in run.waiting})
     assert reads_the_same_saved_and_read_back(answered)
     assert all(
         value == (["yes", "yes"] if per_item else "yes") for value in answered.results["e"].values()
     )
     # all but the first: no subgraph around it completes
-    some = run.with_answers({waiting_call.id: "yes" for waiting_call in run.waiting[1:]})
+    some = run.answer({waiting_call.id: "yes" for waiting_call in run.waiting[1:]})
     assert reads_the_same_saved_and_read_back(some) and reads_the_same_saved_and_read_back(
-        some.with_answers(run.waiting[0], "yes")
+        some.answer(run.waiting[0], "yes")
     )
 
 
@@ -2184,7 +2340,7 @@ def test_a_subgraph_used_twice_runs_one_node_with_one_code_fingerprint_asking_on
     So the calls of the node inside each one, given the same inputs, have one fingerprint in a saved run, and their
     waiting ids differ only by where the call is.
     """
-    run = Graph.compile(INNER["two-asks-inner"], REGISTRY).run({"text": "ab"})
+    run = Graph.compile(INNER["two-asks-inner"], REGISTRY).run_sync({"text": "ab"})
     outcomes = json.loads(run.to_json())["outcomes"]
     assert outcomes["f/up"]["fingerprints"] == outcomes["g/up"]["fingerprints"]
     assert outcomes["f/q"]["fingerprints"] == outcomes["g/q"]["fingerprints"]
@@ -2205,9 +2361,9 @@ def test_a_node_inside_a_subgraph_is_called_again_when_the_subgraph_node_moves_i
             compile_graph({"w": "words", "up": "upper"}, [("w.result", "up.text")]),
         ),
     ]:
-        first = once.run({"text": "ab"})
+        first = once.run_sync({"text": "ab"})
         CALLS.clear()
-        per_word.with_inputs({"text": "ab"}, previous=first).resume()
+        Run(per_word, {"text": "ab"}, previous=first).resume_sync()
         assert CALLS["upper"] == 1
 
 
@@ -2222,7 +2378,7 @@ def _split_and_upper(loop_inside_the_subgraph: bool) -> Graph[Any]:
         if loop_inside_the_subgraph
         else make_graph(upper)
     )
-    registry.add(subgraph("s", title="S", description="The s node.")(inner))
+    registry.add(subgraph("s", inner, title="S", description="The s node."))
     record = (
         make_graph(registry["s"], inputs={"text": "s.text"}, outputs={"r": "s.result"})
         if loop_inside_the_subgraph
@@ -2241,16 +2397,18 @@ def test_a_loop_moved_from_around_a_subgraph_node_to_inside_its_graph_calls_the_
     Drawn in one graph, the loop inside would be over ``s/words.result``, not ``words.result``.
     """
     around, inside = _split_and_upper(False), _split_and_upper(True)
-    first = around.run({"text": "ab cd"})
-    assert first.outputs == inside.run({"text": "ab cd"}).outputs == {"r": ["AB", "CD"]}
+    first = around.run_sync({"text": "ab cd"})
+    assert first.outputs == inside.run_sync({"text": "ab cd"}).outputs == {"r": ["AB", "CD"]}
     CALLS.clear()
-    inside.with_inputs({"text": "ab cd"}, previous=first).resume()
+    Run(inside, {"text": "ab cd"}, previous=first).resume_sync()
     assert CALLS["upper"] == 2
 
 
 def test_three_hundred_answers_given_at_once_inside_one_subgraph_complete_it():
-    run = compile_graph({"e": "lines-inner"}).run({"text": " ".join(f"w{i}" for i in range(300))})
-    answered = run.with_answers({waiting_call.id: "yes" for waiting_call in run.waiting})
+    run = compile_graph({"e": "lines-inner"}).run_sync(
+        {"text": " ".join(f"w{i}" for i in range(300))}
+    )
+    answered = run.answer({waiting_call.id: "yes" for waiting_call in run.waiting})
     assert answered.results["e"] == {
         "result": ["yes"] * 300
     } and reads_the_same_saved_and_read_back(answered)
@@ -2270,21 +2428,18 @@ def test_a_subgraph_with_no_output_sends_the_same_events_on_a_fresh_run_and_on_o
         ("node_complete", ("e", "n")),
         ("node_complete", ("e",)),
     ]
-    assert _said_of(stream(graph.with_inputs({"text": "x"})), "e") == said
-    assert (
-        _said_of(stream(Run.from_json(graph.with_inputs({"text": "x"}).to_json(), graph)), "e")
-        == said
-    )
+    assert _said_of(stream(Run(graph, {"text": "x"})), "e") == said
+    assert _said_of(stream(Run.from_json(Run(graph, {"text": "x"}).to_json(), graph)), "e") == said
 
 
 def test_a_subgraph_with_no_output_completes_when_its_inner_nodes_do_and_not_before():
     graph = compile_graph({"q": "ask", "e": "quiet-inner"}, [("q.result", "e.text")])
     CALLS.clear()
-    waiting = graph.run({"text": "x"})
-    first = stream(graph.with_inputs({"text": "x"}))
+    waiting = graph.run_sync({"text": "x"})
+    first = stream(Run(graph, {"text": "x"}))
     assert (waiting.status, _said_of(first, "e"), CALLS["note"]) == ("waiting", [], 0)
     for run in (waiting, Run.from_json(waiting.to_json(), graph)):
-        said = _said_of(stream(run.with_answers(run.waiting[0].id, "y")), "e")
+        said = _said_of(stream(run.answer(run.waiting[0].id, "y")), "e")
         assert said == [
             ("node_start", ("e",)),
             ("node_start", ("e", "n")),
@@ -2296,11 +2451,14 @@ def test_a_subgraph_with_no_output_completes_when_its_inner_nodes_do_and_not_bef
 def test_a_subgraph_of_no_nodes_runs_to_empty_results_as_a_graph_of_no_nodes_does():
     registry = registry_of(upper)
     registry.add(
-        subgraph("nothing", title="Nothing", description="The nothing node.")(
-            GraphRecord.model_validate({"nodes": {}})
+        subgraph(
+            "nothing",
+            GraphRecord.model_validate({"nodes": {}}),
+            title="Nothing",
+            description="The nothing node.",
         )
     )
-    alone = Graph.compile({"nodes": {}}, registry).run()
+    alone = Graph.compile({"nodes": {}}, registry).run_sync()
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -2311,7 +2469,7 @@ def test_a_subgraph_of_no_nodes_runs_to_empty_results_as_a_graph_of_no_nodes_doe
         },
         registry,
     )
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     assert graph.problems == [] and (alone.status, alone.results) == ("complete", {})
     assert (run.status, run.results) == ("complete", {"u": {"result": "X"}, "e": {}})
     assert Run.from_json(run.to_json(), graph).results == run.results
@@ -2366,19 +2524,22 @@ def test_a_subgraph_nodes_ports_show_the_labels_its_record_gives_its_graph_ports
     labels its record gives. A graph input of the outer graph that feeds one shows its title, while the ``display``
     stays with the record that declares it."""
     registry = registry_of(shout_labelled)
-    registry.subgraph("loud", title="Loud", description="For a test.")(
-        _labelled_record(title="Text", display={"y": 2})
+    registry.subgraph(
+        "loud",
+        _labelled_record(title="Text", display={"y": 2}),
+        title="Loud",
+        description="For a test.",
     )
     outer = Graph.compile(make_graph(registry["loud"]), registry)
     described = outer.describe().nodes["loud"]
-    (palette,) = [node for node in registry.describe().nodes if node.id == "loud"]
+    palette = registry.describe().nodes["loud"]
 
-    assert [_labels(port) for port in palette.inputs] == [("Text", "One line.", {"y": 2})]
-    assert [_labels(port) for port in palette.outputs] == [("Loud text", None, {"x": 1})]
-    assert [_labels(node_input.port) for node_input in described.inputs] == [
+    assert [_labels(port) for port in palette.inputs.values()] == [("Text", "One line.", {"y": 2})]
+    assert [_labels(port) for port in palette.outputs.values()] == [("Loud text", None, {"x": 1})]
+    assert [_labels(node_input.port) for node_input in described.inputs.values()] == [
         ("Text", "One line.", {"y": 2})
     ]
-    assert [_labels(port) for port in described.outputs] == [("Loud text", None, {"x": 1})]
+    assert [_labels(port) for port in described.outputs.values()] == [("Loud text", None, {"x": 1})]
     assert _labels(outer.inputs["text"]) == ("Text", "One line.", {})
 
 
@@ -2386,14 +2547,17 @@ def test_two_subgraph_inputs_with_other_labels_share_one_graph_input_titled_by_t
     """Labels never stop a graph from compiling. Two subgraph inputs whose records give one graph input other
     titles and displays still share it. It shows the outer record's title, else the title both give, else none."""
     registry = registry_of(shout_labelled)
-    registry.subgraph("left", title="Left", description="For a test.")(
-        _labelled_record(title="Text", display={"x": 1})
+    registry.subgraph(
+        "left",
+        _labelled_record(title="Text", display={"x": 1}),
+        title="Left",
+        description="For a test.",
     )
-    registry.subgraph("right", title="Right", description="For a test.")(
-        _labelled_record(title="Words")
+    registry.subgraph(
+        "right", _labelled_record(title="Words"), title="Right", description="For a test."
     )
-    registry.subgraph("same", title="Same", description="For a test.")(
-        _labelled_record(title="Text")
+    registry.subgraph(
+        "same", _labelled_record(title="Text"), title="Same", description="For a test."
     )
 
     def sharing(other: str, **outer_labels: Any) -> Graph[None]:

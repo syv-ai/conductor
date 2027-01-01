@@ -16,7 +16,7 @@ import uuid
 from asyncio import Event as AsyncioEvent
 from asyncio import Task
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping
-from contextlib import asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
 from threading import Event
@@ -24,6 +24,7 @@ from typing import Generic
 
 from conductor import (
     RUN_ENDED_EARLY,
+    RUN_ENDED_FOR_GOOD,
     GraphRecord,
     InvalidCallError,
     NodeRegistry,
@@ -43,7 +44,7 @@ from conductor_providers.held_run import (
 from conductor_providers.log import log
 from conductor_providers.problems import (
     new_item_limit_not_taken,
-    no_such_run,
+    unknown_run,
 )
 from conductor_providers.state import RunState, RunView
 from conductor_providers.store import (
@@ -75,7 +76,7 @@ class Worker(Generic[M, X]):
 
     Each method that acts on a run also takes ``allows``, the request's run filter: a test of a run's metadata. The
     row is read once, its metadata goes to ``allows``, and the call acts on the same row. A run the filter turns away
-    is refused as ``no_such_run``, as one that isn't there. Pass ``lambda metadata: True`` to let every run through.
+    is refused as ``unknown_run``, as one that isn't there. Pass ``lambda metadata: True`` to let every run through.
 
     How a run takes answers and declines, while it runs and after, is in the reference:
     ``python -m conductor.about answers-and-declines``.
@@ -111,7 +112,7 @@ class Worker(Generic[M, X]):
         store: RunStore,
         *,
         nodes_for: Callable[[M], NodeRegistry[X]],
-        context: Callable[[str, M, Event], X] | None = None,
+        context: Callable[[str, M, Event], AbstractAsyncContextManager[X]] | None = None,
         # mypy can't tie a parameter's default to the TypeVar's default, so it asks for this one ignore
         metadata_type: type[M] = dict[str, str],  # type: ignore[assignment]
         max_items: int | None = None,
@@ -130,13 +131,19 @@ class Worker(Generic[M, X]):
                 registry`` for one registry, or one per team. It is called on every call and every resume, so let it
                 cache what it builds. It is called on a thread, so it may read a database; several calls can run at
                 once, so a cache it keeps must be safe to use from several threads.
-            context: The run's context, an instance of the registry's ``context_type``, as ``context(run_id,
-                metadata, stop)``: the run's id, as ``RunView.id`` has it, its metadata and a stop event. It is called
-                on a thread on every resume, so it may read a database. The worker sets the stop event when that
-                resume call stops early: the run was cancelled, a decline of a question that waits was queued, another
-                worker took it over, or the store failed. A slow node reads it and raises; it is not set when the
-                worker shuts down, since the calls going on then are kept. Leave it out for a registry with no
-                ``context_type``.
+            context: The run's context, an instance of the registry's ``context_type``. It is a function that returns an
+                async context manager, as FastAPI's ``lifespan`` is: an ``async def`` that yields the context, with
+                ``contextlib.asynccontextmanager`` above it. It is called as ``context(run_id, metadata, stop)``: the
+                run's id, as ``RunView.id`` has it, its metadata and a stop event. The worker enters it on its event
+                loop on every resume, and leaves it once the resume call's nodes are done with it. So it can open a
+                session for the call and close it after. For I/O that blocks, use ``asyncio.to_thread`` in it. With
+                nothing to close, a plain function may return ``contextlib.nullcontext(HostContext(...))``.
+
+                The worker sets the stop event when that resume call stops early: the run was cancelled, a decline of a
+                question that waits was queued, another worker took it over, or the store failed. The calls of
+                ``async def`` nodes are cancelled then, and a slow ``def`` node reads the event and raises. It is not set
+                when the worker shuts down, since the calls going on then are kept. Leave ``context`` out for a registry
+                with no ``context_type``.
             metadata_type: The type of a run's metadata: a pydantic model of yours, or ``dict[str, str]``.
             max_items: The item limit a run starts with, for any one Series; ``None`` for none. A resume may raise
                 it for one run.
@@ -237,7 +244,7 @@ class Worker(Generic[M, X]):
             The run's view, as of when the run last stopped, or its last checkpoint while it runs.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``).
+            InvalidCallError: No run has the id (``unknown_run``).
             StoreFailedError: A method of the host's store raised.
         """
         return RunView.of_row((await self._row(run_id, allows)).stored)
@@ -265,8 +272,8 @@ class Worker(Generic[M, X]):
             as ``read`` says.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the run can't be loaded on its metadata's nodes,
-                with the problems of its graph or the ones ``Run.from_json`` gives.
+            InvalidCallError: No run has the id (``unknown_run``), or the run can't be loaded on its metadata's nodes,
+                with the problems of its graph or the ones ``Run.from_json`` gives, at ``("run_id", ...)``.
             StoreFailedError: A method of the host's store raised.
         """
         row = await self._row(run_id, allows)
@@ -292,11 +299,11 @@ class Worker(Generic[M, X]):
             inputs: Values for the graph's inputs, by name, every one the graph needs.
             metadata: The run's metadata, stored with it; the graph is compiled on its nodes.
             previous: The id of a run of this graph, or of an earlier version of it, that lends its work as
-                ``graph.with_inputs(previous=...)`` takes it: a call that receives what a call of the same node
+                ``Run(graph, inputs, previous=...)`` takes it: a call that receives what a call of the same node
                 received there is not made again. It is loaded on ``metadata``'s nodes. The new run starts at this
-                worker's ``max_items``, not at a ceiling ``previous`` was resumed with; ``again`` keeps that one.
+                worker's ``max_items``, not at the limit of ``previous``; ``again`` keeps that one.
             allows: The run filter of the request, which ``previous`` must pass: a run it turns away is refused as
-                ``no_such_run``. It is required, as on every other method, so a host's own route can't leave the
+                ``unknown_run``. It is required, as on every other method, so a host's own route can't leave the
                 access check out by accident; ``lambda metadata: True`` lets every run through.
             run_id: The new run's id, such as the id of a row of the host's own; ``None`` for a new random one.
 
@@ -306,9 +313,10 @@ class Worker(Generic[M, X]):
 
         Raises:
             InvalidCallError: The graph can't run on ``metadata``'s nodes, or refuses the inputs, each with
-                conductor's problems. Else no run has the id ``previous`` (``no_such_run``, at ``loc`` ``("previous",)``). Or the previous run
-                can't be loaded on those nodes, with the problems ``Run.from_json`` gives for its saved run, such as
-                ``saved_run_unreadable``. Start without ``previous`` then.
+                conductor's problems, those of the graph at ``("graph", ...)``. Else no run has the id ``previous``
+                (``unknown_run``, at ``("previous",)``). Or the previous run can't be loaded on those nodes, with the
+                problems ``Run.from_json`` gives for its saved run, such as ``saved_run_unreadable``, at
+                ``("previous", ...)``. Start without ``previous`` then.
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: The store failed to read ``previous`` or to store the run. It may have stored the run
                 before it raised, so a host that tries again gives a ``run_id`` of its own to tell.
@@ -333,12 +341,11 @@ class Worker(Generic[M, X]):
         previous: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunProgress:
-        """How many calls the run ``create`` would start will make, from ``run.resume(only_costs_nothing=True)``,
-        which calls only the nodes that cost nothing; nothing is stored.
+        """How many calls the run ``create`` would start will make, as ``graph.estimate`` counts them. It calls only
+        the nodes that cost nothing, and stores nothing.
 
-        The call is made as a stored run's is: with the metadata's context and this worker's ``timeout`` and
-        ``max_items``. The context is given a new run id, as ``create`` would give the run, which no stored run has,
-        and a stop event that is never set, since nothing cancels an estimate.
+        The run has this worker's ``timeout`` and ``max_items``, and its calls are made on this event loop, as a stored
+        run's are. ``context`` isn't entered, since no such node takes one.
 
         Args:
             graph: The graph record, as a ``GraphRecord``, as its JSON text or as the plain data a caller sent.
@@ -348,7 +355,7 @@ class Worker(Generic[M, X]):
             allows: The run filter ``previous`` must pass, as ``create`` takes it.
 
         Returns:
-            The run's progress after that call.
+            The run's progress after those calls.
 
         Raises:
             InvalidCallError: As ``create`` refuses the same call.
@@ -356,16 +363,10 @@ class Worker(Generic[M, X]):
         """
         lends = await self._previous(previous, allows)
 
-        def estimated() -> RunProgress:
-            checked, run = new_run(
-                self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
-            )
-            context = self._settings.context_for(new_run_id(), checked, Event())
-            return run.resume(
-                context=context, timeout=self._settings.timeout, only_costs_nothing=True
-            ).progress
-
-        return await asyncio.to_thread(estimated)
+        _, run = await asyncio.to_thread(
+            new_run, self._settings, self._metadata, self._max_items, graph, inputs, metadata, lends
+        )
+        return await run.estimate(timeout=self._settings.timeout)
 
     async def again(
         self,
@@ -379,8 +380,8 @@ class Worker(Generic[M, X]):
         """Start a new run of a run's graph with some inputs changed, as ``run.again`` does; a call that receives what
         it received before isn't made again. The new run is stored, then resumed here, as ``create`` starts one.
 
-        The new run has the run's graph, the inputs it had except those given, and its ceiling on items, a raised
-        one included. To start another graph, such as an edited one, from a run's work, ``create`` with
+        The new run has the run's graph, the inputs it had except those given, and its item limit, a raised one
+        included. To start another graph, such as an edited one, from a run's work, ``create`` with
         ``previous``.
 
         Args:
@@ -395,8 +396,9 @@ class Worker(Generic[M, X]):
             The new run, as ``create`` returns one.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the graph can't run on ``metadata``'s nodes,
-                or refuses the inputs, or has no node by an id in ``forget`` (``node_not_in_graph``).
+            InvalidCallError: No run has the id (``unknown_run``), or the graph can't run on ``metadata``'s nodes,
+                at ``("run_id", ...)``, or refuses the inputs, or has no node by an id in ``forget``
+                (``node_not_in_graph``).
             RuntimeError: The worker has never served, so it can't start the run. Nothing is stored then.
             StoreFailedError: A method of the host's store raised.
         """
@@ -416,7 +418,7 @@ class Worker(Generic[M, X]):
         """Answer what waits in a run, by waiting id.
 
         A running run a worker holds, or one handed back with replies queued, queues the answers until its resume
-        call ends. Any other run takes them as ``run.with_answers`` does, whatever its status, and is resumed; its
+        call ends. Any other run takes them as ``run.answer`` does, whatever its status, and is resumed; its
         outcome is written from the answered run, so an answered question no longer shows as waiting. A ``cancelled``
         or ``declined`` run waits on nothing, so it refuses every answer as ``not_waiting``. No answers at all change
         nothing. An id the run's view lists is taken also after a deploy has changed the code of the node that asked,
@@ -432,10 +434,10 @@ class Worker(Generic[M, X]):
             ``hold_runs``, a run that wasn't running is held; one that was goes on as it was, held or admitted.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or an answer is refused, and nothing is written.
+            InvalidCallError: No run has the id (``unknown_run``), or an answer is refused, and nothing is written.
                 An answer is read by the row's graph, running or not, so ``SKIPPED`` on an output that isn't a branch
                 is refused, with ``skipped_not_a_branch`` in ``ctx.errors``, and so is every answer when the row's graph
-                no longer compiles on its metadata's nodes, with the problems it has.
+                no longer compiles on its metadata's nodes, with the problems it has, at ``("run_id", ...)``.
             RuntimeError: The answers would resume the run, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -451,7 +453,7 @@ class Worker(Generic[M, X]):
         reason: str | None = None,
         allows: Callable[[M], bool],
     ) -> RunView:
-        """Decline to answer a question that waits in a run, so the run ends for good, as ``run.with_decline`` ends it.
+        """Decline to answer a question that waits in a run, so the run ends for good, as ``run.decline`` ends it.
 
         A run that takes the decline is ``declined``, with ``answer_declined``: nothing more is called, and a later
         answer or decline is refused. A running run a worker holds, or one handed back with replies queued,
@@ -472,9 +474,9 @@ class Worker(Generic[M, X]):
             sweep took the run first.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), ``reason`` isn't ``None`` or text JSON
+            InvalidCallError: No run has the id (``unknown_run``), ``reason`` isn't ``None`` or text JSON
                 can write (``invalid_argument`` at ``("reason",)``, naming ``decline`` and the waiting id), a run that isn't running refuses the decline (``not_waiting``,
-                ``answer_stale``), or it can't be loaded on its metadata's nodes. Nothing is written then. A decline
+                ``answer_stale``), or it can't be loaded on its metadata's nodes, at ``("run_id", ...)``. Nothing is written then. A decline
                 to a running run is queued without its graph, so it is refused only for its reason, or
                 as ``not_waiting`` while a cancel is pending, since the cancel came first.
             RuntimeError: The run is running, free for any worker, with replies queued, so the decline would resume
@@ -522,8 +524,8 @@ class Worker(Generic[M, X]):
 
         Args:
             run_id: The run's id.
-            max_items: A new ceiling on the items of any one Series, for a run that stopped at its ceiling; ``None``
-                for no limit, as ``run.with_max_items`` takes it. Left out, the run keeps the one it has. The run is
+            max_items: A new item limit, for a run that stopped at its own; ``None``
+                for no limit, as ``run.resume`` takes it. Left out, the run keeps the one it has. The run is
                 stored with it as the run is claimed, so every later resume call has it. Only a run that
                 ended early takes one, and any other is refused.
             allows: The request's run filter.
@@ -532,8 +534,9 @@ class Worker(Generic[M, X]):
             The run: ``running``, held, or as it is when it waits or has ended for good.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``). With ``max_items``, also when the run didn't end
-                early (``new_item_limit_not_taken``), or can't be loaded to raise its ceiling.
+            InvalidCallError: No run has the id (``unknown_run``). With ``max_items``, also when the run didn't end
+                early (``new_item_limit_not_taken``), or can't be loaded to take it, at
+                ``("run_id", ...)``, and when it is no limit a run takes (``invalid_limit``).
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -542,12 +545,15 @@ class Worker(Generic[M, X]):
             state = row.state
             if state.status not in RUN_ENDED_EARLY:
                 if max_items is not MISSING:
-                    raise InvalidCallError([new_item_limit_not_taken(status=state.status)])
+                    raise InvalidCallError(
+                        [new_item_limit_not_taken("max_items", status=state.status)]
+                    )
                 return await self._taken(row) if state.is_running else row
             changed = None
             if max_items is not MISSING:
-                run = await self._settings.load(row, row.metadata)
-                changed = await asyncio.to_thread(lambda: run.with_max_items(max_items).to_json())
+                check_limits(max_items=max_items)
+                run = await self._settings.load(row, row.metadata, max_items=max_items)
+                changed = await asyncio.to_thread(run.to_json)
             if self._hold_runs:
                 return await self._store.update(row, lease=HELD, state=state.running(), run=changed)
             return await self._claim(row, state.running(), changed=changed)
@@ -597,7 +603,7 @@ class Worker(Generic[M, X]):
             another worker left it, when its sweep took the run first. A run that had already ended for good, as it is.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or ``reason`` isn't ``None`` or text JSON can
+            InvalidCallError: No run has the id (``unknown_run``), or ``reason`` isn't ``None`` or text JSON can
                 write (``invalid_argument`` at ``("reason",)``, naming ``cancel``, as ``writes.cancel`` refuses it).
             RuntimeError: The run is running, free for any worker, with replies queued, so the cancel would resume
                 it, and the worker has never served.
@@ -620,7 +626,7 @@ class Worker(Generic[M, X]):
             The run: ``running``, or as another worker left it, when its sweep took the admitted run first.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``).
+            InvalidCallError: No run has the id (``unknown_run``).
             RuntimeError: The run would be resumed, and the worker has never served.
             StoreFailedError: A method of the host's store raised.
         """
@@ -628,11 +634,14 @@ class Worker(Generic[M, X]):
 
     async def events(
         self, run_id: str, after: int = -1, *, allows: Callable[[M], bool]
-    ) -> AsyncIterator[tuple[int, str]]:
+    ) -> AsyncIterator[tuple[int, str]] | None:
         """A run's events as they are stored, from whichever worker resumes it, until the run isn't running.
 
         The run is read, and checked with ``allows``, when this is awaited, so a run that isn't there is refused
-        before any event is given. ``async for number, body in await worker.events(run_id)`` follows it.
+        before any event is given. ``async for number, body in events`` then follows it.
+
+        A run that waits or ended early may go on later, and a follower that asks again then gets what came since. A
+        run that ended for good never does, so once its follower has the last event there is nothing to follow.
 
         Args:
             run_id: The run's id.
@@ -640,17 +649,24 @@ class Worker(Generic[M, X]):
             allows: The request's run filter.
 
         Returns:
-            Each event numbered above ``after``, in order, as ``(number, body)``.
+            Each event numbered above ``after``, in order, as ``(number, body)``. ``None`` when there is none and
+            never will be, since the run ended for good (``RUN_ENDED_FOR_GOOD``).
 
         Raises:
-            InvalidCallError: No run has the id, or ``allows`` turns it away (``no_such_run``).
+            InvalidCallError: No run has the id, or ``allows`` turns it away (``unknown_run``).
             StoreFailedError: A method of the host's store raised.
         """
         row = await self._row(run_id, allows)
-        return self._events_from(row, after)
+        new = await self._store.events(run_id, after)
+        if not new and row.state.status in RUN_ENDED_FOR_GOOD:
+            return None
+        return self._events_from(row, new, after)
 
-    async def _events_from(self, row: RunRow[M], after: int) -> AsyncGenerator[tuple[int, str]]:
-        """The events of the run in ``row`` above ``after``, until the run isn't running.
+    async def _events_from(
+        self, row: RunRow[M], new: list[tuple[int, str]], after: int
+    ) -> AsyncGenerator[tuple[int, str]]:
+        """The events of the run in ``row`` above ``after``, until the run isn't running. ``new`` is the first of
+        them, read after the row.
 
         A row stops saying ``running`` in the same write that stores its ``run_end``. So once a read of the row says
         the run stopped, the events stored then are all there will be. The row is read again only when a ``run_end``
@@ -659,7 +675,6 @@ class Worker(Generic[M, X]):
         run_id, ended = row.stored.id, not row.state.is_running
         may_have_ended = True
         while True:
-            new = await self._store.events(run_id, after)
             for number, body in new:
                 after = number
                 yield number, body
@@ -667,11 +682,12 @@ class Worker(Generic[M, X]):
                 return
             if new:
                 may_have_ended = from_json(new[-1][1])["type"] == "run_end"
-                continue
-            if may_have_ended:
-                ended = not (await self._row(run_id)).state.is_running
-            if not ended:
-                await asyncio.sleep(self._poll)
+            else:
+                if may_have_ended:
+                    ended = not (await self._row(run_id)).state.is_running
+                if not ended:
+                    await asyncio.sleep(self._poll)
+            new = await self._store.events(run_id, after)
 
     async def _sweep(self) -> None:
         """Go on with every run whose lease ran out: its worker died or handed it back, or a host wrote it in its own
@@ -804,28 +820,31 @@ class Worker(Generic[M, X]):
         """The row of the run ``create`` and ``estimate`` lend the work of, if the request may see it.
 
         Raises:
-            InvalidCallError: No run has the id, or ``allows`` turns it away (``no_such_run``, at ``loc``
+            InvalidCallError: No run has the id, or ``allows`` turns it away (``unknown_run``, at ``loc``
                 ``("previous",)``).
         """
         return None if run_id is None else (await self._row(run_id, allows, "previous")).stored
 
     async def _row(
-        self, run_id: str, allows: Callable[[M], bool] | None = None, *loc: str
+        self,
+        run_id: str,
+        allows: Callable[[M], bool] | None = None,
+        argument: str = "run_id",
     ) -> RunRow[M]:
         """A run's row, as the store has it, if ``allows`` lets it through.
 
         Args:
             run_id: The run's id.
             allows: The request's run filter, or ``None`` for the worker's own reads.
-            loc: Where the id was given, for the problem: ``"previous"``, or nothing for the route's own run.
+            argument: The argument the id was given in, for the problem.
 
         Raises:
-            InvalidCallError: No run has the id, or ``allows`` turns its metadata away (``no_such_run``). The two
+            InvalidCallError: No run has the id, or ``allows`` turns its metadata away (``unknown_run``). The two
                 read the same, so a request learns nothing about a run it may not see.
         """
         row = await self._store.get(run_id)
         if row is None or (allows is not None and not allows(row.metadata)):
-            raise InvalidCallError([no_such_run(*loc)])
+            raise InvalidCallError([unknown_run(argument)])
         return row
 
     async def _started(self, stored: StoredRun) -> RunView:
@@ -861,7 +880,7 @@ class Worker(Generic[M, X]):
             The run as the call leaves it.
 
         Raises:
-            InvalidCallError: No run has the id (``no_such_run``), or the write refuses the call.
+            InvalidCallError: No run has the id (``unknown_run``), or the write refuses the call.
             RuntimeError: The write makes the run one a worker takes, and this one has never served. Nothing is
                 written then.
         """
@@ -927,7 +946,7 @@ class Worker(Generic[M, X]):
         Args:
             row: The run's row as read.
             state: The state the row takes; its ``status`` and ``state`` are written from it.
-            changed: The run as the call changed it, as JSON (its ceiling raised); the row's ``run`` then. Left
+            changed: The run as the call changed it, as JSON (its new item limit); the row's ``run`` then. Left
                 out, the row keeps the run it has.
 
         Returns:

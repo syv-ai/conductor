@@ -15,12 +15,12 @@ Take this example graph::
 
     NodeStart(lines)
     NodeStart(shout)
-    NodeProgress(shout, count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=3, total=3))
+    NodeProgress(shout, count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=3, total=3))
     NodeStart(join)
-    NodeComplete(lines, count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1))
-    NodeProgress(shout, count=CallCount(finished=3, waiting=0, skipped=0, none_input=0, known=3, total=3))
-    NodeComplete(shout, count=CallCount(finished=3, waiting=0, skipped=0, none_input=0, known=3, total=3))
-    NodeComplete(join, count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1))
+    NodeComplete(lines, count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=1))
+    NodeProgress(shout, count=CallCount(finished=3, waiting=0, skipped=0, left_out=0, known=3, total=3))
+    NodeComplete(shout, count=CallCount(finished=3, waiting=0, skipped=0, left_out=0, known=3, total=3))
+    NodeComplete(join, count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=1))
 
 The scheduler reports ten kinds of news: a call is about to be made, the next outcome is reused from the previous
 run, an attempt at a call took some time, an outcome was recorded, a call emitted a value, a call will be retried, a
@@ -85,7 +85,7 @@ _POSITION = operator.attrgetter("position")
 
 
 class NodeEvents:
-    """Makes the events about the nodes, for one call of ``run.resume()`` or ``run.stream()``.
+    """Makes the events about the nodes, for one ``run.stream()``.
 
     The module docstring says which events come when.
 
@@ -111,7 +111,7 @@ class NodeEvents:
         outcomes: RunOutcomes,
         complete: frozenset[NodePath],
     ) -> None:
-        """Sets up the events for one call of ``run.resume()`` or ``run.stream()``.
+        """Sets up the events for one ``run.stream()``.
 
         A run may have been resumed before. So the nodes that already have outcomes count as started, and the nodes
         that were complete at the end of the last ``resume()`` count as complete. They get no second event.
@@ -272,7 +272,7 @@ class NodeEvents:
         """No call is ready to be made. Sends ``NodeComplete`` for every node that is now complete.
 
         Args:
-            running: The calls that are on a thread, waiting to start, or waiting to be retried.
+            running: The calls that are going on, waiting to start, or waiting to be retried.
         """
         if self.changed:
             self._send_complete(running)

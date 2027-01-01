@@ -1,10 +1,10 @@
 """``run.stream()``, which runs a graph and gives the host each event as it happens.
 
-A host iterates the stream with ``async for``, on an asyncio event loop. The nodes themselves are plain functions,
-and some are slow. So the scheduler runs on a thread of its own, and hands the calls of nodes to other threads
+A host iterates the stream with ``async for``, on an asyncio event loop. A plain ``def`` node may be slow and would
+block that loop. So the scheduler runs on a thread of its own, and hands the calls of nodes to other threads
 (``scheduler.py``). Each event it makes is
 handed to an asyncio queue, and the stream gives them out from that queue. That way a slow node never blocks the
-host's event loop. The thread gets a copy of the context variables of the code that iterates the stream, as
+host's event loop. An ``async def`` node is called on the host's loop itself (``event_loop.py``). The thread gets a copy of the context variables of the code that iterates the stream, as
 ``asyncio.to_thread`` passes them on, so a node reads them as the host set them.
 """
 
@@ -20,13 +20,19 @@ from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
 
+from .event_loop import LoopCalls
 from .events import Event, EventBase, RunCheckpoint
-from .state import LastResume, stop_check
+from .state import StopCheck
 
 
 async def stream(
     run_scheduler: Callable[
-        [Callable[[EventBase], None], Callable[[], LastResume] | None, Callable[[], float | None]],
+        [
+            Callable[[EventBase], None],
+            StopCheck,
+            LoopCalls,
+            Callable[[], float | None],
+        ],
         object,
     ],
     timeout: float | None,
@@ -40,7 +46,7 @@ async def stream(
 
     ``run_scheduler`` is the streamed run's ``Run._run_scheduler``, with the run's context and settings already
     given. It is called with three things: the function to hand each event to, the check to make before each
-    call, and when the host took the last checkpoint. The check is ``stop_check``'s, from
+    call, and when the host took the last checkpoint. The check is a ``StopCheck``, from
     ``cancel``, ``hand_back`` and ``timeout``. ``Run.stream`` says what each argument does.
 
     Each checkpoint is a copy of the whole run, so while the run goes on, the scheduler makes no copy while the last
@@ -49,13 +55,14 @@ async def stream(
     the run goes on for that long between two saves, however long a save takes. A host that falls behind gets the
     newest run in its next checkpoint, and fewer copies are made.
 
-    If the host stops iterating, no new call starts. If the scheduler itself raises, the stream raises the same
+    If the host stops iterating, no new call starts. The calls on the loop are cancelled, and closing the stream waits
+    until they have cleaned up. If the scheduler itself raises, the stream raises the same
     exception once the events before it are given out.
     """
     loop, events = asyncio.get_running_loop(), Queue["Event | None"]()
-    cancelled = ThreadEvent()  # set once the host stops iterating
-    stop = stop_check(timeout, cancelled, cancel, hand_back=hand_back)
+    stop = StopCheck(timeout, cancel, hand_back)
 
+    loop_calls = LoopCalls(loop)
     failed: list[BaseException] = []
     # when the host took the last checkpoint, or the stream started. The scheduler's thread sets it to None as it hands
     # one over, before the host can see it, and this one sets the time as the host takes it.
@@ -69,7 +76,7 @@ async def stream(
 
     def call_scheduler() -> None:
         try:
-            run_scheduler(emit, stop, lambda: checkpoint_taken_at)
+            run_scheduler(emit, stop, loop_calls, lambda: checkpoint_taken_at)
         except BaseException as error:  # an engine bug: the host gets it after the events
             failed.append(error)
         finally:
@@ -90,9 +97,10 @@ async def stream(
             if isinstance(event, RunCheckpoint):
                 checkpoint_taken_at = time.monotonic()
         if failed:
-            raise failed[0]
+            raise failed.pop()  # it keeps this frame, so the list must not keep it
     finally:
-        cancelled.set()
+        stop.closed = True
+        await loop_calls.close()
 
 
 def _hand_over(loop: AbstractEventLoop, events: Queue[Any], event: Any) -> None:

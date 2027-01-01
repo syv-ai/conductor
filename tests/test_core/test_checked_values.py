@@ -37,6 +37,7 @@ from conductor import (
     Policy,
     Problem,
     Run,
+    RunError,
     Series,
     Source,
     Table,
@@ -79,10 +80,13 @@ def _returning(returned: Any, return_type: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    outputs = {name: GraphOutputRecord(node="g", output=name) for name in definition.outputs}
+    outputs = {
+        port.name: GraphOutputRecord(node="g", output=port.name)
+        for port in definition.describe().outputs.values()
+    }
     return Graph.compile(
         GraphRecord(nodes={"g": NodeRecord(node="give")}, outputs=outputs), registry_of(definition)
-    ).run()
+    ).run_sync()
 
 
 def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
@@ -92,7 +96,7 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
         return returned
 
     definition = node("give", title="Give", description="For a test.")(give)
-    (name,) = (port.name for port in sink.describe().inputs)
+    (name,) = (port.name for port in sink.describe().inputs.values())
     return Graph.compile(
         GraphRecord(
             nodes={
@@ -101,10 +105,13 @@ def _feeding(returned: Any, return_type: Any, sink: Any) -> Any:
                     node=sink.id, inputs={name: input_entry({"sources": [Source("a", "result")]})}
                 ),
             },
-            outputs={output: GraphOutputRecord(node="b", output=output) for output in sink.outputs},
+            outputs={
+                port.name: GraphOutputRecord(node="b", output=port.name)
+                for port in sink.describe().outputs.values()
+            },
         ),
         registry_of(definition, sink),
-    ).run()
+    ).run_sync()
 
 
 # -- what a node returns ----------------------------------------------------------
@@ -203,12 +210,12 @@ def test_an_answer_is_what_its_types_own_check_gives_whatever_its_class():
     waiting = Graph.compile(
         make_graph(("g", square)),
         registry_of(square),
-    ).run()
-    answered = waiting.with_answers(waiting.waiting[0].id, {"side": 2}).resume()
+    ).run_sync()
+    answered = waiting.answer(waiting.waiting[0].id, {"side": 2}).resume_sync()
 
     assert (answered.status, answered.outputs) == ("complete", {"result": {"side": 2}})
     with pytest.raises(InvalidCallError) as refused:
-        waiting.with_answers(waiting.waiting[0].id, {"corner": 2})
+        waiting.answer(waiting.waiting[0].id, {"corner": 2})
     assert [(p.type, p.ctx["reason"]) for p in refused.value.problems] == [
         ("invalid_answer", "The value did not pass its type's own check")
     ]
@@ -222,7 +229,7 @@ def test_an_asks_choice_is_what_its_types_own_check_gives_as_an_answer_is():
     run = Graph.compile(
         make_graph(("g", square)),
         registry_of(square),
-    ).run()
+    ).run_sync()
 
     assert run.status == "waiting"
     assert [choice.id for choice in run.waiting[0].questions[0].choices] == [{"side": 2}]
@@ -384,7 +391,7 @@ def test_a_hook_that_gives_the_one_output_result_is_returned_as_a_mapping():
         registry_of(named_result),
     )
 
-    assert graph.run().results["c"] == {"result": "hi"}
+    assert graph.run_sync().results["c"] == {"result": "hi"}
 
 
 def test_a_call_whose_second_output_is_invalid_writes_none_of_its_outputs():
@@ -421,7 +428,7 @@ def _computed(returned: Any) -> Any:
             },
         },
         registry_of(computed),
-    ).run()
+    ).run_sync()
 
 
 def test_a_node_with_computed_outputs_returns_exactly_them_as_a_mapping():
@@ -483,7 +490,7 @@ def test_a_mapping_may_leave_a_branch_out_as_an_answer_may():
             },
         },
         registry_of(routed_by_hook),
-    ).run()
+    ).run_sync()
 
     assert (run.status, run.results["r"]) == ("complete", {"long": "a line", "short": None})
 
@@ -571,7 +578,7 @@ def test_skipped_inside_a_returned_value_is_refused_when_the_run_is_saved(return
         (run.outputs_to_json, "result"),
         (run.results_to_json, "g.result"),
     ):
-        with pytest.raises(InvalidCallError) as refused:
+        with pytest.raises(RunError) as refused:
             save()
         (problem,) = refused.value.problems
         assert (problem.type, problem.ctx["where"]) == ("run_unwritable", where)
@@ -608,10 +615,10 @@ def test_a_node_that_passes_on_skipped_from_inside_a_value_skips_what_it_feeds_u
     run = Graph.compile(
         make_graph(give, passer, _shown, outputs={"shown": "shown.result"}),
         registry_of(give, passer, _shown),
-    ).run()
+    ).run_sync()
 
     assert (run.status, run.outputs["shown"]) == ("complete", shown)
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         run.to_json()
     (problem,) = refused.value.problems
     assert (problem.type, problem.ctx["where"]) == ("run_unwritable", "give.result")
@@ -799,7 +806,7 @@ def test_a_column_of_yes_or_no_is_never_an_int_column_returned_on_an_edge_or_giv
                 "nodes": {"t": {"node": "total", "inputs": {"lines": {"graph_input": "lines"}}}},
             },
             registry_of(total),
-        ).run({"lines": yes_no})
+        ).run_sync({"lines": yes_no})
     assert [p.type for p in given.value.problems] == ["invalid_input"]
 
 
@@ -825,7 +832,7 @@ def test_a_column_refuses_a_yes_or_no_wherever_a_field_of_its_type_does(column):
         Graph.compile(
             make_graph(("c", count_rows)),
             registry_of(count_rows),
-        ).run({"rows": given})
+        ).run_sync({"rows": given})
     assert [(p.type, p.ctx.get("column")) for p in refused.value.problems] == [
         ("invalid_input", column)
     ]
@@ -893,7 +900,7 @@ def test_a_value_on_an_edge_outside_its_bounds_fails_the_node_for_that_item():
     run = Graph.compile(
         make_graph(("a", numbers), ("b", at_least_five)),
         registry_of(numbers, at_least_five),
-    ).run()
+    ).run_sync()
 
     assert (run.cause.type, run.cause.loc) == ("invalid_edge_value", ("b", 1))
     assert [(e["type"], e["msg"]) for e in run.cause.ctx["errors"]] == [
@@ -958,7 +965,7 @@ def test_a_callers_records_are_read_cell_by_cell_as_they_came_not_as_polars_made
 
     graph = Graph.compile(make_graph(count_contacts), registry_of(count_contacts))
     with pytest.raises(InvalidCallError) as refused:
-        graph.run(
+        graph.run_sync(
             {"contacts": [{"name": "Ida", "email": "i@x"}, {"name": 5, "email": "b@x"}]}
         )  # Polars would turn the 5 into text.
     assert refused.value.problems[0].ctx["column"] == "name"
@@ -989,7 +996,7 @@ def test_a_table_whose_column_is_of_a_type_its_input_wont_take_is_a_type_mismatc
     [problem] = graph.problems
     assert (problem.type, problem.loc, problem.ctx["got"], problem.ctx["expected"]) == (
         "type_mismatch",
-        ("b", "rows"),
+        ("nodes", "b", "inputs", "rows"),
         "Table[result: str]",
         "Table[result: int]",
     )
@@ -1078,7 +1085,7 @@ def test_a_key_of_a_dict_given_is_never_in_the_errors_and_a_declared_field_or_an
         ({"scores": {}, "people": [{"counts": {}}, {"counts": {SECRET: "x"}}]}, (1, "counts")),
     ):
         with pytest.raises(InvalidCallError) as refused:
-            graph.run(given)
+            graph.run_sync(given)
         (problem,) = refused.value.problems
         assert SECRET not in problem.model_dump_json() and [
             tuple(e["loc"]) for e in problem.ctx["errors"]
@@ -1132,7 +1139,7 @@ def test_a_slow_output_check_runs_on_its_nodes_thread_and_delays_no_other_call()
     )
 
     async def go() -> str:
-        async for event in graph.with_inputs().stream():
+        async for event in Run(graph).stream():
             if event.type == "node_complete" and event.loc[0] == "o":
                 _SlowOutput.other_reported.set()
             if event.type == "run_end":
@@ -1189,7 +1196,7 @@ def _giving(returned: Any, return_type: Any) -> Any:
 
 def _fails_with(graph: Any) -> tuple[Any, ...]:
     """Runs ``graph`` and returns how it ended: its status, and its cause's code, place, input and field."""
-    run = graph.run()
+    run = graph.run_sync()
     cause = run.cause
     return run.status, cause.type, cause.loc, cause.ctx["input"], cause.ctx["field"]
 
@@ -1236,8 +1243,10 @@ def test_a_field_named_on_an_edge_that_the_value_at_run_time_lacks_fails_the_rea
         input_name,
         "name",
     )
-    assert graph.run().cause.ctx.keys() == {"input", "field"}
-    assert SECRET not in graph.run().cause.msg and "no field 'name'" in graph.run().cause.msg
+    assert graph.run_sync().cause.ctx.keys() == {"input", "field"}
+    assert (
+        SECRET not in graph.run_sync().cause.msg and "no field 'name'" in graph.run_sync().cause.msg
+    )
 
 
 @pytest.mark.parametrize(
@@ -1271,7 +1280,7 @@ def test_a_field_an_edge_reads_that_is_skipped_fails_the_reader_instead_of_skipp
     reader = _anything_in if into.startswith("anything-in") else _all_of
     run = Graph.compile(
         make_graph(give, reader, edges=[(edge, into)]), registry_of(give, reader)
-    ).run()
+    ).run_sync()
 
     cause = run.cause
     assert (run.status, cause.type, cause.loc, cause.ctx) == (
@@ -1319,7 +1328,7 @@ def test_a_skipped_input_skips_the_call_also_when_an_input_before_it_names_a_fie
     graph = Graph.compile(
         make_graph(_decide, items, both, edges=edges), registry_of(_decide, items, both)
     )
-    run = graph.run({"text": "ok"})
+    run = graph.run_sync({"text": "ok"})
     assert (run.status, json.loads(run.to_json())["outcomes"]["both"]["states"]) == (
         "complete",
         ["skipped"],
@@ -1336,7 +1345,7 @@ def test_the_first_fault_in_the_signature_fails_a_call_that_no_skip_settles():
 
     edges = [("give.result.email", "two.first"), ("give.result.name", "two.second")]
     graph = Graph.compile(make_graph(items, two, edges=edges), registry_of(items, two))
-    run = graph.run()
+    run = graph.run_sync()
     assert (run.status, run.cause.type, run.cause.ctx["input"], run.cause.ctx["field"]) == (
         "failed",
         "invalid_edge_value_no_such_field",
@@ -1388,7 +1397,7 @@ def test_a_run_failed_on_a_field_a_record_lacks_shows_none_for_each_item_never_c
         make_graph(_words, give, reader, _all_of, edges=edges),
         registry_of(_words, give, reader, _all_of),
     )
-    run = graph.run({"text": "a b"})
+    run = graph.run_sync({"text": "a b"})
     assert (run.status, run.cause.type, run.cause.ctx["field"]) == (
         "failed",
         "invalid_edge_value_no_such_field",
@@ -1428,14 +1437,14 @@ def test_a_declared_default_is_read_by_the_type_the_edges_bind_and_one_it_refuse
     wired = Graph.compile(
         make_graph(_text_a, _same, edges=[("text-a.result", "same.value")]), registry
     )
-    assert wired.problems == [] and wired.run().outputs == {
+    assert wired.problems == [] and wired.run_sync().outputs == {
         "result": "a"
     }  # An edge gives the value, so the default is never used.
     unwired = Graph.compile(
         make_graph(_text_a, _first_of, edges=[("text-a.result", "first-of.first")]), registry
     )
     assert [(found.type, found.loc, found.ctx["type"]) for found in unwired.problems] == [
-        ("invalid_value_bound_default", ("first-of", "second"), "str"),
+        ("invalid_value_bound_default", ("nodes", "first-of", "inputs", "second"), "str"),
     ]
 
 
@@ -1457,7 +1466,7 @@ def test_a_declared_default_is_read_strictly_by_the_type_the_edges_bind():
         registry_of(_whole_3, _first_of_whole),
     )
     assert [(found.type, found.loc) for found in graph.problems] == [
-        ("invalid_value_bound_default", ("first-of-whole", "second")),
+        ("invalid_value_bound_default", ("nodes", "first-of-whole", "inputs", "second")),
     ]
 
 
@@ -1489,7 +1498,7 @@ def test_a_declared_default_of_none_the_bound_type_does_not_take_is_a_problem_of
         make_graph(_text_a, _same_or_blank, edges=[("text-a.result", "same-or-blank.value")]),
         registry,
     )
-    assert wired.problems == [] and wired.run().outputs == {"result": "a"}
+    assert wired.problems == [] and wired.run_sync().outputs == {"result": "a"}
     unwired = Graph.compile(
         make_graph(_text_a, _first_or_blank, edges=[("text-a.result", "first-or-blank.first")]),
         registry,
@@ -1501,8 +1510,8 @@ def test_a_declared_default_of_none_the_bound_type_does_not_take_is_a_problem_of
         (found.type, found.loc, found.ctx["type"])
         for found in [*unwired.problems, *output.problems]
     ] == [
-        ("invalid_value_bound_default", ("first-or-blank", "second"), "str"),
-        ("output_default_bound_invalid", ("kept", "other"), "str"),
+        ("invalid_value_bound_default", ("nodes", "first-or-blank", "inputs", "second"), "str"),
+        ("output_default_bound_invalid", ("nodes", "kept"), "str"),
     ]
     (refused,) = output.problems
     assert refused.ctx["output"] == "other" and "input" not in refused.ctx
@@ -1541,8 +1550,8 @@ def test_a_bound_default_that_is_a_table_missing_a_column_names_the_column():
         ).problems
     ]
     assert [(p.type, p.loc, p.ctx["column"]) for p in found] == [
-        ("invalid_value_bound_default", ("first-line", "other"), "amount"),
-        ("output_default_bound_invalid", ("kept-lines", "other"), "amount"),
+        ("invalid_value_bound_default", ("nodes", "first-line", "inputs", "other"), "amount"),
+        ("output_default_bound_invalid", ("nodes", "kept-lines"), "amount"),
     ]
 
 
@@ -1627,7 +1636,14 @@ class Strict:
 
 
 #: The doors a value enters a graph by, and the problem each gives a value its type refuses.
-_DOORS = {"input": "invalid_input", "constant": "invalid_value", "default": "invalid_value"}
+_DOORS = {
+    "input": "invalid_input",
+    "constant": "invalid_value",
+    "default": "graph_input_default_invalid",
+}
+
+#: The same for a value JSON can't write, which ``make_graph`` refuses at the node's input it is given for.
+_DOORS_WRITTEN = _DOORS | {"default": "invalid_value"}
 
 
 def _given(value: Any, input_type: Any, door: str = "input") -> Any:
@@ -1645,14 +1661,14 @@ def _given(value: Any, input_type: Any, door: str = "input") -> Any:
 
     definition = node("take", title="Take", description="For a test.")(take)
     if door == "input":
-        Graph.compile(make_graph(definition), registry_of(definition)).run({"value": value})
+        Graph.compile(make_graph(definition), registry_of(definition)).run_sync({"value": value})
     else:
         graph = Graph.compile(
             make_graph(definition, **{f"{door}s": {"take.value": value}}), registry_of(definition)
         )
         if graph.problems:
             raise InvalidCallError(graph.problems)
-        graph.run()
+        graph.run_sync()
     (taken,) = received
     return taken
 
@@ -1700,7 +1716,7 @@ def test_a_value_is_read_strictly_as_its_json_by_every_door_so_a_lax_conversion_
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc) == (
         _DOORS[door],
-        ("inputs", "value") if door == "input" else ("take", "value"),
+        ("nodes", "take", "inputs", "value") if door == "constant" else ("inputs", "value"),
     )
 
 
@@ -1817,7 +1833,7 @@ def test_a_number_that_enters_must_be_finite_at_any_depth_by_every_door(
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["finite_number"],
     )
 
@@ -1972,7 +1988,7 @@ def test_a_value_json_cannot_write_is_refused_where_it_is_given(given: Any, door
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["no_json_form"],
     )
 
@@ -1985,7 +2001,7 @@ def test_a_set_given_is_refused_as_set_has_no_order(input_type: Any, door: str):
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["set_has_no_order"],
     )
 
@@ -2053,7 +2069,7 @@ def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is
 
     (problem,) = refused.value.problems
     assert (problem.type, [error["type"] for error in problem.ctx["errors"]]) == (
-        _DOORS[door],
+        _DOORS_WRITTEN[door],
         ["no_json_form"],
     )
 
@@ -2067,7 +2083,7 @@ def test_a_value_nested_too_deep_for_json_is_refused_as_no_json_form_where_it_is
 def test_outputs_nested_too_deep_for_json_are_run_unwritable(write: Any, returned: Any):
     run = _returning(returned, Any)
 
-    with pytest.raises(InvalidCallError) as refused:
+    with pytest.raises(RunError) as refused:
         write(run)
 
     assert (run.status, [problem.type for problem in refused.value.problems]) == (
@@ -2140,7 +2156,7 @@ def test_a_row_read_by_a_config_of_its_own_reads_each_value_of_another_row_type_
     nodes,
 ) -> None:
     graph = Graph.compile(make_graph(*nodes), registry_of(*nodes))
-    run = graph.run({"k": 1})
+    run = graph.run_sync({"k": 1})
 
     assert (run.status, run.outputs["result"]) == ("complete", ["ann"])
 
@@ -2204,7 +2220,7 @@ def test_a_subclass_of_a_model_that_revalidates_instances_is_read_by_the_models_
     nodes,
 ) -> None:
     graph = Graph.compile(make_graph(*nodes), registry_of(*nodes))
-    run = graph.run({"k": 1})
+    run = graph.run_sync({"k": 1})
 
     assert (run.status, run.outputs["result"]) == ("complete", ["ann"])
 
@@ -2242,10 +2258,10 @@ def test_a_yes_or_no_is_never_taken_as_a_number_of_a_literal():
     checked = _checked_registry()
     graph = Graph.compile(_one("level", "n", checked), checked)
 
-    assert _refused_as(lambda: graph.run({"n": True})) == [
+    assert _refused_as(lambda: graph.run_sync({"n": True})) == [
         ("invalid_input", "bool_is_not_a_number")
     ]
-    assert graph.run({"n": 2}).outputs == {"result": 2}
+    assert graph.run_sync({"n": 2}).outputs == {"result": 2}
 
 
 def test_a_yes_or_no_is_never_taken_as_a_number_of_a_union_without_a_yes_or_no():
@@ -2269,15 +2285,17 @@ def test_a_yes_or_no_is_never_taken_as_a_number_of_a_union_without_a_yes_or_no()
 
     for node_id in ("either", "or-text"):
         graph = Graph.compile(_one(node_id, "n", local_registry), local_registry)
-        assert _refused_as(lambda: graph.run({"n": True})) == [
+        assert _refused_as(lambda: graph.run_sync({"n": True})) == [
             ("invalid_input", "bool_is_not_a_number")
         ]
-        assert graph.run({"n": 2}).outputs == {"result": "2"}
-    assert Graph.compile(_one("or-flag", "n", local_registry), local_registry).run(
+        assert graph.run_sync({"n": 2}).outputs == {"result": "2"}
+    assert Graph.compile(_one("or-flag", "n", local_registry), local_registry).run_sync(
         {"n": True}
     ).outputs == {"result": "True"}
     assert (
-        Graph.compile(_one("returns-yes", "n", local_registry), local_registry).run({"n": 1}).status
+        Graph.compile(_one("returns-yes", "n", local_registry), local_registry)
+        .run_sync({"n": 1})
+        .status
         == "failed"
     )
 
@@ -2309,7 +2327,7 @@ def test_a_list_given_to_a_type_alias_whose_values_may_be_lists_is_one_value():
 
     graph = Graph.compile(_one("depth", "tree", local_registry), local_registry)
 
-    assert graph.run({"tree": [1, [2]]}).outputs == {"result": "[1, [2]]"}
+    assert graph.run_sync({"tree": [1, [2]]}).outputs == {"result": "[1, [2]]"}
 
 
 def _taking(hint: Any) -> tuple[Graph[None], NodeRegistry]:
@@ -2336,7 +2354,7 @@ def _refused_reasons(hint: Any, value: Any) -> list[str]:
     """
     graph, _ = _taking(hint)
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"value": value})
+        graph.run_sync({"value": value})
     (problem,) = refused.value.problems
     assert problem.type == "invalid_input"
     return [error["type"] for error in problem.ctx["errors"]]
@@ -2345,7 +2363,7 @@ def _refused_reasons(hint: Any, value: Any) -> list[str]:
 def _taken(hint: Any, value: Any) -> Any:
     """Gives ``value`` to a graph input of type ``hint``, and returns the value the node got."""
     graph, _ = _taking(hint)
-    return graph.run({"value": value}).outputs["result"]
+    return graph.run_sync({"value": value}).outputs["result"]
 
 
 def test_true_is_refused_for_a_number_alike_in_a_record_a_list_of_records_and_a_table():
@@ -2381,7 +2399,7 @@ def test_true_is_refused_for_a_number_alike_in_a_record_a_list_of_records_and_a_
 
 
 def test_true_returned_or_answered_for_a_number_is_refused_with_one_code_wherever_it_is():
-    """A node's return and a person's answer are read strictly, and refuse ``True`` for a number with the same code an
+    """A node's return and a person's answer are read strictly, and refuse ``True`` for a number with the same type an
     input gets: in a ``Series``, a list, a field of a host's own model, and as a whole.
 
     Pydantic's strict check refuses it as ``int_type`` or ``float_type``, which a host is shown as
@@ -2409,10 +2427,10 @@ def test_true_returned_or_answered_for_a_number_is_refused_with_one_code_whereve
         returns.__annotations__["return"] = asks.__annotations__["return"] = hint
         give = node("give", title="Give", description="For a test.")(returns)
         ask = node("ask", title="Ask", description="For a test.", asks=True)(asks)
-        failed = Graph.compile(make_graph(give), registry_of(give)).run()
-        waiting = Graph.compile(make_graph(ask), registry_of(ask)).run()
+        failed = Graph.compile(make_graph(give), registry_of(give)).run_sync()
+        waiting = Graph.compile(make_graph(ask), registry_of(ask)).run_sync()
         with pytest.raises(InvalidCallError) as refused:
-            waiting.with_answers(waiting.waiting[0].id, value)
+            waiting.answer(waiting.waiting[0].id, value)
         expected = [
             {"type": "bool_is_not_a_number", "loc": loc, "msg": "a yes or no is not a number"}
         ]
@@ -2482,10 +2500,10 @@ def test_a_yes_or_no_is_no_number_of_a_type_that_names_other_values_too(hint, ye
     give.__annotations__["return"] = ask.__annotations__["return"] = hint
     gives = node("give", title="Give", description="For a test.")(give)
     asks = node("ask", title="Ask", description="For a test.", asks=True)(ask)
-    returned = Graph.compile(make_graph(gives), registry_of(gives)).run()
-    waiting = Graph.compile(make_graph(asks), registry_of(asks)).run()
+    returned = Graph.compile(make_graph(gives), registry_of(gives)).run_sync()
+    waiting = Graph.compile(make_graph(asks), registry_of(asks)).run_sync()
     with pytest.raises(InvalidCallError) as answered:
-        waiting.with_answers(waiting.waiting[0].id, yes)
+        waiting.answer(waiting.waiting[0].id, yes)
 
     assert _refused_reasons(hint, yes) == ["bool_is_not_a_number"]
     assert returned.cause is not None
@@ -2515,10 +2533,10 @@ def test_a_yes_or_no_is_no_number_key_of_a_dict_on_an_edge(hint):
     graph = Graph.compile(record, registry_of(gives, takes))
 
     sent[1] = "a"
-    assert graph.run().outputs == {"result": "{1: 'a'}"}
+    assert graph.run_sync().outputs == {"result": "{1: 'a'}"}
     sent.clear()
     sent[True] = "a"
-    cause = graph.run().cause
+    cause = graph.run_sync().cause
     assert cause is not None and cause.type == "invalid_edge_value"
     assert [error["type"] for error in cause.ctx["errors"]] == ["bool_is_not_a_number"]
 
@@ -2557,8 +2575,8 @@ def _answering(hint: Any, value: Any) -> Run[None]:
 
     ask.__annotations__["return"] = hint
     asking = node("ask", title="Ask", description="For a test.", asks=True)(ask)
-    run = Graph.compile(make_graph(asking), registry_of(asking)).run()
-    return run.with_answers(run.waiting[0].id, value)
+    run = Graph.compile(make_graph(asking), registry_of(asking)).run_sync()
+    return run.answer(run.waiting[0].id, value)
 
 
 @pytest.mark.parametrize("text", NUMBERS_AS_TEXT)
@@ -2582,7 +2600,7 @@ def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str
 
     assert [problem.type for problem in problems if problem is not None] == [
         "invalid_value",
-        "invalid_value",
+        "graph_input_default_invalid",
         "invalid_edge_value",
         "invalid_input",
         "invalid_answer",
@@ -2615,12 +2633,12 @@ def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str
         (
             Table[Dated],
             {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
-            [0],
+            ["columns", 0, "values", 0],
         ),
         (
             Table,
             {"columns": [{"name": "day", "type": "date", "values": ["0"]}]},
-            [0],
+            ["columns", 0, "values", 0],
         ),
     ],
     ids=str,
@@ -2628,7 +2646,7 @@ def test_a_number_written_as_text_is_not_a_date_at_any_door(hint: Any, text: str
 def test_a_number_written_as_text_is_not_a_date_at_any_depth(hint: Any, value: Any, loc: Any):
     graph, _ = _taking(hint)
     with pytest.raises(InvalidCallError) as refused:
-        graph.run({"value": value})
+        graph.run_sync({"value": value})
 
     (problem,) = refused.value.problems
     (error,) = problem.ctx["errors"]
@@ -2656,7 +2674,7 @@ def test_a_dates_own_text_is_taken_and_a_saved_run_of_it_reads_back(
     hint: Any, text: Any, read: Any
 ):
     graph, _ = _taking(hint)
-    run = graph.run({"value": text})
+    run = graph.run_sync({"value": text})
 
     assert run.outputs == {"result": read}
     saved = run.to_json()
@@ -2672,7 +2690,7 @@ def test_a_number_written_as_text_is_read_as_the_number_of_a_union_with_one():
 
 def test_a_saved_run_with_a_number_as_the_text_of_a_date_is_refused():
     graph, _ = _taking(datetime.date)
-    saved = graph.run({"value": "2026-01-02"}).to_json().replace("2026-01-02", "0")
+    saved = graph.run_sync({"value": "2026-01-02"}).to_json().replace("2026-01-02", "0")
 
     with pytest.raises(InvalidCallError) as refused:
         Run.from_json(saved, graph)
@@ -2973,19 +2991,20 @@ def test_a_type_that_runs_a_function_outside_its_tables_takes_no_frame_inside_a_
 ):
     """The function would be given what stands for the frame in the value's JSON."""
     graph = _asking(input_type)
-    waiting = (run := graph.run({"text": "x"})).waiting[0]
+    waiting = (run := graph.run_sync({"text": "x"})).waiting[0]
     _CHECKED.clear()
     for refuse in (
         lambda: _given(given, input_type),
-        lambda: run.with_answers(waiting, given),
+        lambda: run.answer(waiting, given),
         lambda: graph.answers_as_json({waiting.id: given}),
     ):
         with pytest.raises(InvalidCallError) as refused:
             refuse()
         errors = refused.value.problems[0].ctx["errors"]
         assert [error["type"] for error in errors] == ["no_json_form"]
-    # a refusal's advice may be worked out by checking a frame alone, which is given as it is
-    assert all(isinstance(value, pl.DataFrame | str) for value in _CHECKED)
+    # A refusal's advice may be worked out by checking a frame alone, which is given as it is. Compiling asks whether an
+    # item takes None.
+    assert all(isinstance(value, pl.DataFrame | str | None) for value in _CHECKED)
 
 
 def _asking(output_type: Any) -> Graph[None]:
@@ -3010,7 +3029,7 @@ def _asking(output_type: Any) -> Graph[None]:
 )
 def test_a_frame_that_is_not_in_the_value_as_a_table_refuses_the_value(input_type: Any, given: Any):
     graph = _asking(input_type)
-    waiting = graph.run({"text": "x"}).waiting[0]
+    waiting = graph.run_sync({"text": "x"}).waiting[0]
     for refuse in (
         lambda: _given(given, input_type),
         lambda: graph.answers_as_json({waiting.id: given}),
@@ -3070,8 +3089,8 @@ def test_a_run_given_a_pydantic_model_or_dataclass_with_a_function_of_its_own_ru
     def height(box: input_type) -> int:  # type: ignore[valid-type]
         return box.table.height
 
-    run = Graph.compile(make_graph(height), registry_of(height)).run({"box": {"table": _ROWS}})
-    assert run.again(forget=["height"]).outputs == {"result": 1}
+    run = Graph.compile(make_graph(height), registry_of(height)).run_sync({"box": {"table": _ROWS}})
+    assert run.again_sync(forget=["height"]).outputs == {"result": 1}
 
 
 def test_a_run_given_rows_under_a_function_outside_their_table_runs_again_only_with_the_rows_given_anew():
@@ -3081,12 +3100,12 @@ def test_a_run_given_rows_under_a_function_outside_their_table_runs_again_only_w
     def heights(tables: list[Annotated[Table, BeforeValidator(_check)]]) -> int:
         return sum(each.height for each in tables)
 
-    run = Graph.compile(make_graph(heights), registry_of(heights)).run({"tables": [_ROWS]})
+    run = Graph.compile(make_graph(heights), registry_of(heights)).run_sync({"tables": [_ROWS]})
 
     with pytest.raises(InvalidCallError) as refused:
-        run.again()
+        run.again_sync()
     assert refused.value.problems[0].ctx["errors"][0]["type"] == "no_json_form"
-    assert run.again({"tables": [_ROWS]}).outputs == {"result": 1}
+    assert run.again_sync({"tables": [_ROWS]}).outputs == {"result": 1}
 
 
 @pytest.mark.parametrize(
@@ -3128,24 +3147,24 @@ def test_a_list_of_frames_answers_a_question_at_once_and_queued():
         return int(rows["size"].sum())
 
     graph = Graph.compile(make_graph(tables, sizes), registry_of(tables, sizes))
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
     (waiting,) = run.waiting
     day = datetime.date(2026, 1, 2)
     answer = [pl.DataFrame({"day": [day, day], "size": [1, 2]}), pl.DataFrame({"size": []})]
 
-    assert run.with_answers(waiting, answer).resume().outputs == {"result": [3, 0]}
+    assert run.answer(waiting, answer).resume_sync().outputs == {"result": [3, 0]}
     queued = json.loads(json.dumps(graph.answers_as_json({waiting.id: answer})))
-    assert run.with_answers(queued).resume().results["tables"]["result"][0].equals(answer[0])
+    assert run.answer(queued).resume_sync().results["tables"]["result"][0].equals(answer[0])
     wrong = [answer[0].drop("day")]
-    codes = []
+    types = []
     for refuse in (
-        lambda: run.with_answers(waiting, wrong),
+        lambda: run.answer(waiting, wrong),
         lambda: graph.answers_as_json({waiting.id: wrong}),
     ):
         with pytest.raises(InvalidCallError) as refused:
             refuse()
-        codes.append([error["type"] for error in refused.value.problems[0].ctx["errors"]])
-    assert codes == [["column_missing"]] * 2
+        types.append([error["type"] for error in refused.value.problems[0].ctx["errors"]])
+    assert types == [["column_missing"]] * 2
 
 
 def test_a_list_of_frames_is_a_nodes_own_default():
@@ -3156,7 +3175,7 @@ def test_a_list_of_frames_is_a_nodes_own_default():
 
     definition = node("count", title="Count", description="For a test.")(count)
     graph = Graph.compile(make_graph(definition), registry_of(definition))
-    assert graph.run().outputs == {"result": 1}
+    assert graph.run_sync().outputs == {"result": 1}
 
 
 def test_a_run_given_tables_under_a_limit_runs_again():
@@ -3164,8 +3183,8 @@ def test_a_run_given_tables_under_a_limit_runs_again():
     def many(tables: Annotated[Series[Table], Param(min_length=1)]) -> int:
         return len(tables)
 
-    run = Graph.compile(make_graph(many), registry_of(many)).run({"tables": [_ROWS]})
-    assert run.again().outputs == {"result": 1}
+    run = Graph.compile(make_graph(many), registry_of(many)).run_sync({"tables": [_ROWS]})
+    assert run.again_sync().outputs == {"result": 1}
 
 
 def test_a_run_given_tables_runs_again_and_moves_to_an_edited_graph():
@@ -3180,8 +3199,8 @@ def test_a_run_given_tables_runs_again_and_moves_to_an_edited_graph():
         )
 
     for given, shown in (({}, "[1]"), ({"tables": [[{"a": 1}], [{"b": 1}, {"b": 2}]]}, "[1, 2]")):
-        run = graph("!").run(given)
+        run = graph("!").run_sync(given)
         for kept in (run, Run.from_json(run.to_json(), run.graph)):
-            assert kept.again({"mark": "?"}).outputs == {"result": f"{shown}?"}
-            moved = graph("#").with_inputs(kept.inputs, previous=kept)
-            assert moved.resume().outputs == {"result": f"{shown}#"}
+            assert kept.again_sync({"mark": "?"}).outputs == {"result": f"{shown}?"}
+            moved = Run(graph("#"), kept.inputs, previous=kept)
+            assert moved.resume_sync().outputs == {"result": f"{shown}#"}

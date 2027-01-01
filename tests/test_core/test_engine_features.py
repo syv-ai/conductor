@@ -27,6 +27,7 @@ from conductor import (
     Param,
     Policy,
     Run,
+    RunError,
     Series,
     Table,
     host_type,
@@ -126,7 +127,7 @@ def chain(*ids, then_join=None):
 
 def test_events_in_order():
     graph = Graph.compile(chain("split", "upper", then_join=True), reg)
-    events = collect(graph.with_inputs({"text": "a,b,c"}))
+    events = collect(Run(graph, {"text": "a,b,c"}))
     kinds = [e.type for e in events]
     assert kinds[0] == "run_start" and kinds[-1] == "run_end" and events[-1].status == "complete", (
         kinds
@@ -151,7 +152,7 @@ def test_concurrency_eight_calls_of_a_node_run_at_once():
         return text * 2
 
     graph = Graph.compile(chain("split", "together"), registry_of(split, together))
-    run = graph.run({"text": ",".join("abcdefgh")})
+    run = graph.run_sync({"text": ",".join("abcdefgh")})
     assert run.status == "complete", run.cause
     assert run.results["together"]["result"] == [c * 2 for c in "abcdefgh"]
 
@@ -180,7 +181,7 @@ def test_pipelining_two_nodes():
         chain("split", "first", "second", then_join=True),
         registry_of(split, first, second, join),
     )
-    run = graph.run({"text": ",".join("abcdefghijklmnop")})
+    run = graph.run_sync({"text": ",".join("abcdefghijklmnop")})
     assert run.outputs["result"] == "+".join(c * 2 + "!" for c in "abcdefghijklmnop")
     assert seen_before_the_last == [True]
 
@@ -208,7 +209,7 @@ def test_stream_leaves_the_event_loop_free():
             released.set()
 
         releaser = asyncio.create_task(release())
-        events = [e async for e in graph.with_inputs({"text": "a"}).stream()]
+        events = [e async for e in Run(graph, {"text": "a"}).stream()]
         await releaser
         return events[-1].run
 
@@ -227,7 +228,7 @@ def test_waiting_and_skipped_events():
         ),
         reg,
     )
-    events = collect(graph.with_inputs({"text": "a,b,c"}))
+    events = collect(Run(graph, {"text": "a,b,c"}))
     kinds = [e.type for e in events]
     assert "node_waiting" in kinds and events[-1].status == "waiting", kinds
     assert [
@@ -242,7 +243,7 @@ def test_waiting_and_skipped_events():
 
 def test_failure_keeps_calls_already_made():
     graph = Graph.compile(chain("split", "boom"), reg)
-    run = graph.run({"text": "a,b,c,d"})
+    run = graph.run_sync({"text": "a,b,c,d"})
     assert run.status == "failed" and run.cause.loc == ("boom", 2), run.cause
     # d was already running on its thread when c failed, and it finished
     assert run.results["boom"]["result"] == ["a", "b", None, "d"]
@@ -256,7 +257,7 @@ def test_failure_keeps_calls_already_made():
     again = Run.from_json(
         run.to_json(),
         Graph.compile(chain("split", "boom"), registry_of(split, fixed)),
-    ).resume()
+    ).resume_sync()
     assert again.status == "complete" and seen == ["c"], seen  # only the failed call runs again
 
 
@@ -271,10 +272,10 @@ def test_a_timed_out_run_keeps_the_calls_already_on_threads():
 
     graph = Graph.compile(chain("split", "mail4"), registry_of(split, mail4))
     # four calls are running on threads when time runs out, and four never start
-    stopped = graph.with_inputs({"text": "a,b,c,d,e,f,g,h"}).resume(timeout=0.05)
+    stopped = Run(graph, {"text": "a,b,c,d,e,f,g,h"}).resume_sync(timeout=0.05)
     assert stopped.status == "timed_out" and sorted(sent) == ["a", "b", "c", "d"]
 
-    finished = Run.from_json(stopped.to_json(), graph).resume()
+    finished = Run.from_json(stopped.to_json(), graph).resume_sync()
     assert finished.status == "complete" and sorted(sent) == [
         "a",
         "b",
@@ -302,20 +303,17 @@ def test_a_failed_run_has_no_outputs_but_its_results_say_what_it_did():
     run = Graph.compile(
         make_graph(("n", numbers), ("e", each)),
         registry_of(numbers, each),
-    ).run({"n": [0, 1, 2]})
+    ).run_sync({"n": [0, 1, 2]})
 
     assert run.status == "failed" and run.results["e"]["result"][0] == 0
-    try:
+    with pytest.raises(RunError) as refused:
         run.outputs
-    except InvalidCallError as error:
-        assert error.problems[0].type == "run_not_complete_ended"
-    else:
-        raise AssertionError("outputs of a failed run")
+    assert refused.value.problems == [run.cause]
 
 
 def test_the_last_progress_event_of_a_node_is_always_sent():
     graph = Graph.compile(chain("split", "upper"), registry_of(split, upper))
-    events = collect(graph.with_inputs({"text": ",".join(str(i) for i in range(3000))}))
+    events = collect(Run(graph, {"text": ",".join(str(i) for i in range(3000))}))
 
     progress = [(e.count.finished, e.count.total) for e in events if e.type == "node_progress"]
     assert progress[-1] == (3000, 3000)
@@ -338,7 +336,7 @@ def test_an_exit_a_node_raises_ends_the_run_with_it_wherever_the_node_is_called(
         raise SystemExit(3)
 
     with pytest.raises(SystemExit):
-        Graph.compile(chain("leave"), registry_of(leave)).run({"text": "a"})
+        Graph.compile(chain("leave"), registry_of(leave)).run_sync({"text": "a"})
 
 
 @pytest.mark.timeout(10)
@@ -355,7 +353,7 @@ def test_a_defect_in_an_output_types_own_check_fails_the_call_wherever_the_node_
     def work(text: str) -> Annotated[str, AfterValidator(explode)]:
         return text
 
-    run = Graph.compile(chain("work"), registry_of(work)).run({"text": "a"})
+    run = Graph.compile(chain("work"), registry_of(work)).run_sync({"text": "a"})
 
     assert (run.status, run.cause.type, run.cause.ctx) == (
         "failed",
@@ -395,7 +393,7 @@ def test_retries_external_failures_then_succeeds():
         chain("split", "fetch", "client"),
         registry_of(split, fetch, client),
     )
-    events = collect(graph.with_inputs({"text": "a,b"}))
+    events = collect(Run(graph, {"text": "a,b"}))
     retries = [e for e in events if e.type == "node_retry"]
     assert events[-1].status == "complete" and events[-1].run.results["client"]["result"] == [
         "a!",
@@ -434,7 +432,7 @@ def test_retries_run_out_and_plain_errors_never_retry():
     run = Graph.compile(
         make_graph(down),
         registry_of(down),
-    ).run({"text": "x"})
+    ).run_sync({"text": "x"})
     assert run.status == "failed" and run.cause.type == "external_failed" and calls == ["x", "x"], (
         run.cause,
         calls,
@@ -443,7 +441,7 @@ def test_retries_run_out_and_plain_errors_never_retry():
     run = Graph.compile(
         make_graph(bug),
         registry_of(bug),
-    ).run({"text": "x"})
+    ).run_sync({"text": "x"})
     assert run.status == "failed" and run.cause.type == "execution_failed" and calls == ["bug"]
 
 
@@ -461,9 +459,9 @@ def test_reuse_when_inputs_match_false_calls_again():
         return text
 
     graph = Graph.compile(chain("split", "rate", "upper"), registry_of(split, rate, upper))
-    first = graph.run({"text": "a,b"})
+    first = graph.run_sync({"text": "a,b"})
     calls.clear()
-    first.again({"text": "a,b"})
+    first.again_sync({"text": "a,b"})
     assert calls == ["a", "b"], calls
 
 
@@ -488,12 +486,12 @@ def test_a_saved_run_is_held_to_the_reuse_policy_its_node_has_when_it_is_read():
     )(rate)
     record = chain("split", "rate", "upper")
     reusing = Graph.compile(record, registry_of(split, reuses, upper))
-    saved = reusing.with_inputs({"text": "a,b"}, previous=reusing.run({"text": "a,b"})).to_json()
+    saved = Run(reusing, {"text": "a,b"}, previous=reusing.run_sync({"text": "a,b"})).to_json()
 
     calls.clear()
-    Run.from_json(saved, reusing).resume()
+    Run.from_json(saved, reusing).resume_sync()
     assert calls == []
-    Run.from_json(saved, Graph.compile(record, registry_of(split, never, upper))).resume()
+    Run.from_json(saved, Graph.compile(record, registry_of(split, never, upper))).resume_sync()
     assert calls == ["a", "b"]
 
 
@@ -558,7 +556,7 @@ def test_added_inputs_follow_the_formula_constant():
     )
     assert not graph.problems, graph.problems
     assert list(graph.inputs) == ["text"]
-    run = graph.run({"text": "abc"})
+    run = graph.run_sync({"text": "abc"})
     assert run.outputs["result"] == 32.0, run.outputs
     broken = Graph.compile(
         {
@@ -598,7 +596,7 @@ def test_computed_outputs_take_the_type_that_arrives_on_their_input():
         reg3,
     )
     assert not graph.problems, graph.problems
-    assert graph.run({"text": "abc,de"}).results["h"]["result"] == [1.5, 1.0]
+    assert graph.run_sync({"text": "abc,de"}).results["h"]["result"] == [1.5, 1.0]
     wrong = Graph.compile(
         make_graph(
             ("n", number),
@@ -625,7 +623,7 @@ def test_a_hook_reading_an_input_that_has_no_constant_is_the_only_problem_of_its
     )
 
     assert [(p.type, p.loc) for p in graph.problems] == [
-        ("input_has_no_value_constant_only", ("h", "n"))
+        ("input_has_no_value_constant_only", ("nodes", "h", "inputs", "n"))
     ]
 
 
@@ -646,7 +644,7 @@ def test_a_hook_naming_a_field_with_a_character_of_a_source_is_a_problem_as_a_no
     )
 
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in graph.problems] == [
-        ("compute_hook_returned_invalid", ("d", name), "not_a_name")
+        ("compute_hook_returned_invalid", ("nodes", "d"), "not_a_name")
     ]
 
     @node("adds", title="Adds", description="For a test.", compute_added_inputs=lambda: {name: int})
@@ -658,12 +656,12 @@ def test_a_hook_naming_a_field_with_a_character_of_a_source_is_a_problem_as_a_no
         registry_of(adds),
     )
     assert [(p.type, p.loc, p.ctx["errors"][0]["type"]) for p in added.problems] == [
-        ("compute_hook_returned_invalid", ("a", name), "not_a_name")
+        ("compute_hook_returned_invalid", ("nodes", "a"), "not_a_name")
     ]
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile(json.dumps({"nodes": {name: {"node": "dotted"}}}), registry_of(dotted))
     assert [(p.type, p.loc) for p in refused.value.problems] == [
-        ("invalid_record", ("record", "nodes", name, "[key]"))
+        ("not_a_name", ("nodes", name, "[key]"))
     ]
 
 
@@ -752,7 +750,7 @@ def test_own_types_accept_and_round_trip():
         reg4,
     )
     assert not graph.problems, graph.problems
-    run = graph.run({"text": "abc"})
+    run = graph.run_sync({"text": "abc"})
     assert run.outputs == {"result": 3}
     again = Run.from_json(run.to_json(), graph)
     assert again.results["a"]["result"].content == b"6.0"
@@ -762,7 +760,7 @@ def test_own_types_accept_and_round_trip():
             "outputs": {"result": {"node": "d", "output": "result"}},
         },
         reg4,
-    ).run().outputs == {"result": 3.0}
+    ).run_sync().outputs == {"result": 3.0}
     wrong = Graph.compile(
         {
             "inputs": {"x": {}},
@@ -846,7 +844,7 @@ def test_an_edge_into_a_type_alias_or_a_literal_takes_what_its_values_may_be(sou
 
     assert [p.type for p in graph.problems] == ([] if fits else ["type_mismatch"])
     if fits:
-        assert graph.run({"text": "x"}).status == "complete"
+        assert graph.run_sync({"text": "x"}).status == "complete"
 
 
 @node("as-low-or-zed", title="As low or zed", description="For a test.")
@@ -877,8 +875,8 @@ def test_an_edge_that_may_give_a_choice_compiles_and_each_value_is_checked_on_it
     graph = _edge(source, target)
 
     assert graph.problems == []
-    assert graph.run({"text": "low"}).outputs == {"result": "low"}
-    failed = graph.run({"text": "zed"})
+    assert graph.run_sync({"text": "low"}).outputs == {"result": "low"}
+    failed = graph.run_sync({"text": "zed"})
     assert (failed.status, failed.cause.type) == ("failed", "invalid_edge_value")
 
 
@@ -922,8 +920,8 @@ def test_a_list_of_text_into_a_list_of_choices_compiles_and_each_item_is_checked
     graph = _edge(source, target)
 
     assert graph.problems == []
-    assert graph.run({"text": "low,high"}).outputs == {"result": "low+high"}
-    assert graph.run({"text": "low,zed"}).cause.type == "invalid_edge_value"
+    assert graph.run_sync({"text": "low,high"}).outputs == {"result": "low+high"}
+    assert graph.run_sync({"text": "low,zed"}).cause.type == "invalid_edge_value"
 
 
 def test_one_value_into_a_series_of_choices_names_the_values_in_its_type_mismatch():
@@ -984,7 +982,7 @@ def test_a_source_whose_values_the_input_may_take_compiles_and_runs(source, valu
     graph = _wired(source, value, target)
 
     assert graph.problems == []
-    assert graph.run({"text": "x"}).status == "complete"
+    assert graph.run_sync({"text": "x"}).status == "complete"
 
 
 @pytest.mark.parametrize(
@@ -998,7 +996,7 @@ def test_a_source_whose_values_the_input_may_take_compiles_and_runs(source, valu
 )
 def test_choices_and_limits_below_the_top_are_checked_on_each_call(source, value, target):
     """A ``Param`` on a list's item, a record's field or a table's column is checked as one on the input is."""
-    run = _wired(source, value, target).run({"text": "x"})
+    run = _wired(source, value, target).run_sync({"text": "x"})
 
     assert (run.status, run.cause.type) == ("failed", "invalid_edge_value")
 
@@ -1014,7 +1012,7 @@ def test_a_literal_column_that_shares_no_choice_with_its_input_column_is_refused
 
 def test_a_value_an_inputs_check_converts_below_the_top_reaches_the_node_converted():
     """The input's own check runs on a list's items as on the input, so what it converts is what the node gets."""
-    run = _wired(list[str], ["ABC"], list[Annotated[str, AfterValidator(str.lower)]]).run(
+    run = _wired(list[str], ["ABC"], list[Annotated[str, AfterValidator(str.lower)]]).run_sync(
         {"text": "x"}
     )
 
@@ -1113,7 +1111,7 @@ def test_a_source_that_can_give_one_of_the_inputs_choices_compiles_and_runs(sour
     graph = _wired(source, value, target)
 
     assert graph.problems == []
-    assert graph.run({"text": "x"}).status == "complete"
+    assert graph.run_sync({"text": "x"}).status == "complete"
 
 
 type _Team = Literal["ida", "bo"]
@@ -1133,7 +1131,7 @@ def test_a_literal_source_lands_on_an_alias_or_a_wider_class(source, value, targ
     graph = _wired(source, value, target)
 
     assert graph.problems == []
-    assert graph.run({"text": "x"}).status == "complete"
+    assert graph.run_sync({"text": "x"}).status == "complete"
 
 
 def test_a_validator_on_a_unions_member_checks_only_that_member():
@@ -1141,7 +1139,7 @@ def test_a_validator_on_a_unions_member_checks_only_that_member():
     by."""
     graph = _wired(str | None, None, Annotated[str, AfterValidator(str.lower)] | None)
 
-    assert graph.run({"text": "x"}).outputs == {"result": "None"}
+    assert graph.run_sync({"text": "x"}).outputs == {"result": "None"}
 
 
 @pytest.mark.parametrize(
@@ -1249,7 +1247,7 @@ def _must_be_a_tint(value: Any) -> Any:
 def test_an_enum_is_wired_run_and_read_back(target):
     """An enum is the type for a fixed set of its members: an edge of it compiles, runs and its run reads back."""
     graph = _wired(_Tint, _Tint.RED, target)
-    run = graph.run({"text": "x"})
+    run = graph.run_sync({"text": "x"})
 
     assert graph.problems == []
     assert run.outputs == {"result": "<_Tint.RED: 'red'>"}
@@ -1257,9 +1255,9 @@ def test_an_enum_is_wired_run_and_read_back(target):
 
 
 def test_a_json_null_on_a_json_input_is_a_value_and_its_node_is_called():
-    run = _edge(parse_json, show_json).run({"text": "null"})
+    run = _edge(parse_json, show_json).run_sync({"text": "null"})
 
-    assert run.outputs == {"result": "null"} and run.none_input_calls == []
+    assert run.outputs == {"result": "null"} and run.left_out == []
 
 
 # -- 5. branches ------------------------------------------------------------------------------------
@@ -1315,7 +1313,7 @@ def test_two_series_on_different_branches_refused():
     record["nodes"]["p"]["node"] = "pair-optional"
     graph = Graph.compile(record, reg6)
     assert not graph.problems
-    assert graph.run({"text": "yes,no"}).outputs == {"result": "['YES', None]|[None, 'no']"}
+    assert graph.run_sync({"text": "yes,no"}).outputs == {"result": "['YES', None]|[None, 'no']"}
 
 
 # -- 6. describe -----------------------------------------------------------------------------------
@@ -1324,13 +1322,12 @@ def test_two_series_on_different_branches_refused():
 def test_a_registrys_description_has_each_nodes_hooks_branches_and_the_types_each_type_accepts():
     reg7 = registry_of(count, double, attach, size, formula, route, decide)
     palette = json.loads(reg7.describe().model_dump_json())
-    nodes = {n["id"]: n for n in palette["nodes"]}
+    nodes = palette["nodes"]
     assert nodes["formula"]["takes_added_inputs"] and nodes["route"]["computes_outputs"]
-    assert [(o["name"], o["required"], "default" in o) for o in nodes["decide"]["outputs"]] == [
-        ("yes", False, False),
-        ("no", False, False),
-    ]
-    types = {t["id"]: t["accepted_as"] for t in palette["types"]}
+    assert {
+        name: (o["required"], "default" in o) for name, o in nodes["decide"]["outputs"].items()
+    } == {"yes": (False, False), "no": (False, False)}
+    types = {type_id: t["accepted_as"] for type_id, t in palette["types"].items()}
     assert "number" in types["integer"] and "integer" not in types["number"], types
 
 
@@ -1354,9 +1351,7 @@ def test_a_compiled_graph_describes_a_nodes_added_inputs_with_one_that_no_edge_r
         reg7,
     )
     described = json.loads(graph.describe().model_dump_json())["nodes"]
-    assert [f["port"]["name"] for f in described["f"]["inputs"]] == ["formula", "a", "b"], (
-        described["f"]
-    )
+    assert list(described["f"]["inputs"]) == ["formula", "a", "b"], described["f"]
 
 
 # -- 7. what a node's signature declares ------------------------------------------------------------
@@ -1377,14 +1372,14 @@ def test_an_input_hint_written_as_optional_annotated_any_or_bare_series_is_descr
     ) -> str:
         return type(whole).__name__
 
-    ports = {f.name: f for f in kinds.describe().inputs}
+    ports = kinds.describe().inputs
     assert ports["maybe"].title == "Maybe" and not ports["maybe"].is_series
     assert ports["many"].is_series and ports["some"].is_series
     graph = Graph.compile(
         make_graph(("k", kinds)),
         registry_of(kinds),
     )
-    assert graph.run().outputs == {"result": "Whole"}
+    assert graph.run_sync().outputs == {"result": "Whole"}
 
 
 # -- 8. a subgraph's inner nodes are reused just as the outer graph's own nodes are ------------
@@ -1404,7 +1399,8 @@ def test_again_with_one_subgraph_input_changed_calls_only_the_inner_node_that_re
         calls["confirm"] += 1
         raise Ask(f"ok {b}?")
 
-    box = subgraph("two", title="Two", description="For a test.")(
+    box = subgraph(
+        "two",
         GraphRecord.model_validate(
             {
                 "inputs": {"a": {}, "b": {}},
@@ -1417,17 +1413,19 @@ def test_again_with_one_subgraph_input_changed_calls_only_the_inner_node_that_re
                     "y_result": {"node": "y", "output": "result"},
                 },
             }
-        )
+        ),
+        title="Two",
+        description="For a test.",
     )
     graph = Graph.compile(
         make_graph(("e", box)),
         registry_of(mark, confirm, box),
     )
-    first = graph.run({"a": "1", "b": "2"})
-    first = first.with_answers(first.waiting[0], True).resume()
+    first = graph.run_sync({"a": "1", "b": "2"})
+    first = first.answer(first.waiting[0], True).resume_sync()
     before = dict(calls)
 
-    again = first.again({"a": "changed"})
+    again = first.again_sync({"a": "changed"})
 
     assert again.status == "complete" and again.waiting == []
     assert (calls["mark"] - before["mark"], calls["confirm"] - before["confirm"]) == (1, 0)

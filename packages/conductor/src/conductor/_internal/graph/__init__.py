@@ -13,6 +13,8 @@ The files:
 - ``order.py``, ``edge_types.py``, ``loops.py`` and ``branches.py``: the rules the compiler applies, which keep no
   state: the order of the nodes, the types an edge carries and expects, which loops a node is in, and which branches
   it needs.
+- ``declared_type.py`` and ``agreed_type.py``: the type of a graph input that the record declares, and of one that it
+  gives none.
 - ``no_value.py``: which outputs of a compiled graph may be ``None`` on a run, or skipped because of one.
 - ``node.py`` and ``input.py``: the compiled nodes, and where each of their inputs gets its value.
 - ``describe.py``: what ``graph.describe()`` shows a host.
@@ -23,6 +25,7 @@ The files:
 Code outside this package imports from here only. The graph record itself is in ``record/``.
 """
 
+from .compile import inputs_added_by_hooks
 from .describe import (
     GraphDescription,
     GraphNodeDescription,
@@ -30,42 +33,51 @@ from .describe import (
     NodeInputDescription,
 )
 from .input import (
+    GRAPH,
     CollectingInput,
     ConstantInput,
     Edge,
     EdgeInput,
-    GraphInput,
     Input,
     MissingInput,
     loops_in_outer_graph,
     path_in_outer_graph,
+    reads_whole_graph_input,
 )
 from .node import (
     CompiledFunctionNode,
     CompiledNode,
     CompiledSubgraphNode,
 )
-from .type import Graph
-from .validator import LimitsValidator, check_limits
+from .order import node_order
+from .type import Definitions, Graph
+from .validator import INPUTS_MAPPING, InstanceValidator, Limits, LimitsValidator, check_limits
 
 __all__ = [
+    "GRAPH",
+    "INPUTS_MAPPING",
     "CollectingInput",
     "CompiledFunctionNode",
     "CompiledNode",
     "CompiledSubgraphNode",
     "ConstantInput",
+    "Definitions",
     "Edge",
     "EdgeInput",
     "Graph",
     "GraphDescription",
-    "GraphInput",
     "GraphNodeDescription",
     "Input",
     "InputSource",
+    "InstanceValidator",
+    "Limits",
     "LimitsValidator",
     "MissingInput",
     "NodeInputDescription",
     "check_limits",
+    "inputs_added_by_hooks",
     "loops_in_outer_graph",
+    "node_order",
     "path_in_outer_graph",
+    "reads_whole_graph_input",
 ]

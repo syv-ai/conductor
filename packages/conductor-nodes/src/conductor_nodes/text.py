@@ -2,8 +2,8 @@
 
 from typing import Annotated, Any
 
-from conductor import NodeRegistry, Param, Policy, ProblemCatalogue, Series
-from conductor.widgets import Textarea
+from conductor import Choice, NodeRegistry, Param, Policy, ProblemCatalogue, Series
+from conductor.widgets import Dropdown, Textarea
 
 registry = NodeRegistry(category="text")
 
@@ -54,7 +54,12 @@ def trim(text: Annotated[str, Param(widget=Textarea())]) -> Annotated[str, Param
     description="Counts how many characters the text has.",
     policy=Policy(costs_nothing=True),
 )
-def length(text: Annotated[str, Param(widget=Textarea())]) -> Annotated[int, Param(title="Length")]:
+def length(
+    text: Annotated[
+        str,
+        Param(widget=Textarea(), description="The text to count. Spaces and new lines count too."),
+    ],
+) -> Annotated[int, Param(title="Length")]:
     """Counts the characters of the text."""
     return len(text)
 
@@ -65,7 +70,16 @@ def length(text: Annotated[str, Param(widget=Textarea())]) -> Annotated[int, Par
     description="Puts two texts together, with a separator between them if you want one.",
     policy=Policy(costs_nothing=True),
 )
-def concat(a: str, b: str, separator: str = "") -> str:
+def concat(
+    a: Annotated[str, Param(description="The text that comes first.")],
+    b: Annotated[str, Param(description="The text that comes last.")],
+    separator: Annotated[
+        str,
+        Param(
+            description="What to put between the two texts, such as a comma and a space. Left blank, nothing is put between them."
+        ),
+    ] = "",
+) -> str:
     """Puts ``a`` and ``b`` together, with ``separator`` between them."""
     return f"{a}{separator}{b}"
 
@@ -77,9 +91,22 @@ def concat(a: str, b: str, separator: str = "") -> str:
     policy=Policy(costs_nothing=True),
 )
 def replace(
-    text: Annotated[str, Param(widget=Textarea())],
-    needle: Annotated[str, Param(title="Find", min_length=1)],
-    replacement: Annotated[str, Param(title="Replace with")] = "",
+    text: Annotated[str, Param(widget=Textarea(), description="The text to search in.")],
+    needle: Annotated[
+        str,
+        Param(
+            title="Find",
+            min_length=1,
+            description="The text to look for, exactly as written. Capital and small letters are not the same.",
+        ),
+    ],
+    replacement: Annotated[
+        str,
+        Param(
+            title="Replace with",
+            description="What to put in its place. Left blank, the text that is found is removed.",
+        ),
+    ] = "",
 ) -> str:
     """Replaces every place ``needle`` appears in the text with ``replacement``."""
     return text.replace(needle, replacement)
@@ -92,8 +119,17 @@ def replace(
     policy=Policy(costs_nothing=True),
 )
 def split(
-    text: Annotated[str, Param(widget=Textarea())],
-    separator: Annotated[str, Param(min_length=1)] = "\n",
+    text: Annotated[
+        str,
+        Param(widget=Textarea(), description="The text to split. An empty text gives no parts."),
+    ],
+    separator: Annotated[
+        str,
+        Param(
+            min_length=1,
+            description="Where to split, such as at each comma. It is not kept in the parts. Left out, the text is split at each new line.",
+        ),
+    ] = "\n",
 ) -> Annotated[Series[str], Param(title="Parts")]:
     """Splits the text wherever ``separator`` appears, into a ``Series`` of parts.
 
@@ -110,7 +146,13 @@ def split(
     policy=Policy(costs_nothing=True),
 )
 def text_list(
-    items: list[str], for_each: Any = None
+    items: Annotated[list[str], Param(description="The texts, in the order to give them.")],
+    for_each: Annotated[
+        Any,
+        Param(
+            description="Wire a list here to get all the texts once for each of its items. What the items are doesn't matter. Left out, the texts are given once."
+        ),
+    ] = None,
 ) -> Annotated[Series[str], Param(title="Texts")]:
     """Returns ``items``, the texts written in the graph, as a ``Series``.
 
@@ -127,8 +169,28 @@ def text_list(
     description="Joins all the parts into one text, with a separator between them.",
     policy=Policy(costs_nothing=True),
 )
-def join(parts: Series[str], separator: str = ", ") -> Annotated[str, Param(title="Joined")]:
-    """Joins every part into one text, with ``separator`` between them."""
+def join(
+    parts: Annotated[Series[str], Param(description="The texts to join, in order.")],
+    separator: Annotated[
+        str,
+        Param(
+            widget=Dropdown(),
+            choices=[
+                Choice("\n\n", "Blank line"),
+                Choice("\n", "New line"),
+                Choice(" ", "Space"),
+                Choice(", ", "Comma"),
+                Choice("", "Nothing"),
+            ],
+            description="What to put between the parts. Left out, it is a blank line.",
+        ),
+    ] = "\n\n",
+) -> Annotated[str, Param(title="Joined")]:
+    """Joins every part into one text, with ``separator`` between them.
+
+    The separator is picked from a list, since a person can't see a blank line or a space they typed. The parts are
+    paragraphs, with a blank line between them, unless you pick another.
+    """
     return separator.join(parts)
 
 

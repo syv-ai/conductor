@@ -2,7 +2,7 @@
 
 A default is checked against the port's type, so a node with a bad default fails early. Say a node declares
 ``times: Annotated[int, Param(ge=0)] = -1``. The default ``-1`` is below the limit, so importing the module that
-declares the node raises ``NodeDeclarationError`` with the code ``default_invalid``.
+declares the node raises ``NodeDeclarationError`` with the type ``default_invalid``.
 
 A type variable makes this happen twice. In ``first(one: T, other: T = 0)``, the default ``0`` is fine for ``T`` on
 its own. Once a graph wires ``one`` from an output of type ``str``, ``T`` is ``str``, and ``0`` no longer fits. So
@@ -26,6 +26,7 @@ from typing import Any, TypeVar
 
 from annotated_types import Not, Predicate
 from pydantic import ValidationError
+from pydantic.fields import FieldInfo
 
 from conductor._internal.base import REQUIRED, SKIPPED, Validator
 from conductor._internal.problem import (
@@ -34,7 +35,7 @@ from conductor._internal.problem import (
     compile_problems,
     declaration_problems,
 )
-from conductor._internal.types import Type, hint_parts, read_as_argument
+from conductor._internal.types import Param, Type, hint_parts, read_as_argument
 
 from .type import Port
 
@@ -61,13 +62,16 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
 
     Raises:
         NodeDeclarationError: The hint is one ``Port`` refuses, its type is one a node may not declare
-            (``Type.check_declared``), an input asks for a number that isn't finite
-            (``predicate_refuses_every_number``), or the type refuses the default read as its JSON
-            (``default_invalid``). It names the port.
+            (``Type.check_declared``), a suggestion isn't a value of it (``suggestions_invalid``), an input asks for a number that isn't finite
+            (``predicate_refuses_every_number``), the default is a ``Field`` or a ``Param``
+            (``default_not_a_value``), or the type refuses the default read as its JSON (``default_invalid``). It
+            names the port.
     """
-    whole = Port(name, hint, is_output=is_output).whole
+    port = Port(name, hint, is_output=is_output)
+    whole = port.whole
     try:
         whole.check_declared()
+        port.check_suggestions()
         for part in () if is_output else hint_parts(hint):
             if any(part == never for never in _NOT_FINITE):
                 raise NodeDeclarationError(
@@ -75,6 +79,9 @@ def _declared_port(name: str, hint: Any, default: Any, *, is_output: bool) -> Po
                 )
     except NodeDeclarationError as error:
         raise NodeDeclarationError(error.problems[0], name) from None
+    if isinstance(default, FieldInfo | Param):
+        written = repr(default) if isinstance(default, Param) else "Field(...)"
+        raise NodeDeclarationError(declaration_problems.default_not_a_value(default=written), name)
     try:
         return Port(name, hint, _read_default(whole, default), is_output=is_output)
     except ValidationError as error:
@@ -165,14 +172,15 @@ class BoundDefaultValidator(Validator[Port, Port]):
     """A validator that checks a port's default again, once a graph has fixed its type variables.
 
     A node can use a type variable, as in ``same(value: T = "-")``. When a graph is compiled, the edges into the
-    node decide what ``T`` is. Wired from an output of type ``str``, ``T`` is ``str``, and the default ``"-"`` still
-    fits. Wired from an ``int``, it doesn't. A variable no edge decides becomes its bound, or ``Any`` if it has none.
+    node, and the graph inputs it takes, decide what ``T`` is. Wired from an output of type ``str``, ``T`` is
+    ``str``, and the default ``"-"`` still fits. Wired from an ``int``, it doesn't. A variable nothing decides becomes
+    its bound, or ``Any`` if it has none.
 
     The compiler builds one for each node and calls it with each of the node's ports.
 
     Raises (when called):
         InvalidCallError: The type refuses the default, ``None`` included. It carries one ``invalid_value_bound_default``
-            problem on the node and an input, or ``output_default_bound_invalid`` on an output.
+            problem at the node's input, or ``output_default_bound_invalid`` at the node, for an output.
     """
 
     def __init__(self, node_id: str, bound: Mapping[TypeVar, Any]) -> None:
@@ -180,7 +188,7 @@ class BoundDefaultValidator(Validator[Port, Port]):
 
         Args:
             node_id: The node's id. The problem names it.
-            bound: What the edges into the node fix each type variable to.
+            bound: The type each type variable gets from what arrives at the node.
         """
         self._node_id = node_id
         self._bound = bound
@@ -200,14 +208,16 @@ class BoundDefaultValidator(Validator[Port, Port]):
         try:
             return dataclasses.replace(port, hint=hint, default=_read_default(whole, port.default))
         except ValidationError as error:
-            kind = (
-                compile_problems.output_default_bound_invalid
-                if port.is_output
-                else compile_problems.invalid_value_bound_default
-            )
-            raise InvalidCallError(
-                [kind(self._node_id, port.name, type=whole.id, **whole.refusal(error))]
-            ) from None
+            refusal = whole.refusal(error)
+            if port.is_output:
+                problem = compile_problems.output_default_bound_invalid(
+                    self._node_id, output=port.name, type=whole.id, **refusal
+                )
+            else:
+                problem = compile_problems.invalid_value_bound_default(
+                    self._node_id, port.name, type=whole.id, **refusal
+                )
+            raise InvalidCallError([problem]) from None
 
 
 def _read_default(whole: Type, default: Any) -> Any:

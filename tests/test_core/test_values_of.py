@@ -90,7 +90,10 @@ REGISTRY = registry_of(read, read_shelf, read_several, keep)
 def test_a_node_constant_and_a_graph_input_default_are_found_where_problems_would_name_them():
     graph = Graph.compile(_reading(_doc("a"), default=_doc("b")), REGISTRY)
 
-    assert _found(graph) == [(("inputs", "picked"), "b"), (("r", "document"), "a")]
+    assert _found(graph) == [
+        (("inputs", "picked"), "b"),
+        (("nodes", "r", "inputs", "document"), "a"),
+    ]
 
 
 def test_values_are_found_inside_lists_tuples_dict_values_and_fields_of_models_and_dataclasses():
@@ -107,7 +110,11 @@ def test_values_are_found_inside_lists_tuples_dict_values_and_fields_of_models_a
 
     found = _found(Graph.compile(record, REGISTRY))
 
-    assert found == [(("s", "shelf"), "a"), (("s", "shelf"), "b"), (("s", "extra"), "c")]
+    assert found == [
+        (("nodes", "s", "inputs", "shelf"), "a"),
+        (("nodes", "s", "inputs", "shelf"), "b"),
+        (("nodes", "s", "inputs", "extra"), "c"),
+    ]
 
 
 def test_an_input_a_hook_adds_is_read_with_the_type_the_hook_gave_it():
@@ -121,40 +128,48 @@ def test_an_input_a_hook_adds_is_read_with_the_type_the_hook_gave_it():
         "outputs": {"n": {"node": "s", "output": "result"}},
     }
 
-    assert _found(Graph.compile(record, REGISTRY)) == [(("s", "document_1"), "a")]
+    assert _found(Graph.compile(record, REGISTRY)) == [
+        (("nodes", "s", "inputs", "document_1"), "a")
+    ]
 
 
 def test_a_value_is_found_two_subgraphs_deep_with_each_subgraph_nodes_id_in_front():
-    deep = subgraph("deep", title="Deep", description="Reads a document.")(
-        _reading(_doc("deep"), default=_doc("deep-default"))
+    deep = subgraph(
+        "deep",
+        _reading(_doc("deep"), default=_doc("deep-default")),
+        title="Deep",
+        description="Reads a document.",
     )
     middle_record = {
         "nodes": {"d": {"node": "deep", "inputs": {"picked": {"constant": _doc("middle")}}}},
         "outputs": {"a": {"node": "d", "output": "a"}},
     }
-    middle = subgraph("middle", title="Middle", description="Holds deep.")(middle_record)
+    middle = subgraph("middle", middle_record, title="Middle", description="Holds deep.")
     outer = {"nodes": {"m": {"node": "middle"}}, "outputs": {"a": {"node": "m", "output": "a"}}}
 
     graph = Graph.compile(outer, registry_of(read, deep, middle))
 
     # middle sets deep's graph input, so deep's own default isn't what the run reads, and isn't found
     assert _found(graph) == [
-        (("m", "d", "picked"), "middle"),
-        (("m", "d", "r", "document"), "deep"),
+        (("nodes", "m", "nodes", "d", "inputs", "picked"), "middle"),
+        (("nodes", "m", "nodes", "d", "nodes", "r", "inputs", "document"), "deep"),
     ]
 
 
 def test_a_subgraphs_default_that_its_node_leaves_unset_is_found_under_the_nodes_id():
-    deep = subgraph("deep", title="Deep", description="Reads a document.")(
-        _reading(_doc("deep"), default=_doc("deep-default"))
+    deep = subgraph(
+        "deep",
+        _reading(_doc("deep"), default=_doc("deep-default")),
+        title="Deep",
+        description="Reads a document.",
     )
     outer = {"nodes": {"d": {"node": "deep"}}, "outputs": {"a": {"node": "d", "output": "a"}}}
 
     graph = Graph.compile(outer, registry_of(read, deep))
 
     assert _found(graph) == [
-        (("d", "inputs", "picked"), "deep-default"),
-        (("d", "r", "document"), "deep"),
+        (("nodes", "d", "inputs", "picked"), "deep-default"),
+        (("nodes", "d", "nodes", "r", "inputs", "document"), "deep"),
     ]
 
 
@@ -163,7 +178,7 @@ def test_a_callers_inputs_are_checked_as_a_run_checks_them_and_replace_the_defau
 
     assert _found(graph, picked=Document(id="given")) == [
         (("inputs", "picked"), "given"),
-        (("r", "document"), "a"),
+        (("nodes", "r", "inputs", "document"), "a"),
     ]
     with pytest.raises(InvalidCallError) as refused:
         graph.values_of(Document, inputs={"picked": {"id": 3}})
@@ -186,11 +201,11 @@ def test_a_constant_given_to_a_type_variable_stays_the_json_the_record_holds():
     graph = Graph.compile(record, REGISTRY)
 
     assert _found(graph) == []
-    assert list(graph.values_of(dict)) == [(("k", "value"), {"id": "a"})]
+    assert list(graph.values_of(dict)) == [(("nodes", "k", "inputs", "value"), {"id": "a"})]
 
 
 def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_names_them():
-    deep = subgraph("deep", title="Deep", description="Reads a document.")(_reading({"id": 3}))
+    deep = subgraph("deep", _reading({"id": 3}), title="Deep", description="Reads a document.")
     outer = {
         "inputs": {"picked": {}},
         "nodes": {"d": {"node": "deep", "inputs": {"picked": {"graph_input": "picked"}}}},
@@ -200,15 +215,15 @@ def test_a_constants_place_and_a_callers_value_are_named_as_a_problem_there_name
     fixed = Graph.compile(
         outer,
         registry_of(
-            read, subgraph("deep", title="Deep", description="Reads.")(_reading(_doc("a")))
+            read, subgraph("deep", _reading(_doc("a")), title="Deep", description="Reads.")
         ),
     )
 
     # the problem is in the subgraph's own graph, and the value is found from the graph that uses it
-    assert [p.loc for p in refused.problems] == [("r", "document")]
+    assert [p.loc for p in refused.problems] == [("nodes", "r", "inputs", "document")]
     assert _found(fixed, picked=Document(id="b")) == [
         (("inputs", "picked"), "b"),
-        (("d", "r", "document"), "a"),
+        (("nodes", "d", "nodes", "r", "inputs", "document"), "a"),
     ]
 
 
@@ -227,9 +242,9 @@ def test_every_value_found_is_yielded_so_equal_values_at_one_place_come_each_in_
     }
 
     assert _found(Graph.compile(record, REGISTRY)) == [
-        (("s", "extra"), "a"),
-        (("s", "extra"), "b"),
-        (("s", "extra"), "a"),
+        (("nodes", "s", "inputs", "extra"), "a"),
+        (("nodes", "s", "inputs", "extra"), "b"),
+        (("nodes", "s", "inputs", "extra"), "a"),
     ]
 
 
@@ -243,5 +258,5 @@ def test_a_value_found_is_a_copy_so_changing_it_leaves_the_graph_as_it_was():
     _, found = next(graph.values_of(dict))
     found["id"] = "changed"
 
-    assert list(graph.values_of(dict)) == [(("k", "value"), {"id": "a"})]
-    assert graph.run().outputs["v"] == {"id": "a"}
+    assert list(graph.values_of(dict)) == [(("nodes", "k", "inputs", "value"), {"id": "a"})]
+    assert graph.run_sync().outputs["v"] == {"id": "a"}

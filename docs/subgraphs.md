@@ -6,7 +6,7 @@ We'll call the graph that uses it the outer graph. The nodes inside the subgraph
 
 ## Make one
 
-You make a node from a function with `node(...)`. You make a subgraph from a graph record with `subgraph(...)`, which takes the same arguments. Here are a few small nodes, and a subgraph `shout` made from two of them:
+You make a node from a function with `node(...)`. You make a subgraph with `subgraph(...)`, which takes a graph record and then the same arguments. Here are a few small nodes, and a subgraph `shout` made from two of them:
 
 ```python
 from conductor import Graph, NodeRegistry, Series, make_graph, node, subgraph
@@ -14,35 +14,41 @@ from conductor import Graph, NodeRegistry, Series, make_graph, node, subgraph
 registry = NodeRegistry()
 
 
-@registry.node("upper", title="Uppercase", description="Turns a text into capital letters.")
+@registry.node("upper", title="Uppercase")
 def upper(text: str) -> str:
+    """Turns a text into capital letters."""
     return text.upper()
 
 
-@registry.node("exclaim", title="Exclaim", description="Adds an exclamation mark to a text.")
+@registry.node("exclaim")
 def exclaim(text: str) -> str:
+    """Adds an exclamation mark to a text."""
     return text + "!"
 
 
-@registry.node("split", title="Split", description="Splits a text into words.")
+@registry.node("split")
 def split(text: str) -> Series[str]:
+    """Splits a text into words."""
     return text.split()
 
 
-@registry.node("join", title="Join", description="Joins the words into one text.")
+@registry.node("join")
 def join(texts: Series[str]) -> str:
+    """Joins the words into one text."""
     return " ".join(texts)
 
 
 shout = subgraph(
-    "shout", title="Shout", description="Turns a text into capital letters and adds an exclamation mark."
-)(make_graph(upper, exclaim))
+    "shout",
+    make_graph(upper, exclaim),
+    title="Shout", description="Turns a text into capital letters and adds an exclamation mark.",
+)
 registry.add(shout)
 ```
 
 `shout` is a `SubgraphDefinition`. It's a `NodeDefinition` like any other, except it has no function to call.
 
-A subgraph has versions, just as a function node does. You pass `version=` and `replaces=` as you would to `@node`, and each version is its own graph record. A graph that uses version 1 keeps using it until [`registry.upgrade`](writing-nodes.md#a-second-version) moves it to version 2. A newer record that has lost a graph input or output, with none to rename it onto, names it in `Upgrade(dropped_inputs=(...), dropped_outputs=(...))`. To say a version is going away, such as an older release once a newer one exists, give it `deprecation=Deprecation(...)`. A compiled graph's `describe()` gives the subgraph node the deprecation of the version its record names, `None` if there is none, even when that old release no longer compiles: `graph.describe().nodes["shout"].deprecation`.
+A subgraph has versions, just as a function node does. You pass `version=` and `replaces=` as you would to `@node`, and each version is its own graph record. A graph that uses version 1 keeps using it until [`registry.upgrade`](writing-nodes.md#a-second-version) moves it to version 2. A newer record that has lost a graph input or output, with none to rename it onto, names it in `Upgrade(dropped_inputs=(...), dropped_outputs=(...))`. To say a version is going away, such as an older release once a newer one exists, give it `deprecated="Use version 2"`. A compiled graph's `describe()` gives the subgraph node that text of the version its record names, `None` if there is none, even when that old release no longer compiles: `graph.describe().nodes["shout"].deprecated`.
 
 ## Use one
 
@@ -53,13 +59,13 @@ You wire a subgraph like any other node. Its inputs and outputs are the ones its
 ```python
 graph = Graph.compile(make_graph(split, shout, join), registry)
 
-print(graph.run({"text": "hi there"}).outputs)  # {'result': 'HI! THERE!'}
-print(graph.describe().nodes["shout"].per_item_of)  # split.result
+print(graph.run_sync({"text": "hi there"}).outputs)  # {'result': 'HI! THERE!'}
+print(graph.describe().nodes["shout"].loops_over)  # split.result
 ```
 
-`split` returns a list of words, and `shout` takes one text. So `shout` runs once per word, and `per_item_of` says which list it loops over.
+`split` returns a list of words, and `shout` takes one text. So `shout` runs once per word, and `loops_over` says which list it loops over.
 
-The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again(...)` reuses their earlier outputs too.
+The inner nodes behave exactly as they would if you had drawn them straight into the outer graph. Each one keeps its own `Policy`: its retries, its timeouts and its `concurrency`. A node with `concurrency=2` never has more than two calls going, however many words there are and however many runs are going on. Cancelling a run stops inner nodes as it stops any node, and so does the `timeout` of `resume()`. `run.again_sync(...)` reuses their earlier outputs too.
 
 A subgraph takes no `Policy` of its own. It's never called itself. Only its inner nodes are.
 
@@ -74,18 +80,20 @@ From outside, a subgraph looks like one node:
 Here is a subgraph with two inputs and two outputs:
 
 ```python
-side_by_side = subgraph("both", title="Both", description="Runs the capital letters and the exclamation mark side by side.")(
+side_by_side = subgraph(
+    "both",
     make_graph(
         upper, exclaim, edges=[],
         inputs={"loud": "upper.text", "keen": "exclaim.text"},
         outputs={"loud": "upper.result", "keen": "exclaim.result"},
-    )
+    ),
+    description="Runs the capital letters and the exclamation mark side by side.",
 )
 registry.add(side_by_side)
 both = Graph.compile(make_graph(side_by_side), registry)
 
 print(list(both.inputs))  # ['keen', 'loud']
-print(both.run({"loud": "a", "keen": "b"}).outputs)  # {'keen': 'b!', 'loud': 'A'}
+print(both.run_sync({"loud": "a", "keen": "b"}).outputs)  # {'keen': 'b!', 'loud': 'A'}
 ```
 
 `upper` and `exclaim` both take `text` and both return `result`. Two graph inputs can't share a name, so `inputs=` and `outputs=` give them names of their own. Without them, `make_graph` raises `graph_inputs_share_a_name` and `graph_outputs_share_a_name`.
@@ -101,11 +109,11 @@ titled_record = make_graph(upper, outputs={"loud": "upper.result"}).model_copy(
         "outputs": {"loud": GraphOutputRecord(node="upper", output="result", title="Shouted text")},
     }
 )
-titled = subgraph("titled", title="Titled", description="Writes a text in capitals.")(titled_record)
+titled = subgraph("titled", titled_record, description="Writes a text in capitals.")
 registry.add(titled)
 titled_graph = Graph.compile(make_graph(titled), registry)
 
-print(titled_graph.describe().nodes["titled"].inputs[0].port.title)  # Text to shout
+print(titled_graph.describe().nodes["titled"].inputs["text"].port.title)  # Text to shout
 print(titled_graph.outputs["loud"].title)  # Shouted text
 ```
 
@@ -116,18 +124,21 @@ A subgraph can loop inside. In `per-word` below, `split` makes a list of words, 
 What does a node outside get from that? The same as if those nodes were drawn in the outer graph. `beside` is wired to both outputs, so it's called once per word, with that word's two values:
 
 ```python
-both_per_word = subgraph("per-word", title="Per word", description="Each word in capital letters, and with an exclamation mark.")(
+both_per_word = subgraph(
+    "per-word",
     make_graph(
         split, upper, exclaim,
         edges=[("split.result", "upper.text"), ("split.result", "exclaim.text")],
         outputs={"loud": "upper.result", "keen": "exclaim.result"},
-    )
+    ),
+    description="Each word in capital letters, and with an exclamation mark.",
 )
 registry.add(both_per_word)
 
 
-@registry.node("beside", title="Beside", description="Puts two texts side by side.")
+@registry.node("beside")
 def beside(loud: str, keen: str) -> str:
+    """Puts two texts side by side."""
     return f"{loud}/{keen}"
 
 
@@ -135,11 +146,12 @@ graph = Graph.compile(
     make_graph(both_per_word, beside, edges=[("per-word.loud", "beside.loud"), ("per-word.keen", "beside.keen")]),
     registry,
 )
-print(graph.run({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
-print(graph.describe().nodes["beside"].per_item_of)  # per-word/split.result
+print(graph.run_sync({"text": "hi there"}).results["beside"]["result"])  # ['HI/hi!', 'THERE/there!']
+print(graph.describe().model_dump()["nodes"]["beside"]["loops_over"])
+# {'node': 'per-word', 'inside': {'node': 'split', 'output': 'result'}}
 ```
 
-The loop is named after the list inside the subgraph: `per-word/split.result` is the output `result` of the node `split`, inside `per-word`.
+The loop is named after the list inside the subgraph: the output `result` of the node `split`, inside `per-word`. In Python it's a `SubgraphSource`, with the `node` of this graph and the list `inside` it, as the subgraph's own graph names it.
 
 The two outputs line up item by item because they come from the same loop. Two outputs from different loops inside don't line up. A node that takes one item of each is refused with `series_not_nested`, just as it would be in one graph. To see which outputs share a loop, look at each output's `loops` in `describe()`.
 
@@ -148,34 +160,40 @@ The two outputs line up item by item because they come from the same loop. Two o
 Loops can sit inside loops. Below, `documents` splits a text into documents, `lines` splits each document into lines, and `upper` runs once per line. So the subgraph's output is a list of lines for each document, `Series[Series[str]]`:
 
 ```python
-@registry.node("documents", title="Documents", description="Splits a text into documents at each semicolon.")
+@registry.node("documents")
 def documents(text: str) -> Series[str]:
+    """Splits a text into documents at each semicolon."""
     return text.split(";")
 
 
-@registry.node("lines", title="Lines", description="Splits a document into lines at each comma.")
+@registry.node("lines")
 def lines(document: str) -> Series[str]:
+    """Splits a document into lines at each comma."""
     return document.split(",")
 
 
-per_line = subgraph("per-line", title="Per line", description="Every line of every document, in capital letters.")(
-    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")])
+per_line = subgraph(
+    "per-line",
+    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")]),
+    description="Every line of every document, in capital letters.",
 )
 registry.add(per_line)
 
 graph = Graph.compile(make_graph(per_line, join, edges=[("per-line.result", "join.texts")]), registry)
-run = graph.run({"text": "a,b;c"})
+run = graph.run_sync({"text": "a,b;c"})
 
 print(run.results["per-line"]["result"])  # [['A', 'B'], ['C']]
 print(run.results["join"]["result"])  # ['A B', 'C']
-print(graph.describe().nodes["join"].per_item_of)  # per-line/documents.result
-print(graph.describe().nodes["per-line"].outputs[0].type)  # str
-print(graph.describe().nodes["per-line"].outputs[0].loops)  # ['documents.result', 'lines.result']
+print(graph.describe().model_dump()["nodes"]["join"]["loops_over"])
+# {'node': 'per-line', 'inside': {'node': 'documents', 'output': 'result'}}
+print(graph.describe().nodes["per-line"].outputs["result"].type)  # str
+print([str(loop) for loop in graph.describe().nodes["per-line"].outputs["result"].loops])
+# ['documents.result', 'lines.result']
 ```
 
 `join` takes a `Series[str]`, so it collects the inner loop. It's called once per document, with that document's lines. A node that takes one `str` would be called once per line instead. Again, that's what the same nodes do when drawn in one graph.
 
-In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, and each entry is one level of list. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
+In the description, the output's `type` is `str`: what `upper` returns for one line. `loops` lists the lists it comes from, outermost first, each as the subgraph's own graph names it (`{"node": "documents", "output": "result"}`), and each entry is one level of list. `json_schema` is the schema of the whole value, so here an array of arrays of text. A `Series` that the subgraph returns outside any loop has empty `loops`, and it's just one list.
 
 ### Branches
 
@@ -195,33 +213,38 @@ from dataclasses import dataclass
 from conductor import SKIPPED
 
 
-@dataclass(frozen=True)
+@dataclass
 class Verdict:
     good: str = SKIPPED
     poor: str = SKIPPED
 
 
-@registry.node("judge", title="Judge", description="Sends a draft one way when it is good enough, and another when it isn't.")
+@registry.node("judge")
 def judge(draft: str) -> Verdict:
+    """Sends a draft one way when it is good enough, and another when it isn't."""
     return Verdict(good=draft) if len(draft) >= 8 else Verdict(poor=draft)
 
 
-@registry.node("improve", title="Improve", description="Makes a draft better.")
+@registry.node("improve")
 def improve(draft: str) -> str:
+    """Makes a draft better."""
     return draft + "+++"
 
 
-@registry.node("settle", title="Settle", description="Passes on the draft of whichever way was taken.")
+@registry.node("settle")
 def settle(draft: str) -> str:
+    """Passes on the draft of whichever way was taken."""
     return draft
 
 
-one_round = registry.subgraph("round", title="Round", description="Improves a draft that isn't good enough yet.")(
-    make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")])
+one_round = registry.subgraph(
+    "round",
+    make_graph(judge, improve, settle, edges=[("judge.poor", "improve.draft"), ("improve.result", "settle.draft"), ("judge.good", "settle.draft")]),
+    description="Improves a draft that isn't good enough yet.",
 )
 
 graph = Graph.compile(make_graph(one_round, one_round, one_round), registry)
-run = graph.run({"draft": "abcde"})
+run = graph.run_sync({"draft": "abcde"})
 print(run.outputs)  # {'result': 'abcde+++'}
 print([run.progress.nodes[f"round-{n}/improve"].skipped for n in (1, 2, 3)])  # [0, 1, 1]
 ```
@@ -232,11 +255,12 @@ When you don't know the number before the graph is drawn, repeat inside one node
 
 ## A `None` or a skip coming in
 
-A `None` that reaches a subgraph isn't special. It goes to the inner nodes wired to that input, and they act as they would in the outer graph:
+A `None` that reaches a subgraph isn't special. The nodes inside act as they would drawn in the outer graph, with the values the subgraph's inputs take. An input whose type is `str` takes no `None`, so the inner nodes wired to it aren't called:
 
 ```python
-@registry.node("maybe", title="Maybe", description="Returns a word, or None for the word 'none'.")
+@registry.node("maybe")
 def maybe(text: str) -> str | None:
+    """Returns a word, or None for the word 'none'."""
     return None if text == "none" else text
 
 
@@ -244,22 +268,23 @@ graph = Graph.compile(
     make_graph(split, maybe, shout, edges=[("split.result", "maybe.text"), ("maybe.result", "shout.text")]),
     registry,
 )
-run = graph.run({"text": "hi none"})
+run = graph.run_sync({"text": "hi none"})
 
 print(run.results["shout"])  # {'result': ['HI!', None]}
-for call in run.none_input_calls:
+for call in run.left_out:
     print(call.loc, call.input)
 # ('shout', 1, 'upper') text
 # ('shout', 1, 'exclaim') text
 ```
 
-For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. `run.none_input_calls` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
+For the second word, `maybe` returns `None`. `upper` takes a `str`, not `str | None`, so it isn't called for that word. Neither is `exclaim`, which is wired to `upper`. When several inner nodes share an input, the input has the type of the one that takes the least. It reads each value first, so a `None` it doesn't take calls none of them. To let a `None` in to those that take it, declare the input's type in the subgraph's record: `{"text": {"type": "str | None"}}`. `run.left_out` lists both calls. Each `loc` says where the call is: the subgraph node, the item index, then the inner node.
 
 The graph's output `shout.result` is typed `str`, and `graph.outputs` says that an item of it may be `None`:
 
 ```python
-print(graph.outputs["result"].json_schema)  # {'anyOf': [{'type': 'string'}, {'type': 'null'}]}
-print(graph.describe().nodes["shout"].outputs[0].json_schema)  # {'type': 'string'}
+print(graph.outputs["result"].json_schema)
+# {'items': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'type': 'array'}
+print(graph.describe().nodes["shout"].outputs["result"].json_schema)  # {'type': 'string'}
 ```
 
 The node's own output says what the subgraph gives by itself, and nothing inside `shout` returns `None`. An output of a subgraph that may be `None` because of a node inside it says so on the node too.
@@ -276,7 +301,7 @@ graph = Graph.compile(make_graph(split, maybe, side_by_side, edges=[
     ("maybe.result", "both.loud"),
     ("split.result", "both.keen"),
 ]), registry)
-print(graph.run({"text": "hi none"}).results["both"])  # {'keen': ['hi!', 'none!'], 'loud': ['HI', None]}
+print(graph.run_sync({"text": "hi none"}).results["both"])  # {'keen': ['hi!', 'none!'], 'loud': ['HI', None]}
 ```
 
 ## A subgraph is compiled alone
@@ -295,27 +320,33 @@ class Contact(TypedDict):
     name: str
 
 
-@registry.node("each", title="Each", description="Gives the rows of a table, or the items of a list, one at a time.")
+@registry.node("each")
 def each[T](value: Table[T] | list[T]) -> Series[T]:
+    """Gives the rows of a table, or the items of a list, one at a time."""
     return cast("list[T]", value)
 
 
-@registry.node("known", title="Known contacts", description="Takes a table of contacts and passes it on.")
+@registry.node("known", title="Known contacts")
 def known(contacts: Table[Contact]) -> Table[Contact]:
+    """Takes a table of contacts and passes it on."""
     return contacts
 
 
-untyped = subgraph("shout-names", title="Shout names", description="Writes each name in capitals.")(
-    make_graph(each, upper, edges=[("each.result.name", "upper.text")])
+untyped = subgraph(
+    "shout-names",
+    make_graph(each, upper, edges=[("each.result.name", "upper.text")]),
+    description="Writes each name in capitals.",
 )
-typed = subgraph("shout-contacts", title="Shout contacts", description="Writes each contact's name in capitals.")(
-    make_graph(known, each, upper, edges=[("known.result", "each.value"), ("each.result.name", "upper.text")])
+typed = subgraph(
+    "shout-contacts",
+    make_graph(known, each, upper, edges=[("known.result", "each.value"), ("each.result.name", "upper.text")]),
+    description="Writes each contact's name in capitals.",
 )
 registry.add(untyped, typed)
 
-palette = {described.id: described for described in registry.describe().nodes}
-print(palette["shout-names"].inputs[0].type)  # Table | list
-print(palette["shout-contacts"].inputs[0].type)  # Table[name: str]
+palette = registry.describe().nodes
+print(palette["shout-names"].inputs["value"].type)  # Table | list
+print(palette["shout-contacts"].inputs["contacts"].type)  # Table[name: str]
 ```
 
 `shout-names` takes any table. So nothing checks the edge `each.result.name` until a run, and a misspelled field would still compile.
@@ -329,18 +360,20 @@ So give a subgraph a first node with a precise input type.
 A subgraph with a problem can't run in any graph. Its problems are listed once, in its own graph. The outer graph has one [`subgraph_has_problems`](problems.md#subgraph_has_problems) on each node that uses it, and the message has the line that lists them:
 
 ```python
-wrong = subgraph("whisper", title="Whisper", description="Writes a text in small letters.")(
-    '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}'  # no node here is called lower
+wrong = subgraph(
+    "whisper",
+    '{"nodes": {"small": {"node": "lower", "inputs": {"text": {"constant": "Hi"}}}}}',
+    description="Writes a text in small letters.",
 )
 registry.add(wrong)
 
 outer = Graph.compile(make_graph(wrong), registry)
-print([(problem.type, problem.loc) for problem in outer.problems])  # [('subgraph_has_problems', ('whisper',))]
+print([(problem.type, problem.loc) for problem in outer.problems])  # [('subgraph_has_problems', ('nodes', 'whisper'))]
 print(outer.problems[0].msg)
 # The graph of the subgraph 'whisper' doesn't compile. Problems found in it: 1. To read them: Graph.compile(registry['whisper'].versions[1].graph, registry).problems
 
 inside = Graph.compile(wrong.graph, registry)
-print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknown_node', ('small',))]
+print([(problem.type, problem.loc) for problem in inside.problems])  # [('unknown_node', ('nodes', 'small'))]
 ```
 
 So an editor marks the subgraph node in the outer graph, and shows the problems themselves where a person opens the subgraph. A subgraph that uses a broken one has `subgraph_has_problems` in its own graph too, so follow it one graph further in.
@@ -356,12 +389,12 @@ So an editor marks the subgraph node in the outer graph, and shows the problems 
 
 ```python
 graph = Graph.compile(make_graph(split, shout, join), registry)
-run = graph.run({"text": "hi there"})
+run = graph.run_sync({"text": "hi there"})
 print(run.results["shout"])  # {'result': ['HI!', 'THERE!']}
 print(run.results["shout/upper"])  # {'result': ['HI', 'THERE']}
 print(list(run.results))  # ['split', 'shout/upper', 'shout/exclaim', 'shout', 'join']
 
-again = run.again(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
+again = run.again_sync(forget=["shout/upper"])  # calls upper for each word, and reuses the rest
 ```
 
 `run.progress.nodes` has the same names. `up_to=` takes only the ids of the outer graph's own nodes.
@@ -373,12 +406,12 @@ again = run.again(forget=["shout/upper"])  # calls upper for each word, and reus
 Everything that happens inside on a run is reported with a `loc`. The `loc` starts with the subgraph node's id. Inside a loop, the item index comes next. Then comes the inner node.
 
 - A failure of `upper` for the second word is at `("shout", 1, "upper")`.
-- `run.waiting` (calls waiting for a person) and `run.none_input_calls` use the same kind of `loc`.
+- `run.waiting` (calls waiting for a person) and `run.left_out` use the same kind of `loc`.
 - A waiting call's `id` says the same in text. If `shout` had an inner node `ask` that asked a person, its call for the second word would be `shout@1/ask~3fa2c0d1`. The part after `~` is a fingerprint of the node, the call's inputs and its items, as `python -m conductor.about asking-a-person` says. If they change, an answer meant for the old call is refused.
 - The events `run.stream()` yields for an inner node come once for all the words together, as for any node that runs per item. Their `loc` is `("shout", "upper")`.
 - The subgraph node has events too, with the `loc` `("shout",)`. Its `node_start` comes when its first inner node starts, and its `node_complete` when the last one is done. Its count, there and in `run.progress`, adds up the calls of its inner nodes: `upper` and `exclaim` for two words make four. Its `seconds` adds up how long those calls took.
 
-In `registry.describe()`, the list of nodes an editor offers, a subgraph's entry shows its inputs and outputs. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
+In `registry.describe().nodes`, the nodes an editor offers, a subgraph's entry shows its inputs and outputs, as any node's does. The registry works them out from the nodes the subgraph uses. That's also why a `SubgraphDefinition` has no `describe()` of its own: its inputs and outputs depend on the registry.
 
 All the rules for subgraphs are in the reference: `python -m conductor.about the-graph-record`.
 
@@ -393,7 +426,7 @@ saved_graphs = {"shout": ("Shout", "Writes the text in capitals and adds an excl
 request_registry = NodeRegistry()
 request_registry.add_subregistry(registry)
 request_registry.add(*(
-    subgraph(name, title=title, description=description)(record)
+    subgraph(name, record, title=title, description=description)
     for name, (title, description, record) in saved_graphs.items()
     if name not in request_registry
 ))
@@ -410,7 +443,7 @@ A small record can be a huge graph. Take 17 graphs inside one another, where eac
 ```python
 level = make_graph(upper, exclaim)
 for number in range(1, 13):
-    twice = subgraph(f"level-{number}", title=f"Level {number}", description="Uses the level below twice.")(level)
+    twice = subgraph(f"level-{number}", level, title=f"Level {number}", description="Uses the level below twice.")
     request_registry.add(twice)
     level = make_graph(("first", twice), ("second", twice))
 

@@ -20,11 +20,11 @@ used as one node::
   the node inside its loop, in the graph where the loop is. Here the loop over ``lines.result`` is in the outer
   graph, and the node inside it there is ``loud``. So the call is ``("loud", 1, "shout")``, written
   ``"loud@1/shout"``. A host is given a loc whenever it is told about one call, as in
-  ``NoneInputCall(loc=("loud", 1, "shout"), input="line")`` in ``run.none_input_calls``.
+  ``LeftOut(loc=("loud", 1, "shout"), input="line")`` in ``run.left_out``.
 - A **source** is where an edge or a graph output gets its value: one output of a node, or one field of the value
   that output returns. ``Source("lines", "result")`` is written ``"lines.result"``. A graph record stores where
   each edge comes from as a ``Source``. Inside the engine, an output deep in a graph is named by its node path and
-  its name instead, as in ``(("loud", "shout"), "result")``.
+  its name instead, as in ``(("loud", "shout"), "result")``. A description names it as a ``SubgraphSource``.
 
 These texts use ``.``, ``/``, ``@`` and ``~`` as separators. (``~`` starts the fingerprint at the end of a waiting
 call's id, as in ``"loud@1/shout~3f2a"``.) So no node id and no name of an input or output may contain any of them.
@@ -44,6 +44,7 @@ from pydantic_core import PydanticCustomError
 from conductor._internal.utils import comma_separated
 
 from .json import writable_text
+from .model import ConductorModel
 
 #: The ids on the way to a node, outermost first: the id of each subgraph node it is inside, then its own id.
 #: ``("loud", "shout")`` is the node ``shout`` inside the subgraph node ``loud``. ``("lines",)`` is a node of the
@@ -107,6 +108,19 @@ def is_field(text: str) -> bool:
     return bool(text) and not text.startswith(FIELD_SEPARATOR) and writable_text(text) == text
 
 
+#: The sentence of ``not_a_name``, the refusal of a text that isn't a name.
+NOT_A_NAME = (
+    "'{text}' isn't a valid name. A name can't be empty, and can't contain any of {separators}, "
+    "since those mean something in sources and waiting ids, or half of an emoji's pair, which JSON can't write"
+)
+
+#: The sentence of ``not_a_field``, the refusal of a text that isn't the name of a field.
+NOT_A_FIELD = (
+    "'{text}' isn't a valid field name. A field's name can't be empty, start with '.' or contain half of an "
+    "emoji's pair, which JSON can't write"
+)
+
+
 def _a_name(text: str) -> str:
     """Returns ``text`` if it is a name, so that pydantic can use it as a check.
 
@@ -117,8 +131,7 @@ def _a_name(text: str) -> str:
         separators = comma_separated(f"'{separator}'" for separator in SEPARATORS)
         raise PydanticCustomError(
             "not_a_name",
-            "'{text}' isn't a valid name. A name can't be empty, and can't contain any of {separators}, "
-            "since those mean something in sources and waiting ids, or half of an emoji's pair, which JSON can't write",
+            NOT_A_NAME,
             {"text": writable_text(text), "separators": separators},
         )
     return text
@@ -169,14 +182,50 @@ class Source:
         if text is not None and not is_field(text):
             raise PydanticCustomError(
                 "not_a_field",
-                "'{text}' isn't a valid field name. A field's name can't be empty, start with '.' or contain half of an "
-                "emoji's pair, which JSON can't write",
+                NOT_A_FIELD,
                 {"text": writable_text(text)},
             )
         return text
 
     def __str__(self) -> str:
         return place_text((self.node,), self.output, self.field)
+
+
+class GraphInputEntry(ConductorModel):
+    """An input that gets the value of a graph input, as in ``{"graph_input": "text"}``.
+
+    A description of a compiled graph names a graph input this way too, as the list a node is called once per item of.
+
+    The caller gives the value when a run starts, as in ``graph.run({"text": "a b"})``. The record declares the graph
+    input, with its default if it has one, under ``GraphRecord.inputs``. Several inputs may name the same graph
+    input, and then they all get the caller's one value.
+
+    Attributes:
+        graph_input: The name of the graph input.
+    """
+
+    graph_input: Name
+
+
+class SubgraphSource(ConductorModel):
+    """A list inside a subgraph node, as in ``{"node": "loud", "inside": {"node": "split", "output": "result"}}``.
+
+    A node may be called once per item of a list that a subgraph returns inside, which no edge of the outer graph can
+    name. So a description names the subgraph node, and then the list as the subgraph's own graph names it.
+
+    Attributes:
+        node: The id of the subgraph node.
+        inside: The list, in the subgraph's graph: an output of a node there, a graph input there, or a list inside a
+            subgraph node there.
+    """
+
+    node: Name
+    inside: Source | GraphInputEntry | SubgraphSource
+
+
+#: A list that a node may be called once per item of, as a description names it: an output of a node, a graph input,
+#: or a list inside a subgraph node.
+SeriesPlace = Source | GraphInputEntry | SubgraphSource
 
 
 def place_text(loc: Loc, name: str | None = None, field: str | None = None) -> str:
@@ -188,10 +237,11 @@ def place_text(loc: Loc, name: str | None = None, field: str | None = None) -> s
 
     ``place_text(("loud", "shout"))`` returns ``"loud/shout"``, ``place_text(("lines",), "result")`` returns
     ``"lines.result"``, ``place_text(("read",), "result", "email")`` returns ``"read.result.email"``, and
-    ``place_text(("review", 0, "approve", 1))`` returns ``"review@0/approve@1"``.
+    ``place_text(("review", 0, "approve", 1))`` returns ``"review@0/approve@1"``. ``place_text((), "text")`` is an input
+    of the graph itself, ``"text"``.
 
     Args:
-        loc: The node's path, or the loc of one call of it.
+        loc: The node's path, or the loc of one call of it. Empty for the graph itself.
         name: The name of an input or an output of the node; ``None`` for the node itself.
         field: The field of the value the output returns; ``None`` for the whole output.
     """
@@ -200,7 +250,7 @@ def place_text(loc: Loc, name: str | None = None, field: str | None = None) -> s
         for part in loc
     )[len(NODE_SEPARATOR) :]
     if name is not None:
-        text = f"{text}{FIELD_SEPARATOR}{name}"
+        text = f"{text}{FIELD_SEPARATOR}{name}" if text else name
     return text if field is None else f"{text}{FIELD_SEPARATOR}{field}"
 
 

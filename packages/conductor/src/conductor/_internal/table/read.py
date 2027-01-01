@@ -42,10 +42,19 @@ from pydantic_core import (
     SchemaValidator,
     core_schema,
 )
+from pydantic_core.core_schema import TypedDictField
 
-from conductor._internal.base import READ_BY_NAME, json_text, json_typed_dict_schema
+from conductor._internal.base import (
+    READ_BY_NAME,
+    json_text,
+    json_typed_dict_schema,
+    looked_up,
+    schema_as_read,
+    under_definitions,
+    with_definitions,
+)
 from conductor._internal.problem import (
-    OWN_MESSAGE,
+    ConstantMessage,
     NodeDeclarationError,
     cell_not_kept,
     cell_type_not_kept,
@@ -54,6 +63,7 @@ from conductor._internal.problem import (
     in_conductors_words,
     raised_again,
     shape_error,
+    value_free_errors,
 )
 from conductor._internal.types import (
     FRAMES_INSIDE,
@@ -86,7 +96,7 @@ def column_missing(column: str) -> PydanticCustomError:
     """The error for a table that lacks a column its row type declares.
 
     A frame without the column raises it here. Rows without the field get pydantic's ``missing`` error, and
-    ``TableType`` turns that into this one, so a host sees one code for both.
+    ``TableType`` turns that into this one, so a host sees one type for both.
     """
     return conductor_error(
         "column_missing",
@@ -110,7 +120,7 @@ def _frame_of(columns: Iterable[pl.Series]) -> pl.DataFrame:
     except PolarsError:
         raise conductor_error(
             "not_a_table",
-            "the columns don't make a table: a name may be used twice, or the columns may differ in length",
+            ConstantMessage.COLUMNS_MAKE_NO_TABLE,
         ) from None
 
 
@@ -623,15 +633,51 @@ def _read(
                 faults.append(raised_again(fault, loc))
                 continue
             dtype, kept = dtypes[column]
-            said = fault["msg"].replace("{", "{{").replace("}", "}}")
+            # freed of the value before it is put in conductor's words: a host's own check may quote it
+            [freed] = value_free_errors([fault])
+            said = freed["msg"].replace("{", "{{").replace("}", "}}")
             named = in_conductors_words(
                 fault["type"],
                 said
                 + " (the column is {column_type}, where a {kept_type} column is taken as it is)",
-                {**fault.get("ctx", {}), "column_type": str(dtype), "kept_type": str(kept)},
+                {**freed.get("ctx", {}), "column_type": str(dtype), "kept_type": str(kept)},
             )
             faults.append({"type": named, "loc": loc, "input": fault["input"]})
         raise ValidationError.from_exception_data(error.title, faults) from None
+
+
+def _at_its_column(
+    table: Mapping[str, list[dict[str, Any]]],
+    read: Callable[[], tuple[pl.DataFrame, dict[str, list[Any]]]],
+) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+    """Reads a table's JSON by calling ``read``, each fault at its path in the JSON (``TableType._walked``).
+
+    ``read`` checks a frame, so it knows a column by its name. In the JSON a column has a place in the list.
+
+    Args:
+        table: The table's JSON.
+        read: Makes the frame of it, and returns what the row type read from it.
+
+    Raises:
+        ValidationError: What ``read`` refused: a cell at ``("cells", index, name, row)``, and a whole column at
+            ``("columns", index)``, or at ``("columns",)`` when the JSON lacks it.
+    """
+    index_of = {column["name"]: index for index, column in enumerate(table["columns"])}
+    try:
+        return read()
+    except ValidationError as error:
+        title = error.title
+        faults = [
+            raised_again(fault, ("cells", index_of[str(name)], name, *in_column))
+            for fault in error.errors()
+            for name, *in_column in [fault["loc"]]
+        ]
+    except PydanticCustomError as error:
+        if (named := (error.context or {}).get("column")) is None:
+            raise
+        place = ("columns", index_of[named]) if named in index_of else ("columns",)
+        title, faults = "Table", [{"type": error, "loc": place, "input": table}]
+    raise ValidationError.from_exception_data(title, faults)
 
 
 def _by_row(error: ValidationError, columns: list[str]) -> ValidationError:
@@ -790,6 +836,8 @@ def _table_schemas(
     columns = {name: Type(hint) for name, hint in hints.items()}
     fields = handler.resolve_ref_schema(handler.generate_schema(row))["fields"] if declared else {}
     cells = {name: fields[name]["schema"] for name in columns}
+    # what a Field on the column says of it for a person is on the field, not on the schema that checks a cell
+    described = {name: fields[name] for name in columns}
     cell_types = {name: cell_type(column.hint) for name, column in columns.items()}
     # the polars type of each column a frame of R's own values has, where its type says it
     kept_schema = {name: cell.dtype for name, cell in cell_types.items()}
@@ -811,9 +859,10 @@ def _table_schemas(
         return from_cells((name, [one.get(name) for one in rows]) for name in names), {}
 
     def from_cells(cells: Iterable[tuple[str, list[Any]]]) -> pl.DataFrame:
-        return _frame_of(
+        frame = _frame_of(
             column_of(name, values, cell_types.get(name, cell_type(Any))) for name, values in cells
         )
+        return as_saved(frame, typed)
 
     def of_declared_types(frame: pl.DataFrame) -> pl.DataFrame:
         # each column whose type says its polars type is of that type wherever its cells say none (column_dtype), so
@@ -826,7 +875,7 @@ def _table_schemas(
         return frame.cast(casts) if casts else frame
 
     @functools.cache
-    def columns_check() -> SchemaValidator:
+    def columns_type() -> Type:
         # some of the columns, each a list of cells by name, checked by the row's own type of each field, and read by
         # the row's config as a row is. It is a check of its own, since a frame holds a model's fields by their names,
         # and only a call of its own can say that they are read by name, whatever aliases the model has
@@ -834,7 +883,21 @@ def _table_schemas(
         some_columns = TypedDict("Columns", hints, total=False)  # type: ignore[misc]
         config = getattr(origin, "__pydantic_config__", None)
         configured = some_columns if config is None else with_config(config)(some_columns)
-        return Type(configured).output_validator
+        return Type(configured)
+
+    def columns_check() -> SchemaValidator:
+        return columns_type().output_validator
+
+    def cells_described() -> dict[str, CoreSchema]:
+        # the schema of a cell of each column, with the definitions it refers to beside it, so that it can be described
+        # apart from the type the table sits in
+        schema, definitions = under_definitions(columns_type().schema)
+        return {
+            name: with_definitions(
+                field["schema"].get("items_schema", core_schema.any_schema()), definitions
+            )
+            for name, field in looked_up(schema, definitions)["fields"].items()
+        }
 
     def read_from_json(
         cells: Mapping[str, list[Any]], kinds: Mapping[str, str]
@@ -878,6 +941,12 @@ def _table_schemas(
         )
 
     def from_frame(
+        frame: pl.DataFrame, *, given: bool
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        read, cells = checked_frame(frame, given=given)
+        return as_saved(read, typed), cells
+
+    def checked_frame(
         frame: pl.DataFrame, *, given: bool
     ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         for name, dtype in frame.schema.items():
@@ -960,6 +1029,16 @@ def _table_schemas(
         frame = frame if frame.columns == list(columns) else frame.select(list(columns))
         return of_declared_types(frame), cells
 
+    def from_written(
+        table: Mapping[str, list[dict[str, Any]]], *, from_text: bool
+    ) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
+        return _at_its_column(
+            table,
+            lambda: from_frame(
+                _frame_written(table, declared=declared, from_text=from_text), given=False
+            ),
+        )
+
     def from_frame_form(value: Any) -> tuple[pl.DataFrame, dict[str, list[Any]]]:
         frames = FRAMES_INSIDE.get()
         if isinstance(value, pl.DataFrame) or frames is None:
@@ -968,15 +1047,23 @@ def _table_schemas(
         # a frame given alone is held to it by its reader, which sees no frame inside a value
         if (refused := not_finite(read[0])) is not None:
             raise refused
-        return frames.read_as(value, Type(source), as_saved(read[0], typed)), read[1]
+        return frames.read_as(value, Type(source), read[0]), read[1]
 
     def json_schema(_: CoreSchema, write: GetJsonSchemaHandler) -> JsonSchemaValue:
-        # pydantic's generator writes a cell as it writes any schema, with what a Param adds to it, like the enum
-        # of its choices; calling ``write`` itself would write only the bare type
+        written = written_form(write)
+        if write.mode == "serialization":
+            return written
+        return {"anyOf": [write(core_schema.list_schema(row_schema(described))), written]}
+
+    def written_form(write: GetJsonSchemaHandler) -> JsonSchemaValue:
+        # pydantic's generator writes a cell as it writes any schema, with what a Param or a Field adds to it, like the
+        # enum of its choices; calling ``write`` itself would write only the bare type. A frame keeps a cell as its
+        # fields, and writes it so, in the form its type reads back. No serializer of the type's runs, so the schema
+        # is the one for reading it
         generator = write.generate_json_schema  # type: ignore[attr-defined]
         if not declared:
             any_column = [
-                _written_column({}, {"const": word}, generator.generate_inner(cell))
+                _written_column({}, {"const": word}, schema_as_read(generator, cell))
                 for word, cell in WRITTEN_CELLS.items()
             ]
             return _object_of(columns={"type": "array", "items": {"oneOf": any_column}})
@@ -987,9 +1074,9 @@ def _table_schemas(
                 {"enum": list(WRITTEN_CELLS)}
                 if (dtype := kept_schema[name]) is None
                 else {"const": word_of(dtype)},
-                generator.generate_inner(cell),
+                schema_as_read(generator, cell),
             )
-            for name, cell in cells.items()
+            for name, cell in cells_described().items()
         ]
         count = len(its_columns)
         columns = {"type": "array", "minItems": count, "maxItems": count}
@@ -999,36 +1086,30 @@ def _table_schemas(
     # each written with its row class, so a fault in a column names the row's field, as in a bare TypedDict; a row
     # is read by the row class's own config when it has one, else by conductor's, so a bytes cell reads base64
     row_class = origin if declared else None
-    one_row = (
-        json_typed_dict_schema(
-            {name: core_schema.typed_dict_field(cell) for name, cell in cells.items()},
-            cls=row_class,
-        )
-        if declared
-        else core_schema.dict_schema(core_schema.str_schema())
-    )
 
-    rows = core_schema.list_schema(one_row)
+    def row_schema(fields: dict[str, TypedDictField]) -> CoreSchema:
+        if not declared:
+            return core_schema.dict_schema(core_schema.str_schema())
+        return json_typed_dict_schema(fields, cls=row_class)
+
+    rows = core_schema.list_schema(
+        row_schema({name: core_schema.typed_dict_field(cell) for name, cell in cells.items()})
+    )
+    no_table = conductor_error("not_a_table", ConstantMessage.NOT_A_TABLE)
 
     def with_cells(rows_form: CoreSchema, *, from_text: bool) -> CoreSchema:
-        written = core_schema.no_info_after_validator_function(
-            functools.partial(_frame_written, declared=declared, from_text=from_text), WRITTEN_TABLE
-        )
-        any_form = core_schema.tagged_union_schema(
+        return core_schema.tagged_union_schema(
             {
                 "frame": core_schema.no_info_plain_validator_function(from_frame_form),
                 "rows": rows_form,
                 "written": core_schema.no_info_after_validator_function(
-                    functools.partial(from_frame, given=False), written
+                    functools.partial(from_written, from_text=from_text), WRITTEN_TABLE
                 ),
             },
             discriminator=_table_form,
-            custom_error_type="not_a_table",
-            custom_error_message="a table must be a frame, or a list with one object per row",
-            custom_error_context=dict(OWN_MESSAGE),
-        )
-        return core_schema.no_info_after_validator_function(
-            lambda read: (as_saved(read[0], typed), read[1]), any_form
+            custom_error_type=no_table.type,
+            custom_error_message=no_table.message_template,
+            custom_error_context=no_table.context,
         )
 
     read_rows = core_schema.no_info_after_validator_function(from_rows, rows)

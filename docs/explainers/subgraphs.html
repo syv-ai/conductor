@@ -622,9 +622,10 @@ def check(line: str) -> bool:
 <div class="view-code" data-s="a">
 <p class="label">Run it &middot; what it offers comes from <code>loud.graph</code></p>
 <div class="pair">
-<pre data-lang="py">loud = subgraph("loud", title="Loud",
-    description="Trims a line and writes it in capitals.")(
-    make_graph(strip, shout, edges=[("strip.result", "shout.line")])
+<pre data-lang="py">loud = subgraph(
+    "loud",
+    make_graph(strip, shout, edges=[("strip.result", "shout.line")]),
+    title="Loud", description="Trims a line and writes it in capitals.",
 )
 registry.add(loud)
 print(type(loud).__name__, list(loud.graph.inputs_offered),
@@ -633,8 +634,8 @@ print(type(loud).__name__, list(loud.graph.inputs_offered),
 graph = Graph.compile(make_graph(lines, loud, join, edges=[
     ("lines.result", "loud.line"), ("loud.result", "join.texts")]), registry)
 print(graph)
-print(graph.describe().nodes["loud"].per_item_of)
-print(graph.run({"text": " a \nb "}).outputs)</pre>
+print(graph.describe().nodes["loud"].loops_over)
+print(graph.run_sync({"text": " a \nb "}).outputs)</pre>
 <pre class="out">SubgraphDefinition ['line'] ['result']
 &lt;Graph of 3 nodes, runnable&gt;
 lines.result
@@ -646,10 +647,10 @@ lines.result
 <div class="pair">
 <pre data-lang="py">inner = Graph.compile(loud.graph, registry)
 print(inner, list(inner.inputs), list(inner.outputs))
-print({n: d.per_item_of for n, d in inner.describe().nodes.items()})
+print({n: d.loops_over for n, d in inner.describe().nodes.items()})
 
 d = graph.describe().nodes["loud"]
-print([i.port.name for i in d.inputs], [o.name for o in d.outputs], d.per_item_of)</pre>
+print(list(d.inputs), list(d.outputs), d.loops_over)</pre>
 <pre class="out">&lt;Graph of 2 nodes, runnable&gt; ['line'] ['result']
 {'strip': None, 'shout': None}
 ['line'] ['result'] lines.result</pre>
@@ -658,7 +659,7 @@ print([i.port.name for i in d.inputs], [o.name for o in d.outputs], d.per_item_o
 <div class="view-code" data-s="c" hidden>
 <p class="label">Run it</p>
 <div class="pair">
-<pre data-lang="py">run = graph.run({"text": " a \nb "})
+<pre data-lang="py">run = graph.run_sync({"text": " a \nb "})
 print(list(run.progress.nodes))
 print(list(json.loads(run.to_json())["outcomes"]))</pre>
 <pre class="out">['lines', 'loud/strip', 'loud/shout', 'loud', 'join']
@@ -691,17 +692,23 @@ print(list(json.loads(run.to_json())["outcomes"]))</pre>
     <div class="stack">
       <p class="label">Run it</p>
 <script type="text/x-python">
-broken = subgraph("broken", title="Broken", description="Names a node that isn't there.")(
+broken = subgraph(
+    "broken",
     '{"inputs": {"line": {}}, "nodes": {"x": {"node": "nothere", "inputs": {"line": {"graph_input": "line"}}}},'
-    ' "outputs": {"result": {"node": "x", "output": "result"}}}'
+    ' "outputs": {"result": {"node": "x", "output": "result"}}}',
+    title="Broken", description="Names a node that isn't there.",
 )
-loop_b = subgraph("self-b", title="B", description="Uses self-a.")(
+loop_b = subgraph(
+    "self-b",
     '{"inputs": {"line": {}}, "nodes": {"y": {"node": "self-a", "inputs": {"line": {"graph_input": "line"}}}},'
-    ' "outputs": {"result": {"node": "y", "output": "result"}}}'
+    ' "outputs": {"result": {"node": "y", "output": "result"}}}',
+    title="B", description="Uses self-a.",
 )
-loop_a = subgraph("self-a", title="A", description="Uses self-b.")(
+loop_a = subgraph(
+    "self-a",
     '{"inputs": {"line": {}}, "nodes": {"x": {"node": "self-b", "inputs": {"line": {"graph_input": "line"}}}},'
-    ' "outputs": {"result": {"node": "x", "output": "result"}}}'
+    ' "outputs": {"result": {"node": "x", "output": "result"}}}',
+    title="A", description="Uses self-b.",
 )
 registry.add(broken, loop_b, loop_a)
 </script>
@@ -716,10 +723,10 @@ for p in Graph.compile(registry["broken"].graph, registry).problems:
 # self-a uses self-b, which uses self-a
 for p in Graph.compile(make_graph(loop_a), registry).problems:
     print(p.type, p.loc, p.ctx["through"])</pre>
-<pre class="out">subgraph_has_problems ('broken',)
+<pre class="out">subgraph_has_problems ('nodes', 'broken')
 found: False
-inside: unknown_node ('x',)
-subgraph_contains_itself ('self-a',) x</pre>
+inside: unknown_node ('nodes', 'x')
+subgraph_contains_itself ('nodes', 'self-a') x</pre>
       <p class="small">The circle goes through <code>x</code>, the node inside <code>self-a</code> that uses <code>self-b</code>. Removing it ends the circle.</p>
     </div>
   </div>
@@ -734,7 +741,7 @@ subgraph_contains_itself ('self-a',) x</pre>
   <div class="section-head">
     <p class="eyebrow">Places and ids</p>
     <h2 id="places-h">How a place inside a subgraph is written <span class="lvl pub">Public</span></h2>
-    <p class="muted"><a href="problems.html">Problems</a>, <a href="running-and-streaming.html#stream">events</a>, <a href="asking-a-person.html#host">waiting calls</a> and <a href="saved-runs-and-reuse.html#saved">saved runs</a> all say where something happened. There are four ways to write it. Each is a tuple for code and a text for people. The texts use <code>.</code>, <code>/</code>, <code>@</code> and <code>~</code> as separators, so no node id and no input or output name may contain any of them.</p>
+    <p class="muted"><a href="problems.html">Problems</a>, <a href="running-and-streaming.html#stream">events</a>, <a href="asking-a-person.html#host">waiting calls</a> and <a href="saved-runs-and-reuse.html#saved">saved runs</a> all say where something happened. There are four ways to write it. A problem of a <a href="graph-record-and-compiling.html">graph</a> is at its path in the graph record instead, as <a href="problems.html#moments">Problems</a> shows. Each is a tuple for code and a text for people. The texts use <code>.</code>, <code>/</code>, <code>@</code> and <code>~</code> as separators, so no node id and no input or output name may contain any of them.</p>
   </div>
   <div class="forms">
     <div class="form"><b>Node path</b><span class="ex">loud/shout</span><p>A node's id, after the id of each subgraph node it's inside. A run stores a node's outcomes under it.</p></div>
@@ -747,29 +754,30 @@ subgraph_contains_itself ('self-a',) x</pre>
   <div class="pair">
     <div class="stack">
       <p class="label">The sample</p>
-<pre data-lang="py">review = subgraph("review", title="Review",
-    description="Trims a line and asks a person about it.")(
-    make_graph(strip, check, edges=[("strip.result", "check.line")])
+<pre data-lang="py">review = subgraph(
+    "review",
+    make_graph(strip, check, edges=[("strip.result", "check.line")]),
+    title="Review", description="Trims a line and asks a person about it.",
 )
 registry.add(review)
 graph = Graph.compile(make_graph(lines, review,
     edges=[("lines.result", "review.line")]), registry)
 
-run = graph.run({"text": "a\n \nc"})
+run = graph.run_sync({"text": "a\n \nc"})
 for w in run.waiting:
     print(w.id, w.loc, w.prompt)
-for n in run.none_input_calls:
-    print("none input:", n.loc, n.input)
-run2 = run.with_answers({"review@0/check": True,
-                         run.waiting[1].id: False}).resume()
+for n in run.left_out:
+    print("left out:", n.loc, n.input)
+run2 = run.answer({"review@0/check": True,
+                         run.waiting[1].id: False}).resume_sync()
 print(run2.status, run2.outputs)</pre>
     </div>
     <div class="stack">
       <p class="label">What it prints</p>
-      <p class="muted"><code>run.with_answers</code> takes a mapping of answers by waiting id. An id may name the call without the part after <code>~</code>, as the first answer in the sample does with <code>"review@0/check"</code>. With it, the id also carries a fingerprint of the node's code, the call's inputs and its items, and an answer to an id whose call now asks another question is refused (<a href="asking-a-person.html#ids"><code>answer_stale</code></a>).</p>
+      <p class="muted"><code>run.answer</code> takes a mapping of answers by waiting id. An id may name the call without the part after <code>~</code>, as the first answer in the sample does with <code>"review@0/check"</code>. With it, the id also carries a fingerprint of the node's code, the call's inputs and its items, and an answer to an id whose call now asks another question is refused (<a href="asking-a-person.html#ids"><code>answer_stale</code></a>).</p>
 <pre class="out" id="review-out">review@0/check~cc0e11c8 ('review', 0, 'check') Keep 'a'?
 review@2/check~d06812fa ('review', 2, 'check') Keep 'c'?
-none input: ('review', 1, 'check') line
+left out: ('review', 1, 'check') line
 complete {'result': [True, None, False]}</pre>
     </div>
   </div>
@@ -814,7 +822,7 @@ complete {'result': [True, None, False]}</pre>
     <div class="stack">
   <figure style="margin:0;min-width:0">
   <div class="diagram">
-    <svg viewBox="0 0 800 250" role="img" aria-label="Inside per-line, upper sits in two nested loops, over documents.result and lines.result. join outside takes a Series, so it collects the inner loop and runs once per document: per_item_of per-line/documents.result.">
+    <svg viewBox="0 0 800 250" role="img" aria-label="Inside per-line, upper sits in two nested loops, over documents.result and lines.result. join outside takes a Series, so it collects the inner loop and runs once per document: its loops_over is documents.result inside per-line.">
       <defs>
         <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 L10 5 L0 10 z"/></marker>
       </defs>
@@ -869,20 +877,22 @@ def pair(a: str, b: str) -> str:
     return a + b
 
 
-per_line = subgraph("per-line", title="Per line", description="Every line of every document, in capital letters.")(
-    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")])
+per_line = subgraph(
+    "per-line",
+    make_graph(documents, lines, upper, edges=[("documents.result", "lines.document"), ("lines.result", "upper.text")]),
+    title="Per line", description="Every line of every document, in capital letters.",
 )
 registry.add(per_line)
 </script>
 <pre data-lang="py">g = Graph.compile(make_graph(per_line, join,
     edges=[("per-line.result", "join.texts")]), registry)
-run = g.run({"text": "a,b;c"})
+run = g.run_sync({"text": "a,b;c"})
 print(run.results["per-line"]["result"], run.results["join"]["result"])
-print(g.describe().nodes["join"].per_item_of)
-out = g.describe().nodes["per-line"].outputs[0]
-print(out.type, out.is_series, out.loops)</pre>
+print(g.describe().model_dump()["nodes"]["join"]["loops_over"])
+out = g.describe().nodes["per-line"].outputs["result"]
+print(out.type, out.is_series, [str(loop) for loop in out.loops])</pre>
 <pre class="out">[['A', 'B'], ['C']] ['A B', 'C']
-per-line/documents.result
+{'node': 'per-line', 'inside': {'node': 'documents', 'output': 'result'}}
 str True ['documents.result', 'lines.result']</pre>
     </div>
     <div class="stack">
@@ -894,7 +904,7 @@ for p in g.problems:
     print(p.type, p.loc)
     print(" ", p.ctx["series"], p.ctx["subgraphs"])
     print(textwrap.fill(p.msg, 62))</pre>
-<pre class="out">series_not_nested_inside_subgraph ('pair',)
+<pre class="out">series_not_nested_inside_subgraph ('nodes', 'pair')
   ['per-line/lines.result', 'lines.result'] ['per-line']
 'pair' reads items from per-line/lines.result, lines.result,
 but nothing says which items go together. One of them is made
@@ -917,7 +927,7 @@ subgraph so it returns both from the same loop.</pre>
     <p class="muted">A subgraph's inputs and outputs depend on the nodes its record uses, and those are in the registry. So <code>SubgraphDefinition</code> has no <code>describe()</code> of its own. <a href="nodes-and-types.html#registry"><code>registry.describe()</code></a> <a href="graph-record-and-compiling.html#compiling">compiles</a> a one-node graph that uses the subgraph and reads that node's inputs and outputs. It keeps the result until the registry's nodes change. A subgraph whose own graph has <a href="problems.html">problems</a> on the registry's nodes, such as a node the registry doesn't have yet, is left out of <code>registry.describe()</code>, with one warning on the <code>conductor</code> logger.</p>
   </div>
       <p>The example is from the user guide, <code>docs/subgraphs.md</code>. <code>each</code> is <a href="standard-nodes.html#control">generic</a>: <code>def each[T](value: Table[T] | list[T]) -> Series[T]</code>.</p>
-      <p class="muted">A subgraph is compiled with nothing wired into it. A type variable at one of its <a href="graph-record-and-compiling.html#record">graph inputs</a> has no edge to bind it, so <code>shout-names</code> offers <code>Table | list</code>, and its edge <code>each.result.name</code> can't be checked until a run. <code>shout-contacts</code> starts with <code>known</code>, whose input says exactly what it takes, so the subgraph offers <code>Table[name: str]</code> and its edges are checked when it's compiled.</p>
+      <p class="muted">A subgraph is compiled with nothing wired into it. Here nothing says the type variable at its <a href="graph-record-and-compiling.html#record">graph input</a>, so <code>shout-names</code> offers <code>Table | list</code>, and its edge <code>each.result.name</code> can't be checked until a run. <code>shout-contacts</code> starts with <code>known</code>, whose input says exactly what it takes, so the subgraph offers <code>Table[name: str]</code> and its edges are checked when it's compiled.</p>
       <p class="muted">The palette entry also says whether the subgraph <a href="asking-a-person.html#walk"><code>asks</code></a>. Here is <code>review</code> from above, added with its two nodes. The rules for a palette entry are in <code>python -m conductor.about the-palette</code>.</p>
     </div>
     <div class="stack">
@@ -941,23 +951,29 @@ def known(contacts: Table[Contact]) -> Table[Contact]:
     return contacts
 </script>
 <pre data-lang="py">registry.add(
-    subgraph("shout-names", title="Shout names", description="Writes each name in capitals.")(
-        make_graph(each, upper, edges=[("each.result.name", "upper.text")])),
-    subgraph("shout-contacts", title="Shout contacts", description="Writes each contact's name in capitals.")(
+    subgraph(
+        "shout-names",
+        make_graph(each, upper, edges=[("each.result.name", "upper.text")]),
+        title="Shout names", description="Writes each name in capitals.",
+    ),
+    subgraph(
+        "shout-contacts",
         make_graph(known, each, upper,
         edges=[("known.result", "each.value"),
-               ("each.result.name", "upper.text")])),
+               ("each.result.name", "upper.text")]),
+        title="Shout contacts", description="Writes each contact's name in capitals.",
+    ),
 )
-palette = {d.id: d for d in registry.describe().nodes}
-print(palette["shout-names"].inputs[0].type)
-print(palette["shout-contacts"].inputs[0].type)
+palette = registry.describe().nodes
+print(palette["shout-names"].inputs["value"].type)
+print(palette["shout-contacts"].inputs["contacts"].type)
 registry["shout-names"].describe()</pre>
 <pre class="out">Table | list
 Table[name: str]
 AttributeError: 'SubgraphDefinition' object has no attribute 'describe'</pre>
 <pre data-lang="py">registry.add(strip, check, review)
-entry = {d.id: d for d in registry.describe().nodes}["review"]
-print([i.name for i in entry.inputs], [o.name for o in entry.outputs])
+entry = registry.describe().nodes["review"]
+print(list(entry.inputs), list(entry.outputs))
 print(entry.asks, entry.takes_added_inputs, entry.computes_outputs)</pre>
 <pre class="out">['line'] ['result']
 True False False</pre>
@@ -1054,7 +1070,7 @@ True False False</pre>
     a: {
       title: "In the outer graph, loud is one node",
       text: [
-        C("subgraph(...)(record)") + " returns a " + C("SubgraphDefinition") + ". Its inputs and outputs are the " + '<a href="graph-record-and-compiling.html#record">graph inputs and outputs</a>' + " its record declares.",
+        C("subgraph(id, record)") + " returns a " + C("SubgraphDefinition") + ". Its inputs and outputs are the " + '<a href="graph-record-and-compiling.html#record">graph inputs and outputs</a>' + " its record declares.",
         "In the outer graph, " + C("loud") + " is wired like any node. " + C("lines") + " returns a " + '<a href="series-and-tables.html#loop"><code>Series[str]</code></a>' + " and " + C("loud") + " takes one line, so " + C("loud") + "'s nodes are called once per line, and " + C("join") + " collects what they return.",
       ],
     },
@@ -1112,12 +1128,12 @@ True False False</pre>
   CALLS.check0 = {
     name: "review/check, item 0", path: '("review", "check")', indexes: "(0,)", loc: '("review", 0, "check")', text: "review@0/check",
     outcome: "waiting: Keep 'a'?", waitid: waitId("review@0/check"), event: '("review", "check")', saved: '"review/check", position 0, with its prompt in questions and its call fingerprint in fingerprints',
-    note: "[run.with_answers](asking-a-person.html#answering) takes the whole id, or the place before the ~.",
+    note: "[run.answer](asking-a-person.html#answering) takes the whole id, or the place before the ~.",
   };
   CALLS.check1 = {
     name: "review/check, item 1", path: '("review", "check")', indexes: "(1,)", loc: '("review", 1, "check")', text: "review@1/check",
-    outcome: "none input: its input line got None", noneinput: 'NoneInputCall(loc=("review", 1, "check"), input="line")', event: '("review", "check")', saved: '"review/check", position 1, in none_inputs',
-    note: "[run.none_input_calls](running-and-streaming.html#outcomes) lists it by the same loc a problem or a waiting call would use.",
+    outcome: "left out: its input line got None", leftout: 'LeftOut(loc=("review", 1, "check"), input="line")', event: '("review", "check")', saved: '"review/check", position 1, in none_inputs',
+    note: "[run.left_out](running-and-streaming.html#outcomes) lists it by the same loc a problem or a waiting call would use.",
   };
   CALLS.check2 = {
     name: "review/check, item 2", path: '("review", "check")', indexes: "(2,)", loc: '("review", 2, "check")', text: "review@2/check",
@@ -1141,7 +1157,7 @@ True False False</pre>
   rowname("review/strip"); LINES.forEach((_, i) => cell("strip" + i, "review@" + i + "/strip", "returned " + STRIP_OUT[i]));
   rowname("review/check");
   cell("check0", "review@0/check", "waiting", "wait");
-  cell("check1", "review@1/check", "none input", "off");
+  cell("check1", "review@1/check", "left out", "off");
   cell("check2", "review@2/check", "waiting", "wait");
 
   const panel = $("#call-panel");
@@ -1157,7 +1173,7 @@ True False False</pre>
       row("Loc", "<code>" + esc(c.loc) + "</code>, written <code>" + esc(c.text) + "</code>") +
       row("Outcome", esc(c.outcome)) +
       (c.waitid ? row("Waiting id", "<code>" + esc(c.waitid) + "</code>") : "") +
-      (c.noneinput ? row("In run.none_input_calls", "<code>" + esc(c.noneinput) + "</code>") : "") +
+      (c.leftout ? row("In run.left_out", "<code>" + esc(c.leftout) + "</code>") : "") +
       row("Events about the node", "<code>loc=" + esc(c.event) + "</code>, which names the node, not one call (" + '<a href="running-and-streaming.html">running and streaming</a>' + ")") +
       row("In the saved run", "under " + esc(c.saved)) +
       "</dl>" +

@@ -48,8 +48,8 @@ if TYPE_CHECKING:
     # the row's module reads this one's types, so the row is named here for the type checker alone
     from conductor_providers.store import StoredRun
 
-#: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.with_cancel`` gives.
-_RUN_CANCELLED = {kind.code: kind for kind in PROBLEMS}["run_cancelled"]
+#: The cause of a run a cancel ended: conductor's own ``run_cancelled``, the cause ``run.cancel`` gives.
+_RUN_CANCELLED = {kind.type: kind for kind in PROBLEMS}["run_cancelled"]
 
 
 def reason_in(cancelled: Problem | None) -> str | None:
@@ -104,7 +104,7 @@ def outcome_of(run: Run[Any], status: RunStatus) -> RunOutcome:
         Its outcome, each output written by its type as the run writes it.
 
     Raises:
-        InvalidCallError: An output can't be written as JSON (``run_unwritable``).
+        RunError: An output can't be written as JSON (``run_unwritable``).
     """
     outputs = from_json(run.outputs_to_json()) if status == "complete" else None
     return RunOutcome(waiting=run.waiting, outputs=outputs, failed_calls=run.failed_calls)
@@ -115,7 +115,7 @@ _NOTHING_WAITING = RunOutcome(waiting=[], outputs=None)
 
 
 def _with_nothing_waiting(progress: RunProgress | None) -> RunProgress | None:
-    """A row's ``progress`` with no question counted as waiting, as ``run.with_cancel().progress`` gives it. It goes
+    """A row's ``progress`` with no question counted as waiting, as ``run.cancel().progress`` gives it. It goes
     with ``_NOTHING_WAITING``."""
     if progress is None:
         return None
@@ -161,7 +161,7 @@ class QueuedAnswer(BaseModel):
         kind: ``"answer"``, which tells it from a ``QueuedDecline`` in the row's JSON. A key it doesn't have, such
             as a ``reason``, is refused, so a row written wrong fails when it is read.
         waiting_id: The question it answers, as the run's ``waiting`` lists it.
-        answer: The answer, as the JSON data ``run.with_answers`` reads it from.
+        answer: The answer, as the JSON data ``run.answer`` reads it from.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -180,7 +180,7 @@ class QueuedDecline(BaseModel):
         kind: ``"decline"``, which tells it from a ``QueuedAnswer`` in the row's JSON. A key it doesn't have, such
             as an ``answer``, is refused, so a row written wrong fails when it is read.
         waiting_id: The question it declines, as the run's ``waiting`` lists it.
-        reason: Why the person declined, as ``run.with_decline`` keeps it; ``None`` for no reason given.
+        reason: Why the person declined, as ``run.decline`` keeps it; ``None`` for no reason given.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -278,7 +278,7 @@ class RunState(BaseModel):
         """This state with more replies queued after what was queued before: one per answer, then one per decline.
 
         What is queued is the JSON data the run will be given, which the worker makes first: the answers by
-        ``graph.answers_as_json``, and the reasons as ``run.with_decline`` keeps them. Each refuses what the run would
+        ``graph.answers_as_json``, and the reasons as ``run.decline`` keeps them. Each refuses what the run would
         refuse without its question, such as a value JSON can't write.
 
         Args:
@@ -395,17 +395,19 @@ class RunState(BaseModel):
         """
         return self._stopped(run, run.to_json(), None, None)
 
-    def failed(self, cause: Problem, run: Run[Any] | None) -> Stopped:
-        """This state once a resume call raised, or conductor refused it, so it returned no run.
+    def failed(self, cause: Problem, run: Run[Any] | None, saved: str | None) -> Stopped:
+        """This state once a resume call raised, or conductor refused it.
 
-        The run as the row has it, its last checkpoint, is given what was queued meanwhile, as ``_stopped`` says.
+        The run is the last one the call has: its last checkpoint, which the row has, or the run as it ended, when the
+        host's context raised as it closed. It is given what was queued meanwhile, as ``_stopped`` says.
         When the row's run can't be loaded, there is no run to give the queue to, so each queued reply is refused
         with ``cause``, in ``refused`` by its waiting id. A cancel asked ends the run ``cancelled`` even so: the host's
         code may raise every time, and a run kept for another try would never end.
 
         Args:
             cause: Why the resume call failed.
-            run: The run as the row has it, or ``None`` when it couldn't be loaded.
+            run: The last run the call has, or ``None`` when the row's couldn't be loaded.
+            saved: ``run`` as JSON when the row doesn't have it yet; ``None`` when it does.
 
         Returns:
             What the row takes: ``run`` is ``None`` to keep the row's.
@@ -414,7 +416,7 @@ class RunState(BaseModel):
             refused = {**self.refused, **{reply.waiting_id: [cause] for reply in self.queued}}
             unloaded = self.model_copy(update={"queued": [], "refused": refused})
             return unloaded._stopped(None, None, cause, None)
-        return self._stopped(run, None, cause, None)
+        return self._stopped(run, saved, cause, None)
 
     def _stopped(
         self,
@@ -478,7 +480,7 @@ class RunState(BaseModel):
         if given is None:
             outcome, progress = _NOTHING_WAITING, _with_nothing_waiting(self.progress)
         else:
-            shown = given.with_cancel() if status == "cancelled" else given
+            shown = given.cancel() if status == "cancelled" else given
             outcome, progress = outcome_of(shown, status), shown.progress
             saved = given.to_json() if taken else saved
         state = self.model_copy(
@@ -530,9 +532,9 @@ def _given_to(
     for reply in replies:
         try:
             given = (
-                given.with_decline(reply.waiting_id, reason=reply.reason)
+                given.decline(reply.waiting_id, reason=reply.reason)
                 if isinstance(reply, QueuedDecline)
-                else given.with_answers(reply.waiting_id, reply.answer)
+                else given.answer(reply.waiting_id, reply.answer)
             )
         except InvalidCallError as error:
             refused[reply.waiting_id] = error.problems

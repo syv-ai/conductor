@@ -1,11 +1,12 @@
 """What a node hands to ``emit``: where it goes, when it counts, and how it is checked.
 
-One rule decides it: a value counts only while its call is open, in a stream whose registry names an
+A value is checked wherever a run makes the call, and handed on only where a stream listens, in a registry that names an
 ``event_type``. Each test streams a small graph, or calls a node outside a stream, and checks what came of the
 values its nodes emitted.
 """
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import warnings
@@ -103,7 +104,7 @@ def _reading(policy: Policy = Policy(), **registry: Any) -> tuple[NodeRegistry[A
 
 def test_a_calls_values_come_in_order_after_its_nodes_start_and_before_its_node_completes():
     registry, lines, read = _reading()
-    run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab c"})
+    run = Run(Graph.compile(make_graph(lines, read), registry), {"text": "ab c"})
 
     events, ended = _streamed(run)
 
@@ -134,7 +135,7 @@ def test_a_retried_call_sends_each_attempts_values_on_its_side_of_the_retry():
             raise TimeoutError
         return text
 
-    events, ended = _streamed(Graph.compile(make_graph(flaky), registry).with_inputs({"text": "a"}))
+    events, ended = _streamed(Run(Graph.compile(make_graph(flaky), registry), {"text": "a"}))
 
     assert ended.status == "complete"
     assert [_line(event) for event in events] == [
@@ -148,7 +149,7 @@ def test_a_retried_call_sends_each_attempts_values_on_its_side_of_the_retry():
 
 def test_calls_on_pool_threads_send_their_values_each_named_by_its_call():
     registry, lines, read = _reading(Policy(concurrency=4))
-    run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "a bb ccc dddd"})
+    run = Run(Graph.compile(make_graph(lines, read), registry), {"text": "a bb ccc dddd"})
 
     events, ended = _streamed(run)
 
@@ -164,9 +165,9 @@ def test_calls_on_pool_threads_send_their_values_each_named_by_its_call():
 
 def test_a_node_inside_a_subgraph_is_named_through_its_subgraph_node():
     registry, lines, read = _reading()
-    inner = subgraph("loud", title="Loud", description="For a test.")(make_graph(read))
+    inner = subgraph("loud", make_graph(read), title="Loud", description="For a test.")
     registry.add(inner)
-    run = Graph.compile(make_graph(lines, inner), registry).with_inputs({"text": "a b"})
+    run = Run(Graph.compile(make_graph(lines, inner), registry), {"text": "a b"})
 
     events, _ = _streamed(run)
 
@@ -197,9 +198,7 @@ def test_a_value_emitted_after_its_call_timed_out_is_dropped_and_nothing_follows
             late.set()
             assert emitted_late.wait(5), "the call never emitted its late value"
 
-    events, ended = _streamed(
-        Graph.compile(make_graph(stuck), registry).with_inputs({"text": "a"}), on
-    )
+    events, ended = _streamed(Run(Graph.compile(make_graph(stuck), registry), {"text": "a"}), on)
 
     assert ended.status == "failed" and ended.cause is not None and ended.cause.type == "timeout"
     assert [_line(event) for event in events] == [
@@ -229,9 +228,7 @@ def test_a_value_a_thread_the_node_started_emits_after_the_call_returned_is_drop
             later.set()
             assert emitted_later.wait(5), "the thread never emitted"
 
-    events, _ = _streamed(
-        Graph.compile(make_graph(starter), registry).with_inputs({"text": "a"}), on
-    )
+    events, _ = _streamed(Run(Graph.compile(make_graph(starter), registry), {"text": "a"}), on)
 
     assert [event.event.text for event in events if isinstance(event, NodeEmitted)] == ["now"]
 
@@ -247,7 +244,7 @@ def test_a_thread_that_copies_the_calls_context_emits_and_a_plain_one_is_dropped
         asyncio.run(asyncio.to_thread(emit, Note(text="to_thread")))
         return text
 
-    events, _ = _streamed(Graph.compile(make_graph(fans_out), registry).with_inputs({"text": "a"}))
+    events, _ = _streamed(Run(Graph.compile(make_graph(fans_out), registry), {"text": "a"}))
 
     assert [event.event.text for event in events if isinstance(event, NodeEmitted)] == [
         "copied",
@@ -265,7 +262,7 @@ def test_a_value_is_written_by_the_event_types_own_serializer():
         emit(1250)
         return text
 
-    events, _ = _streamed(Graph.compile(make_graph(pays), registry).with_inputs({"text": "a"}))
+    events, _ = _streamed(Run(Graph.compile(make_graph(pays), registry), {"text": "a"}))
     (sent,) = [event for event in events if isinstance(event, NodeEmitted)]
 
     assert sent.event == 1250
@@ -303,31 +300,62 @@ def test_an_event_type_conductor_cant_write_in_an_event_is_refused_where_the_reg
     assert refused.value.problems[0].type == "type_not_supported"
 
 
+@pytest.mark.parametrize("beside", ["def nodes alone", "an async node"])
+@pytest.mark.parametrize("how", ["stream", "awaited", "plainly"])
+def test_a_value_the_type_refuses_fails_the_call_however_the_run_is_started(how: str, beside: str):
+    registry = NodeRegistry(event_type=ReadEvent)
+
+    @registry.node("wrong")
+    def wrong(text: str) -> str:
+        with contextlib.suppress(InvalidCallError):
+            emit("a text")
+        return text
+
+    @registry.node("later")
+    def later(text: str) -> str:
+        return text
+
+    @registry.node("later-async")
+    async def later_async(text: str) -> str:
+        return text
+
+    last = later if beside == "def nodes alone" else later_async
+    ready = Run(Graph.compile(make_graph(wrong, last), registry), {"text": "a"})
+    if how == "stream":
+        ended = _streamed(ready)[1]
+    else:
+        ended = asyncio.run(ready.resume()) if how == "awaited" else ready.resume_sync()
+    assert ended.cause is not None
+    assert (ended.status, ended.cause.type) == ("failed", "invalid_event")
+
+
 def test_run_resume_and_a_direct_call_drop_what_a_node_emits():
     registry, lines, read = _reading()
 
-    resumed = Graph.compile(make_graph(lines, read), registry).run({"text": "ab"})
+    resumed = Graph.compile(make_graph(lines, read), registry).run_sync({"text": "ab"})
 
     assert resumed.status == "complete"
     assert read("abc") == "abc"
 
 
 @pytest.mark.parametrize("policy", [Policy(), Policy(concurrency=4)])
-def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_stream_logs_it_once(
+def test_a_registry_with_no_event_type_drops_what_a_node_emits_and_a_run_logs_it_once(
     policy: Policy, caplog: LogCaptureFixture
 ):
-    """Each stream logs one line, however many calls emit. ``run.resume()`` has no stream, so it logs none."""
+    """Each time a run goes on it logs one line, however many calls emit, and whether or not a stream listens."""
     caplog.set_level(logging.INFO, "conductor")
     registry, lines, read = _reading(policy, event_type=None)
-    run = Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "ab cd ef"})
-    assert run.resume().status == "complete" and caplog.records == []
+    run = Run(Graph.compile(make_graph(lines, read), registry), {"text": "ab cd ef"})
+    assert run.resume_sync().status == "complete"
 
-    for streams in (1, 2):
+    for before in (1, 2):
         events, ended = _streamed(run)
 
         assert ended.status == "complete"
         assert [event for event in events if isinstance(event, NodeEmitted)] == []
-        assert [(r.name, r.levelname) for r in caplog.records] == [("conductor", "INFO")] * streams
+        assert [(r.name, r.levelname) for r in caplog.records] == [("conductor", "INFO")] * (
+            before + 1
+        )
     assert "PageRead" in caplog.text and "event_type" in caplog.text
 
 
@@ -338,13 +366,11 @@ def test_a_graph_a_node_runs_inside_its_call_keeps_its_nodes_values_out_of_the_o
     @registry.node("outer", title="Outer", description="For a test.")
     def outer(text: str) -> str:
         emit(Note(text="outer"))
-        done = inner.run({"text": text})
+        done = inner.run_sync({"text": text})
         emit(Note(text="outer again"))
         return str(done.outputs["result"])
 
-    events, ended = _streamed(
-        Graph.compile(make_graph(outer), registry).with_inputs({"text": "ab"})
-    )
+    events, ended = _streamed(Run(Graph.compile(make_graph(outer), registry), {"text": "ab"}))
 
     assert ended.status == "complete"
     assert [event.event for event in events if isinstance(event, NodeEmitted)] == [
@@ -370,7 +396,7 @@ def test_a_value_the_event_type_refuses_fails_the_call_with_invalid_event_and_is
         emit({"type": "page_read", "page": "1"})
         return text
 
-    events, ended = _streamed(Graph.compile(make_graph(wrong), registry).with_inputs({"text": "a"}))
+    events, ended = _streamed(Run(Graph.compile(make_graph(wrong), registry), {"text": "a"}))
 
     assert calls == ["a"]
     assert ended.status == "failed" and ended.cause is not None
@@ -389,7 +415,7 @@ def test_a_node_that_catches_the_refusal_still_fails_with_invalid_event():
             pass
         return text
 
-    _, ended = _streamed(Graph.compile(make_graph(hides), registry).with_inputs({"text": "a"}))
+    _, ended = _streamed(Run(Graph.compile(make_graph(hides), registry), {"text": "a"}))
 
     assert ended.cause is not None and ended.cause.type == "invalid_event"
 
@@ -420,9 +446,7 @@ def test_a_subregistry_names_the_same_event_type_or_none():
 
 def test_an_emitted_value_reads_back_as_json_through_event_and_typed_through_event_of():
     registry, lines, read = _reading()
-    events, _ = _streamed(
-        Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "a"})
-    )
+    events, _ = _streamed(Run(Graph.compile(make_graph(lines, read), registry), {"text": "a"}))
     (sent,) = [event for event in events if isinstance(event, NodeEmitted)]
     body = sent.model_dump_json()
 
@@ -437,9 +461,7 @@ def test_an_emitted_value_reads_back_as_json_through_event_and_typed_through_eve
 
 def test_a_streamed_value_writes_through_event_and_event_of_as_it_writes_itself_with_no_warning():
     registry, lines, read = _reading()
-    events, _ = _streamed(
-        Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "a"})
-    )
+    events, _ = _streamed(Run(Graph.compile(make_graph(lines, read), registry), {"text": "a"}))
     (sent,) = [event for event in events if isinstance(event, NodeEmitted)]
 
     with warnings.catch_warnings():
@@ -455,9 +477,7 @@ def test_a_streamed_value_writes_through_event_and_event_of_as_it_writes_itself_
 
 def test_every_event_reads_back_through_event_of_a_host_type_as_through_event():
     registry, lines, read = _reading()
-    events, _ = _streamed(
-        Graph.compile(make_graph(lines, read), registry).with_inputs({"text": "a"})
-    )
+    events, _ = _streamed(Run(Graph.compile(make_graph(lines, read), registry), {"text": "a"}))
 
     for event in events:
         body = event.model_dump_json()

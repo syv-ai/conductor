@@ -485,7 +485,7 @@ async def test_a_reply_a_cancel_rules_out_is_refused_from_the_row_whatever_the_h
     None
 ):
     """The row says that nothing waits, so a graph that no longer compiles and a ``nodes_for`` that raises don't
-    change the answer: ``not_waiting``, at the call the id names, once the cancel is written."""
+    change the answer: ``not_waiting``, once the cancel is written."""
     registry, graph, gate, inputs, waiting_id = asking()
     gate.set()
     store = MemoryStore()
@@ -503,15 +503,15 @@ async def test_a_reply_a_cancel_rules_out_is_refused_from_the_row_whatever_the_h
 
     for nodes_for in (lambda metadata: NodeRegistry(), raising):
         writes = Worker(store, nodes_for=nodes_for).writes
-        for refuse in (
-            partial(writes.decline, pending, waiting_id),
-            partial(writes.decline, cancelled, waiting_id, reason="No"),
-            partial(writes.answer, cancelled, {waiting_id: True}),
+        for refuse, loc in (
+            (partial(writes.decline, pending, waiting_id), ("waiting_id",)),
+            (partial(writes.decline, cancelled, waiting_id, reason="No"), ("waiting_id",)),
+            (partial(writes.answer, cancelled, {waiting_id: True}), ("answers", waiting_id)),
         ):
             with pytest.raises(InvalidCallError) as refused:
                 refuse()
             assert [(p.type, p.loc, p.ctx["status"]) for p in refused.value.problems] == [
-                ("not_waiting", ("confirm",), "cancelled")
+                ("not_waiting", loc, "cancelled")
             ]
 
 
@@ -556,6 +556,7 @@ async def test_each_call_gives_the_run_as_another_worker_left_it_when_that_one_t
     gating = Worker(store, nodes_for=lambda metadata: registry, hold_runs=True)
 
     async with worker.serving(), gating.serving():
+        await store.swept.wait()  # so no sweep takes the run before its create does
         created = await worker.create(graph, inputs, ANNA, allows=EVERY_RUN)
         answered = await worker.answer(created.id, {waiting_id: True}, allows=EVERY_RUN)
         again = await worker.again(created.id, {"text": "z"}, ANNA, allows=EVERY_RUN)

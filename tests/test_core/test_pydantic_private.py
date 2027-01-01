@@ -16,17 +16,36 @@ from annotated_types import Ge, MaxLen
 
 # a test that reaches inside: it calls the helpers it guards, so a change in pydantic fails here first
 from conductor._internal.base import (  # noqa: TID251, PLC2701
+    checks_named_by,
     checks_only_a_limit,
+    class_without_a_schema,
+    field_checks,
+    fields_of_model,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
+    refused_by_pydantic,
+    schema_as_read,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
 )
-from pydantic import AfterValidator, AllowInfNan, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    AllowInfNan,
+    BaseModel,
+    FailFast,
+    Field,
+    PlainSerializer,
+    Strict,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+)
+from pydantic.errors import PydanticSchemaGenerationError
 from pydantic.json_schema import GenerateJsonSchema
 from pydantic_core import core_schema
+from pydantic_core.core_schema import TupleSchema
 
 
 def test_a_model_whose_init_is_validated_field_by_field_is_checked_from_data_without_it() -> None:
@@ -131,6 +150,18 @@ def test_the_schema_a_class_writes_of_itself_can_be_changed_before_pydantic_read
     assert GenerateJsonSchema().generate(changed) == {"type": "object", "title": "Drawn"}
 
 
+def test_one_part_of_a_written_type_can_be_described_as_it_is_read() -> None:
+    """``schema_as_read`` leaves the generator in its own mode, so what comes after is described as it is written."""
+    as_text = TypeAdapter(Annotated[int, PlainSerializer(str, return_type=str)]).core_schema
+
+    class Described(GenerateJsonSchema):
+        def tuple_schema(self, schema: TupleSchema) -> dict[str, Any]:
+            return {"read": schema_as_read(self, as_text), "written": self.generate_inner(as_text)}
+
+    written = Described().generate(core_schema.tuple_schema([]), mode="serialization")
+    assert written == {"read": {"type": "integer"}, "written": {"type": "string"}}
+
+
 def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:
     """``pydantic_error_keys`` says which ``{key}`` a host's words for an error may have, so an error must have them."""
     with pytest.raises(ValidationError) as raised:
@@ -140,3 +171,93 @@ def test_each_of_pydantics_errors_has_the_keys_its_ctx_is_listed_with() -> None:
 
     for error in raised.value.errors():
         assert tuple(error.get("ctx", {})) == pydantic_error_keys()[error["type"]]
+
+
+def test_a_fields_checks_are_given_as_a_person_would_write_them_beside_it() -> None:
+    """A ``Field`` keeps a pattern and its other rarer checks in one object of a private class."""
+    field = Field(ge=1, pattern="^a", max_digits=3, strict=True)
+    alone = Field(max_digits=3).metadata
+
+    assert {*map(repr, field_checks(field))} == {
+        *map(repr, [Ge(1), Strict(), StringConstraints(pattern="^a"), *alone])
+    }
+
+
+def test_the_checks_a_piece_of_pydantics_metadata_sets_are_given_by_name() -> None:
+    """Pydantic's markers share a private class that keeps what they set in their ``__dict__``."""
+    assert checks_named_by(Strict()) == {"strict": True}
+    assert checks_named_by(AllowInfNan(False)) == {"allow_inf_nan": False}
+    assert checks_named_by(Field(max_digits=3).metadata[0]) == {"max_digits": 3}
+    assert checks_named_by(StringConstraints(to_lower=True)) == {"to_lower": True}
+    assert checks_named_by(AfterValidator(abs)) == {}
+
+
+def test_a_refusal_of_pydantics_own_is_told_from_an_error_a_hosts_class_raises() -> None:
+    """Pydantic's is a bare ``TypeError`` or ``RuntimeError``, or a ``PydanticUserError`` with a link in its text."""
+
+    class Broken:
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+            raise TypeError("a mistake of the host's")
+
+    def reason(hint: Any) -> str | None:
+        with pytest.raises((TypeError, RuntimeError)) as raised:
+            TypeAdapter(hint)
+        return refused_by_pydantic(raised.value)
+
+    class Cat(BaseModel):
+        name: str
+
+    assert reason(Annotated[int, FailFast()]) == (
+        "Unable to apply constraint 'fail_fast' to schema of type 'int'"
+    )
+    assert "'str'" in (reason(Annotated[str, Field(discriminator="kind")]) or "")
+    assert reason(Annotated[Cat | int, Field(discriminator="kind")]) == (
+        "Model 'Cat' needs a discriminator field for key 'kind'"
+    )
+    assert reason(Broken) is None
+
+
+def test_the_class_pydantic_has_no_schema_for_is_found_wherever_it_is() -> None:
+    class Plain[T]: ...
+
+    def found(hint: Any) -> type | None:
+        with pytest.raises(PydanticSchemaGenerationError) as raised:
+            TypeAdapter(hint)
+        return class_without_a_schema(raised.value)
+
+    assert found(Plain) is found(dict[str, list[Plain]]) is found(Plain[int]) is Plain
+    assert found(5) is None
+
+
+class _Order(BaseModel):
+    line: Annotated["_Line", "kept"]
+    count: int = 1
+
+
+class _Lot[T](BaseModel):
+    held: T
+    line: "_Line | None" = None
+
+
+class _Line(BaseModel):
+    text: str
+
+
+def test_the_fields_of_a_model_are_read_and_the_class_is_left_as_it_is() -> None:
+    """A field written as text is read, and the model stays incomplete, as it is until pydantic completes it itself."""
+
+    class Lost(BaseModel):
+        of: "Nowhere"  # type: ignore[name-defined]  # noqa: F821
+
+    fields = fields_of_model(_Order)
+    assert (fields["line"].annotation, fields["line"].metadata) == (_Line, ["kept"])
+    assert (fields["count"].annotation, fields["count"].default) == (int, 1)
+    assert not _Order.__pydantic_complete__
+    assert {name: each.annotation for name, each in fields_of_model(_Lot[int]).items()} == {
+        "held": int,
+        "line": _Line | None,
+    }
+    with pytest.raises(NameError, match="Nowhere"):
+        fields_of_model(Lost)
+    assert fields_of_model(_Line) is _Line.model_fields

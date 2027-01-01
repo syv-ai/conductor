@@ -94,7 +94,7 @@ _GRAPH = Graph.compile(make_graph(_echo), _ECHO)
 
 def _echoing(text: str) -> Run[Any]:
     """A new run of ``_GRAPH`` on ``text``, which its saved form keeps, so a large text makes a large ``run``."""
-    return _GRAPH.with_inputs({"text": text})
+    return Run(_GRAPH, {"text": text})
 
 
 #: A ``run_start`` event, as a run's stream writes it.
@@ -106,7 +106,7 @@ _RUN_END = RunEnd(at=datetime.now(UTC), status="complete").model_dump_json()
 
 def _node_complete(node: str) -> str:
     """The ``node_complete`` event of ``node``'s one call, as a run's stream writes it."""
-    count = CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=1)
+    count = CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=1)
     return NodeComplete(
         at=datetime.now(UTC), loc=(node,), count=count, seconds=0.25
     ).model_dump_json()
@@ -311,7 +311,7 @@ async def _updates_are_compared_and_set(store: RunStore, metadata: _Metadata) ->
     # each as get gives it, so a column create didn't keep is the check of create's to report
     read = [await guarded("get", store.get(each.id)) for each in created]
     run, beside = [found or each for found, each in zip(read, created, strict=True)]
-    checkpoint, ended = _echoing("ö").resume(), _echoing("ü" * 200_000)
+    checkpoint, ended = _echoing("ö").resume_sync(), _echoing("ü" * 200_000)
     # each write as a function of the rev it is made at
     writes: tuple[Callable[[int], RunWrite], ...] = (
         # a checkpoint where nothing new waits: the row keeps its outcome
@@ -607,7 +607,7 @@ async def resume_here(worker: Worker[Any, Any], run_id: str) -> RunView:
         The run as a reader sees it once it stops running.
 
     Raises:
-        InvalidCallError: No run has the id (``no_such_run``).
+        InvalidCallError: No run has the id (``unknown_run``).
         RuntimeError: The run is held, stored under ``hold_runs`` and not admitted. Or it is still running: a
             worker whose lease holds has it, or it was handed back since the worker left ``serving()``.
         StoreFailedError: A method of the store raised.

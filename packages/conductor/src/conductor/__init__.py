@@ -1,6 +1,6 @@
 """Conductor runs graphs of typed Python functions.
 
-A node is a plain Python function under ``@node``. Its type hints say what it takes and what it returns. A graph is
+A node is a Python function under ``@node``. Its type hints say what it takes and what it returns. A graph is
 data: a ``GraphRecord`` lists the nodes it uses and which outputs feed which inputs. A run is data too, so it can be
 saved as JSON and picked up again later.
 
@@ -22,7 +22,14 @@ Everything in ``conductor._internal`` is private and may change.
 from typing import TYPE_CHECKING
 
 from conductor._internal.ask import Ask
-from conductor._internal.base import JSON_CONFIG, SKIPPED, Name, Source
+from conductor._internal.base import (
+    JSON_CONFIG,
+    SKIPPED,
+    GraphInputEntry,
+    Name,
+    Source,
+    SubgraphSource,
+)
 from conductor._internal.context import Context
 from conductor._internal.graph import (
     Graph,
@@ -34,7 +41,6 @@ from conductor._internal.graph import (
 )
 from conductor._internal.make_graph import make_graph
 from conductor._internal.node import (
-    Deprecation,
     FunctionDefinition,
     NodeDefinition,
     NodeDescription,
@@ -56,10 +62,11 @@ from conductor._internal.problem import (
     Problem,
     ProblemCatalogue,
     ProblemKind,
+    RunError,
 )
 from conductor._internal.record import (
+    ColumnRecord,
     ConstantEntry,
-    GraphInputEntry,
     GraphInputRecord,
     GraphOutputRecord,
     GraphRecord,
@@ -75,8 +82,7 @@ from conductor._internal.run import (
     RUN_GOING_ON,
     Asked,
     CallCount,
-    NoneInputCall,
-    Question,
+    LeftOut,
     Run,
     RunProgress,
     RunStatus,
@@ -85,7 +91,7 @@ from conductor._internal.run import (
 )
 from conductor._internal.series import Series
 from conductor._internal.table import Table
-from conductor._internal.types import Choice, Column, Param, host_type, type_fields
+from conductor._internal.types import Choice, ChoiceTitles, Column, Param, host_type, type_fields
 
 # The reference (``python -m conductor.about``) lists the names in this order, so they are grouped by subject.
 __all__ = [
@@ -97,7 +103,6 @@ __all__ = [
     "SubgraphDefinition",
     "Upgrade",
     "Policy",
-    "Deprecation",
     "Param",
     "Context",
     "Series",
@@ -116,9 +121,11 @@ __all__ = [
     "NodeRegistry",
     "NodeTitles",
     "PortTitles",
+    "ChoiceTitles",
     # A graph
     "GraphRecord",
     "GraphInputRecord",
+    "ColumnRecord",
     "GraphOutputRecord",
     "NodeRecord",
     "InputEntry",
@@ -134,9 +141,8 @@ __all__ = [
     # A run
     "Run",
     "Waiting",
-    "Question",
     "Asked",
-    "NoneInputCall",
+    "LeftOut",
     "RunProgress",
     "CallCount",
     "RunStatus",
@@ -153,9 +159,11 @@ __all__ = [
     "GraphNodeDescription",
     "NodeInputDescription",
     "InputSource",
+    "SubgraphSource",
     # Errors
     "NodeDeclarationError",
     "InvalidCallError",
+    "RunError",
     "Problem",
     "PROBLEMS",
     "DECLARATION_PROBLEMS",

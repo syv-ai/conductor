@@ -26,7 +26,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from conductor import Context, Graph, Run, make_graph
+from conductor import Graph, Run, make_graph
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 
@@ -320,7 +320,7 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
                     "finished": 1,
                     "waiting": 0,
                     "skipped": 0,
-                    "none_input": 0,
+                    "left_out": 0,
                     "known": 1,
                     "total": 1,
                 },
@@ -618,14 +618,14 @@ def test_a_node_the_run_context_does_not_fit_is_shown_at_compile_and_its_run_is_
         async with _workers(served, count=1) as (a,):
             compiled = (await a.client.post("/compile", json=_graph({"needs_missing": {}}))).json()
             assert [(p["type"], p["loc"]) for p in compiled["problems"]] == [
-                ("context_does_not_fit", ["needs_missing", "value"])
+                ("context_does_not_fit", ["nodes", "needs_missing"])
             ]
             created = await a.client.post(
                 "/runs", json={"graph": _graph({"needs_missing": {}}), "inputs": {}}
             )
             assert created.status_code == 422
             assert [(p["type"], p["loc"]) for p in created.json()["detail"]] == [
-                ("context_does_not_fit", ["needs_missing", "value"])
+                ("context_does_not_fit", ["body", "graph", "nodes", "needs_missing"])
             ]
 
     _run(scenario)
@@ -680,10 +680,9 @@ def test_a_graph_that_cannot_run_is_a_422_before_anything_is_saved_and_compile_s
                 "unknown_node"
             ]
             described = (await a.client.post("/compile", json=broken)).json()
-            assert [p["type"] for p in described["nodes"]["x"]["problems"]] == ["unknown_node"]
-            assert "greet" in {
-                node["id"] for node in (await a.client.get("/nodes")).json()["nodes"]
-            }
+            assert [p["type"] for p in described["problems"]] == ["unknown_node"]
+            assert not described["nodes"]["x"]["found"]
+            assert "greet" in (await a.client.get("/nodes")).json()["nodes"]
 
     _run(scenario)
 
@@ -729,12 +728,13 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
 ) -> None:
     (served.directory / "served_app.py").write_text(
         _app_source() + f"\nsaved_graphs['approve'] = GraphRecord.model_validate({_APPROVE!r})\n"
+        "saved_graphs['broken'] = GraphRecord.model_validate({'nodes': {'s': {'node': 'gone'}}})\n"
     )
 
     async def scenario() -> None:
         async with _workers(served) as (a, b):
             served.open_the_gate()
-            started = await a.client.post("/saved/approve/runs", json={"n": 1})
+            started = await a.client.post("/saved/approve/runs", json={"inputs": {"n": 1}})
             assert started.status_code == 202, started.text
             run_id = started.json()["id"]
 
@@ -748,9 +748,19 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
             assert answered.json()["status"] == "running"
             assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": [True]}
             assert served.calls == ["after"]
-            assert (await a.client.post("/saved/nope/runs", json={})).status_code == 404
-            refused = await a.client.post("/saved/approve/runs", json={})
-            assert [problem["type"] for problem in refused.json()["detail"]] == ["missing_input"]
+            assert (await a.client.post("/saved/nope/runs", json={"inputs": {}})).status_code == 404
+            refused = [
+                await a.client.post(f"/saved/{name}/runs", json={"inputs": {}})
+                for name in ("approve", "broken")
+            ]
+            assert [
+                (problem["type"], problem["loc"])
+                for answer in refused
+                for problem in answer.json()["detail"]
+            ] == [
+                ("missing_input", ["body", "inputs", "n"]),
+                ("unknown_node", ["path", "graph", "nodes", "s"]),
+            ]
 
     _run(scenario)
 
@@ -811,30 +821,44 @@ def test_the_pages_guard_lets_a_member_read_a_run_and_steers_only_one_who_may(
         assert client.get("/runs/gone").status_code == 404
         assert [
             client.post("/runs/gone/cancel").status_code,
-            client.post("/saved/approve/runs", json={"invoice": "A-17"}).status_code,
+            client.post("/saved/approve/runs", json={"inputs": {"invoice": "A-17"}}).status_code,
         ] == changes
 
 
-def test_the_pages_lifespan_gives_a_node_the_apps_event_loop(
+def test_the_pages_client_for_a_run_is_open_while_its_node_uses_it_and_closed_after(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     page = _page(tmp_path, monkeypatch)
+    users: list[str] = []
+    clients: list[httpx.AsyncClient] = []
 
-    def shout(ctx: Any, text: str) -> str:
-        async def client() -> str:
-            assert asyncio.get_running_loop() is ctx.loop
-            return text.upper()
+    def answered(request: httpx.Request) -> httpx.Response:
+        users.append(request.headers["X-User"])
+        return httpx.Response(200, text="a page")
 
-        return asyncio.run_coroutine_threadsafe(client(), ctx.loop).result(10)
+    class Offline(httpx.AsyncClient):
+        """A client that reaches no network."""
 
-    shout.__annotations__["ctx"] = Context[page.Services]
-    node = page.async_nodes.node("shout", title="Shout", description="For a test.")(shout)
-    body = {"graph": make_graph(node).model_dump(mode="json"), "inputs": {"text": "hi"}}
-    with TestClient(page.async_app) as client:
+        def __init__(self, **settings: Any) -> None:
+            super().__init__(transport=httpx.MockTransport(answered), **settings)
+            clients.append(self)
+
+    monkeypatch.setattr(page.httpx, "AsyncClient", Offline)
+    app = page.FastAPI()
+    app.include_router(
+        page.run_router(page.fetching_worker, metadata=page.run_metadata, run_filter=page.own_runs)
+    )
+    body = {
+        "graph": make_graph(page.fetch).model_dump(mode="json"),
+        "inputs": {"url": "http://example.com"},
+    }
+    with TestClient(app) as client:
         run_id = client.post("/runs", json=body).json()["id"]
         for _ in range(500):
             view = client.get(f"/runs/{run_id}").json()
             if view["status"] != "running":
                 break
             time.sleep(0.02)
-    assert view["outputs"] == {"result": "HI"}, view
+    assert view["outputs"] == {"result": "a page"}, view
+    assert users == ["anna"]
+    assert [used.is_closed for used in clients] == [True]

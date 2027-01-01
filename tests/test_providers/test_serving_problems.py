@@ -13,21 +13,21 @@ from conductor_providers import SERVING_PROBLEMS
 from tests.test_core.sentences import wrong_fills
 
 PAGE = Path(__file__).parents[2] / "docs" / "serving-runs.md"
-#: Each kind of the catalogue, by its code.
-KINDS = {kind.code: kind for kind in SERVING_PROBLEMS}
+#: Each kind of the catalogue, by its type.
+KINDS = {kind.type: kind for kind in SERVING_PROBLEMS}
 
 
 def test_every_serving_kinds_sentence_fills_from_its_ctx_keys_and_leaves_no_brace() -> None:
     for kind in SERVING_PROBLEMS:
         filled = kind.sentence.format(**{key: "x" for key in kind.ctx_type.__annotations__})
 
-        assert "{" not in filled and "}" not in filled, kind.code
+        assert "{" not in filled and "}" not in filled, kind.type
 
 
 def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
     made: list[Problem] = [
-        KINDS["no_such_run"](),
-        KINDS["no_such_run"]("previous"),
+        KINDS["unknown_run"](),
+        KINDS["unknown_run"]("previous"),
         KINDS["new_item_limit_not_taken"](status="running"),
         KINDS["raised_outside_a_node"](error="ValueError"),
     ]
@@ -39,7 +39,7 @@ def test_a_serving_kinds_sentence_filled_from_its_ctx_is_its_message() -> None:
 def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:
     """The page has one marker, which the docs build fills in from ``SERVING_PROBLEMS``.
 
-    Each kind of problem gets a heading named after its code.
+    Each kind of problem gets a heading named after its type.
     """
     page = PAGE.read_text()
     filled = fill_placeholders(page)
@@ -47,4 +47,4 @@ def test_the_page_on_serving_runs_writes_in_every_serving_kind() -> None:
     assert re.findall(r"<!-- problems: ([\w.]+) -->", page) == [
         "conductor_providers.SERVING_PROBLEMS"
     ]
-    assert [kind.code for kind in SERVING_PROBLEMS if f"### `{kind.code}`" not in filled] == []
+    assert [kind.type for kind in SERVING_PROBLEMS if f"### `{kind.type}`" not in filled] == []

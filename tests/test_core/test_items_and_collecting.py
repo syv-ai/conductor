@@ -20,7 +20,7 @@ import datetime
 import json
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
@@ -37,13 +37,14 @@ from conductor import (
     GraphInputRecord,
     GraphRecord,
     InvalidCallError,
+    LeftOut,
     NodeRecord,
-    NoneInputCall,
     Param,
     Policy,
     Run,
     Series,
     Source,
+    SubgraphSource,
     Table,
     host_type,
     make_graph,
@@ -260,7 +261,7 @@ def ran(
     """
     compiled = graph(*nodes, edges=edges, registry=registry, **(ports or {}))
     assert compiled.problems == [], compiled.problems
-    run = compiled.run(given)
+    run = compiled.run_sync(given)
     assert run.status == "complete", run.cause
     return run
 
@@ -294,7 +295,7 @@ def test_a_node_with_no_outputs_that_returns_skipped_is_complete_not_skipped():
         return SKIPPED
 
     said = streamed(
-        graph({"id": "l", "node": "log"}, registry=registry_of(log)).with_inputs({"text": "x"})
+        Run(graph({"id": "l", "node": "log"}, registry=registry_of(log)), {"text": "x"})
     )
     assert [
         (e.type, e.count.finished, e.count.skipped) for e in said if e.type == "node_complete"
@@ -333,7 +334,9 @@ def test_an_optional_table_input_gets_none_from_the_caller_from_a_return_and_fro
         {"id": "c", "node": "count-rows"}, registry=registry_of(count_rows), inputs={"t": "c.t"}
     )
     alone = graph({"id": "c", "node": "count-rows"}, registry=registry_of(count_rows))
-    assert from_the_caller.run({"t": None}).outputs == alone.run().outputs == {"result": -1}
+    assert (
+        from_the_caller.run_sync({"t": None}).outputs == alone.run_sync().outputs == {"result": -1}
+    )
 
     from_a_node = graph(
         {"id": "m", "node": "maybe-table"},
@@ -341,10 +344,10 @@ def test_an_optional_table_input_gets_none_from_the_caller_from_a_return_and_fro
         edges=(("m.result", "c.t"),),
         registry=registry_of(maybe_table, count_rows),
     )
-    assert from_a_node.run({"x": -1}).outputs == {"result": -1} and from_a_node.run(
+    assert from_a_node.run_sync({"x": -1}).outputs == {"result": -1} and from_a_node.run_sync(
         {"x": 3}
     ).outputs == {"result": 1}
-    assert Run.from_json(from_a_node.run({"x": -1}).to_json(), from_a_node).results["m"] == {
+    assert Run.from_json(from_a_node.run_sync({"x": -1}).to_json(), from_a_node).results["m"] == {
         "result": None
     }
 
@@ -355,7 +358,7 @@ def test_an_optional_table_input_gets_none_from_the_caller_from_a_return_and_fro
         edges=(("b.result", "m.x"), ("m.result", "c.t")),
         registry=registry_of(always_none, maybe_table, count_rows),
     )
-    assert never.run({"y": 1}).outputs == {"result": -1}
+    assert never.run_sync({"y": 1}).outputs == {"result": -1}
 
 
 def test_an_optional_series_input_gets_none_from_a_return_and_from_a_none_input_call():
@@ -377,7 +380,7 @@ def test_an_optional_series_input_gets_none_from_a_return_and_from_a_none_input_
         edges=(("m.result", "c.xs"),),
         registry=registry_of(maybe_items, count_items),
     )
-    assert from_a_node.run({"x": -1}).outputs == {"result": -1} and from_a_node.run(
+    assert from_a_node.run_sync({"x": -1}).outputs == {"result": -1} and from_a_node.run_sync(
         {"x": 3}
     ).outputs == {"result": 1}
 
@@ -388,7 +391,7 @@ def test_an_optional_series_input_gets_none_from_a_return_and_from_a_none_input_
         edges=(("b.result", "m.x"), ("m.result", "c.xs")),
         registry=registry_of(always_none, maybe_items, count_items),
     )
-    assert never.run({"y": 1}).outputs == {"result": -1}
+    assert never.run_sync({"y": 1}).outputs == {"result": -1}
 
 
 @pytest.mark.parametrize(
@@ -438,7 +441,7 @@ def test_a_default_is_for_an_unwired_input_never_in_place_of_a_none_from_an_edge
         text=CSV,
     )
     assert run.results["d"]["result"] == ["ida@x", None, "nina@x"]
-    assert run.none_input_calls == [NoneInputCall(loc=("d", 1), input="email")]
+    assert run.left_out == [LeftOut(loc=("d", 1), input="email")]
 
 
 def test_a_none_input_call_is_complete_and_never_skipped():
@@ -453,12 +456,12 @@ def test_a_none_input_call_is_complete_and_never_skipped():
         registry=registry_of(nothing, send),
     )
 
-    said = streamed(compiled.with_inputs())
+    said = streamed(Run(compiled))
     assert not [e for e in said if e.type == "node_complete" and e.count.skipped]
     (complete,) = [e for e in said if e.type == "node_complete" and e.loc[0] == "s"]
-    assert (complete.count.finished, complete.count.none_input) == (1, 1)
-    assert said[-1].status == "complete" and said[-1].run.none_input_calls == [
-        NoneInputCall(loc=("s",), input="email")
+    assert (complete.count.finished, complete.count.left_out) == (1, 1)
+    assert said[-1].status == "complete" and said[-1].run.left_out == [
+        LeftOut(loc=("s",), input="email")
     ]
 
 
@@ -490,30 +493,30 @@ def test_a_node_not_called_because_an_input_got_none_is_one_info_line_for_all_it
     listened: bool, caplog
 ):
     """``run.status`` is ``complete`` all the same, so a host that wants to hear of the calls reads the log at INFO."""
-    prepared = none_into_upper().with_inputs({"text": "a,,b,"})
+    prepared = Run(none_into_upper(), {"text": "a,,b,"})
     with caplog.at_level(logging.INFO, logger="conductor"):
-        run = streamed(prepared)[-1].run if listened else prepared.resume()
-    assert run.status == "complete" and len(run.none_input_calls) == 2
+        run = streamed(prepared)[-1].run if listened else prepared.resume_sync()
+    assert run.status == "complete" and len(run.left_out) == 2
     (record,) = caplog.records
     assert record.levelname == "INFO" and record.getMessage() == (
         "shout wasn't called for 2 items: its input 'text' got None, and its type doesn't take None."
-        " See run.none_input_calls."
+        " See run.left_out."
     )
 
 
 def test_nothing_is_logged_when_no_input_got_none(caplog):
     with caplog.at_level(logging.INFO, logger="conductor"):
-        run = none_into_upper().run({"text": "a,b"})
+        run = none_into_upper().run_sync({"text": "a,b"})
     assert run.status == "complete" and caplog.records == []
 
 
 def test_a_call_not_made_because_of_none_is_logged_by_the_resume_that_decided_it_not_again(caplog):
     with caplog.at_level(logging.INFO, logger="conductor"):
-        waiting = none_into_upper({"id": "m", "node": "mark"}).run({"text": "a,"})
+        waiting = none_into_upper({"id": "m", "node": "mark"}).run_sync({"text": "a,"})
     assert waiting.status == "waiting" and len(caplog.records) == 1
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="conductor"):
-        done = waiting.with_answers(waiting.waiting[0], "!").resume()
+        done = waiting.answer(waiting.waiting[0], "!").resume_sync()
     assert done.status == "complete" and caplog.records == []
 
 
@@ -546,7 +549,7 @@ def test_a_skipped_input_wins_over_a_none_input_whichever_parameter_comes_first(
         nothing="z",
     )
     assert run.results["u"]["result"] == "OK"
-    assert run.none_input_calls == []
+    assert run.left_out == []
 
 
 @pytest.mark.parametrize("collecting_first", [False, True])
@@ -606,11 +609,9 @@ def test_an_input_read_from_one_edge_and_a_collecting_input_keep_the_order_a_ski
     states = json.loads(run.to_json())["outcomes"]["m"][
         "states"
     ]  # a call not made because of a None is saved with no state
-    none_input_calls = [n for n in run.none_input_calls if n.loc == ("m",)]
-    assert (states, none_input_calls) == (
-        (["skipped"], [])
-        if outcome == "skipped"
-        else ([None], [NoneInputCall(loc=("m",), input=first)])
+    left_out = [n for n in run.left_out if n.loc == ("m",)]
+    assert (states, left_out) == (
+        (["skipped"], []) if outcome == "skipped" else ([None], [LeftOut(loc=("m",), input=first)])
     )
 
 
@@ -643,12 +644,12 @@ def test_a_skipped_input_skips_the_node_at_once_while_its_other_input_waits_for_
         registry=registry_of(decide, asking, pair, upper),
         inputs={"decided": "d.text", "asked": "q.text"},
     )
-    run = compiled.run({"decided": "ok", "asked": "z"})
+    run = compiled.run_sync({"decided": "ok", "asked": "z"})
     assert run.status == "waiting" and run.results["u"]["result"] == "OK"
     assert json.loads(run.to_json())["outcomes"]["p"]["states"] == [
         "skipped"
     ]  # skipped in this resume() call, before anyone answers
-    done = run.with_answers(run.waiting[0], "yes").resume()
+    done = run.answer(run.waiting[0], "yes").resume_sync()
     assert (
         done.status == "complete"
         and done.results["p"]["result"] is None
@@ -671,7 +672,7 @@ def test_both_branches_of_a_none_input_call_are_skipped():
     )
     assert run.results["b"] == {"yes": ["ida@x", None, "nina@x"], "no": [None, None, None]}
     assert run.results["u"]["result"] == ["IDA@X", None, "NINA@X"]
-    assert [(n.loc[0], n.loc[1:]) for n in run.none_input_calls] == [
+    assert [(n.loc[0], n.loc[1:]) for n in run.left_out] == [
         ("b", (1,))
     ]  # b was not called there, so no branch was taken and u is skipped
 
@@ -703,12 +704,12 @@ def test_a_branching_node_with_a_none_input_for_an_item_skips_both_branches_even
         "n"
     ]["result"] == [None, None, None]
     assert run.results["j"]["result"] == "sent to ida@x+sent to nina@x"
-    assert run.none_input_calls == [NoneInputCall(loc=("d", 1), input="text")]
-    again = through_json(run).again()
-    assert (again.results["y"], again.results["n"], again.none_input_calls) == (
+    assert run.left_out == [LeftOut(loc=("d", 1), input="text")]
+    again = through_json(run).again_sync()
+    assert (again.results["y"], again.results["n"], again.left_out) == (
         run.results["y"],
         run.results["n"],
-        run.none_input_calls,
+        run.left_out,
     )
 
 
@@ -718,19 +719,21 @@ def test_a_branching_node_outside_loops_with_a_none_input_skips_the_nodes_on_its
         return None
 
     said = streamed(
-        graph(
-            {"id": "n", "node": "nothing"},
-            {"id": "d", "node": "decide"},
-            {"id": "y", "node": "send-or-say"},
-            edges=(("n.result", "d.text"), ("d.yes", "y.email")),
-            registry=registry_of(nothing, decide, send_or_say),
-        ).with_inputs()
+        Run(
+            graph(
+                {"id": "n", "node": "nothing"},
+                {"id": "d", "node": "decide"},
+                {"id": "y", "node": "send-or-say"},
+                edges=(("n.result", "d.text"), ("d.yes", "y.email")),
+                registry=registry_of(nothing, decide, send_or_say),
+            )
+        )
     )
     run = said[-1].run
     assert (
         run.status == "complete"
         and run.results["y"]["result"] is None
-        and run.none_input_calls == [NoneInputCall(loc=("d",), input="text")]
+        and run.left_out == [LeftOut(loc=("d",), input="text")]
     )
     assert [
         (e.loc, e.count.finished) for e in said if e.type == "node_complete" and e.count.skipped
@@ -766,7 +769,7 @@ def test_an_output_whose_default_is_skipped_is_a_skipped_branch_where_its_node_h
         edges=(("n.result", "d.text"), ("d.extra", "y.email"), ("d.note", "z.email")),
         registry=registry_of(nothing, noted, send_or_say),
         outputs={"y": "y.result", "z": "z.result"},
-    ).run()
+    ).run_sync()
 
     assert run.results["d"] == {"note": None, "extra": None}
     assert (run.results["y"]["result"], run.results["z"]["result"]) == (None, "no address")
@@ -854,14 +857,14 @@ def test_a_none_from_outside_the_loop_is_a_none_input_of_the_collecting_node_as_
     """
     nothing = _pairs_with_an_outer_value("nothing")
     assert nothing.status == "complete" and nothing.results["n"]["result"] is None
-    assert nothing.none_input_calls == [
-        NoneInputCall(loc=("p", 0), input="b"),
-        NoneInputCall(loc=("p", 1), input="b"),
-        NoneInputCall(loc=("n",), input="values"),
+    assert nothing.left_out == [
+        LeftOut(loc=("p", 0), input="b"),
+        LeftOut(loc=("p", 1), input="b"),
+        LeftOut(loc=("n",), input="values"),
     ]
-    assert through_json(nothing).again().none_input_calls == nothing.none_input_calls
+    assert through_json(nothing).again_sync().left_out == nothing.left_out
     skipped = _pairs_with_an_outer_value("skip")
-    assert skipped.results["n"]["result"] is None and skipped.none_input_calls == []
+    assert skipped.results["n"]["result"] is None and skipped.left_out == []
     assert _pairs_with_an_outer_value("x").results["n"]["result"] == 2
 
 
@@ -875,7 +878,7 @@ def test_a_collecting_input_that_takes_none_gets_the_none_from_outside_the_loop(
 def test_a_none_from_outside_that_an_input_takes_gives_the_collecting_node_every_item():
     """``pair-or-alone`` takes ``None``, so it is called for every item, and ``count`` collects both results."""
     run = _pairs_with_an_outer_value("nothing", reader="pair-or-alone")
-    assert run.results["n"]["result"] == 2 and run.none_input_calls == []
+    assert run.results["n"]["result"] == 2 and run.left_out == []
 
 
 def test_a_none_per_item_is_left_out_and_none_for_every_item_collects_an_empty_series():
@@ -887,7 +890,7 @@ def test_a_none_per_item_is_left_out_and_none_for_every_item_collects_an_empty_s
         registry=registry_of(contacts, records, upper, count_texts),
         text="Bo,;Cy,",
     )
-    assert run.results["n"]["result"] == 0 and [n.loc for n in run.none_input_calls] == [
+    assert run.results["n"]["result"] == 0 and [n.loc for n in run.left_out] == [
         ("u", 0),
         ("u", 1),
     ]
@@ -938,7 +941,7 @@ def test_a_node_downstream_of_a_none_input_call_is_one_too():
     )
     assert run.results["v"]["result"] == ["IDA@X", None, "NINA@X"]
     assert len(CALLED) == 4
-    assert [(n.loc[0], n.loc[1:]) for n in run.none_input_calls] == [("u", (1,)), ("v", (1,))]
+    assert [(n.loc[0], n.loc[1:]) for n in run.left_out] == [("u", (1,)), ("v", (1,))]
 
 
 def test_a_none_item_is_left_out_of_every_collecting_input_so_they_stay_paired():
@@ -968,7 +971,7 @@ def test_a_none_item_is_left_out_of_every_collecting_input_so_they_stay_paired()
 def test_collecting_a_series_not_returned_for_a_none_item_is_a_none_input_not_an_empty_series():
     """A document that is ``None`` is not an empty document.
 
-    Its count isn't called with an empty Series. It isn't called at all, and ``none_input_calls`` says which input got
+    Its count isn't called with an empty Series. It isn't called at all, and ``left_out`` says which input got
     the ``None``.
     """
 
@@ -1024,7 +1027,7 @@ def test_collecting_a_series_not_returned_for_a_none_item_is_a_none_input_not_an
         ),
         reg,
     )
-    run = compiled.run({"text": "a,b;-;c;"})
+    run = compiled.run_sync({"text": "a,b;-;c;"})
 
     assert run.results["c"]["result"] == [
         2,
@@ -1034,7 +1037,7 @@ def test_collecting_a_series_not_returned_for_a_none_item_is_a_none_input_not_an
     ]  # the last document is empty, so it has 0 lines and is still counted
     assert run.results["w"]["result"] == [1, None, 1, 1]
     assert run.results["t"]["result"] == 3
-    assert {(n.loc[0], n.loc[1:], n.input) for n in run.none_input_calls} >= {
+    assert {(n.loc[0], n.loc[1:], n.input) for n in run.left_out} >= {
         ("c", (1,), "items"),
         ("w", (1,), "table"),
     }
@@ -1087,10 +1090,10 @@ def test_each_series_output_of_a_node_starts_its_own_loop_of_its_own_length():
         ports={"outputs": {"a": "ua.result", "b": "ub.result"}},
         text="t",
     )
-    assert {k: v.per_item_of for k, v in run.graph.describe().nodes.items()} == {
+    assert {k: v.loops_over for k, v in run.graph.describe().nodes.items()} == {
         "u": None,
-        "ua": "u.a",
-        "ub": "u.b",
+        "ua": Source("u", "a"),
+        "ub": Source("u", "b"),
     }
     assert (run.results["u"]["a"], run.results["u"]["b"]) == (["x"], ["y", "z"])
     assert (run.results["ua"]["result"], run.results["ub"]["result"]) == (["X"], ["Y", "Z"])
@@ -1124,7 +1127,7 @@ def test_a_polars_series_returned_for_a_series_output_is_its_values():
     def lengths(text: str) -> Series[int]:
         return pl.Series([len(word) for word in text.split()])
 
-    assert Graph.compile(make_graph(lengths), registry_of(lengths)).run(
+    assert Graph.compile(make_graph(lengths), registry_of(lengths)).run_sync(
         {"text": "a bb ccc"}
     ).outputs == {"result": [1, 2, 3]}
 
@@ -1139,7 +1142,7 @@ def test_an_outer_value_is_the_same_on_each_call_inside_the_loop():
         docs="a,b",
         prefix="p",
     )
-    assert run.graph.describe().nodes["p"].per_item_of == "docs.result"
+    assert run.graph.describe().nodes["p"].loops_over == Source("docs", "result")
     assert run.results["p"]["result"] == ["P:a", "P:b"]
 
 
@@ -1151,7 +1154,7 @@ def test_a_document_is_the_outer_value_of_each_call_for_one_of_its_lines():
         edges=(("docs.result", "lines.text"), ("lines.result", "p.a"), ("docs.result", "p.b")),
         text="a/b|c",
     )
-    assert run.graph.describe().nodes["p"].per_item_of == "lines.result"
+    assert run.graph.describe().nodes["p"].loops_over == Source("lines", "result")
     assert run.results["p"]["result"] == [["a:a/b", "b:a/b"], ["c:c"]]
 
 
@@ -1176,7 +1179,7 @@ def _rank(word: str, everyone: Series[str]) -> int:
 
 
 def _one_value_problems(graph: Graph[Any]) -> list[tuple[Any, ...]]:
-    """Returns each problem's code, ``loc`` and message."""
+    """Returns each problem's type, ``loc`` and message."""
     return [(p.type, p.loc, p.msg) for p in graph.problems]
 
 
@@ -1195,7 +1198,7 @@ def test_one_value_per_word_into_a_series_input_is_a_type_mismatch_and_collectin
     assert _one_value_problems(Graph.compile(ranked, registry)) == [
         (
             "type_mismatch_series_given_one_value",
-            ("rank", "everyone"),
+            ("nodes", "rank", "inputs", "everyone"),
             "'upper.result' gives each call of 'rank' one str, but 'rank.everyone' takes a Series of str. "
             "To give it every item of a loop, collect them first in a node outside the loop that takes a "
             "Series. Else make it an input that takes one str.",
@@ -1213,7 +1216,7 @@ def test_one_value_per_word_into_a_series_input_is_a_type_mismatch_and_collectin
             ("gather.result", "rank.everyone"),
         ],
     )
-    assert Graph.compile(collected_first, registry).run({"text": "c a b"}).outputs == {
+    assert Graph.compile(collected_first, registry).run_sync({"text": "c a b"}).outputs == {
         "result": [2, 0, 1]
     }
 
@@ -1240,14 +1243,17 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
                 ("letters.result", "both.b"),
             ],
         )
-        per_word = subgraph("per-word", title="Per word", description="For a test.")(
+        per_word = subgraph(
+            "per-word",
             make_graph(
                 upper,
                 _letters,
                 both_node,
                 edges=[("upper.result", "both.a"), ("letters.result", "both.b")],
                 inputs={"text": ["upper.text", "letters.text"]},
-            )
+            ),
+            title="Per word",
+            description="For a test.",
         )
         in_subgraph = make_graph(_words, per_word, edges=[("words.result", "per-word.text")])
         registry = registry_of(_words, upper, _letters, both_node, per_word)
@@ -1256,35 +1262,38 @@ def test_a_series_input_given_one_value_per_word_by_another_input_is_refused_fla
     registry, (flat, in_subgraph), inside = drawn(both)
     refused = _one_value_problems(Graph.compile(flat, registry))
     assert [problem[:2] for problem in refused] == [
-        ("type_mismatch_series_given_one_value", ("both", "a"))
+        ("type_mismatch_series_given_one_value", ("nodes", "both", "inputs", "a"))
     ]
     assert _one_value_problems(Graph.compile(inside, registry)) == refused
     assert not Graph.compile(in_subgraph, registry).is_runnable
     registry, (flat, in_subgraph), _ = drawn(both_declared_one)
     for record in (flat, in_subgraph):
-        assert Graph.compile(record, registry).run({"text": "ab c"}).outputs == {
+        assert Graph.compile(record, registry).run_sync({"text": "ab c"}).outputs == {
             "result": ["AB:ab", "C:c"]
         }
 
 
 def test_a_subgraph_called_per_word_that_collects_a_value_it_makes_once_is_refused_and_taking_the_series_runs():
-    rank_one = subgraph("rank-one", title="Rank one", description="For a test.")(
+    rank_one = subgraph(
+        "rank-one",
         make_graph(
             upper,
             _rank,
             edges=[("upper.result", "rank.everyone")],
             inputs={"word": ["upper.text", "rank.word"]},
-        )
+        ),
+        title="Rank one",
+        description="For a test.",
     )
-    rank_among = subgraph("rank-among", title="Rank among", description="For a test.")(
-        make_graph(_rank)
+    rank_among = subgraph(
+        "rank-among", make_graph(_rank), title="Rank among", description="For a test."
     )  # its graph inputs are rank's: word, and everyone as a Series
     registry = registry_of(_words, upper, _gather, _rank, rank_one, rank_among)
     per_word = make_graph(_words, rank_one, edges=[("words.result", "rank-one.word")])
     refused = Graph.compile(per_word, registry).problems
-    assert [(p.type, p.loc) for p in refused] == [("subgraph_has_problems", ("rank-one",))]
+    assert [(p.type, p.loc) for p in refused] == [("subgraph_has_problems", ("nodes", "rank-one"))]
     assert [(p.type, p.loc) for p in Graph.compile(rank_one.graph, registry).problems] == [
-        ("type_mismatch_series_given_one_value", ("rank", "everyone"))
+        ("type_mismatch_series_given_one_value", ("nodes", "rank", "inputs", "everyone"))
     ]
     takes_the_series = make_graph(
         _words,
@@ -1298,7 +1307,7 @@ def test_a_subgraph_called_per_word_that_collects_a_value_it_makes_once_is_refus
             ("gather.result", "rank-among.everyone"),
         ],
     )
-    assert Graph.compile(takes_the_series, registry).run({"text": "c a b"}).outputs == {
+    assert Graph.compile(takes_the_series, registry).run_sync({"text": "c a b"}).outputs == {
         "result": [2, 0, 1]
     }
 
@@ -1327,8 +1336,8 @@ def test_every_edge_that_gives_a_series_input_one_value_is_a_problem_a_script_ca
         if problem.type == "type_mismatch_series_given_one_value"
     )
     assert one_value == [
-        ("title.result", ("join-title", "texts")),
-        ("upper.result", ("join-upper", "texts")),
+        ("title.result", ("nodes", "join-title", "inputs", "texts")),
+        ("upper.result", ("nodes", "join-upper", "inputs", "texts")),
     ]
 
 
@@ -1344,8 +1353,8 @@ def test_a_series_input_downstream_of_an_input_not_wired_yet_gets_the_problem_it
     )  # upper.text may yet be wired to a loop, which would make join collect
     problems = Graph.compile(half_drawn, registry_of(upper, join)).problems
     assert sorted((p.type, p.loc) for p in problems) == [
-        ("input_has_no_value", ("upper", "text")),
-        ("type_mismatch_series_given_one_value", ("join", "texts")),
+        ("input_has_no_value", ("nodes", "upper", "inputs", "text")),
+        ("type_mismatch_series_given_one_value", ("nodes", "join", "inputs", "texts")),
     ]
 
 
@@ -1362,16 +1371,19 @@ def test_an_invalid_constant_upstream_does_not_hide_a_one_value_downstream():
     )
     problems = Graph.compile(record, registry_of(repeat, join)).problems
     assert sorted((p.type, p.loc) for p in problems) == [
-        ("invalid_value", ("repeat", "times")),
-        ("type_mismatch_series_given_one_value", ("join", "texts")),
+        ("invalid_value", ("nodes", "repeat", "inputs", "times")),
+        ("type_mismatch_series_given_one_value", ("nodes", "join", "inputs", "texts")),
     ]
 
 
 def test_a_subgraph_collecting_a_node_it_calls_once_is_refused_on_its_own_and_per_word_while_flat_the_loop_is_collected():
-    shout_all = subgraph("shout-all", title="Shout all", description="For a test.")(
+    shout_all = subgraph(
+        "shout-all",
         make_graph(
             upper, join, edges=[("upper.result", "join.texts")], inputs={"text": "upper.text"}
-        )
+        ),
+        title="Shout all",
+        description="For a test.",
     )
     registry = registry_of(_words, upper, join, shout_all)
     own_record = make_graph(
@@ -1385,9 +1397,11 @@ def test_a_subgraph_collecting_a_node_it_calls_once_is_refused_on_its_own_and_pe
     def refused(record: Any) -> list[tuple[Any, ...]]:
         return [(p.type, p.loc) for p in Graph.compile(record, registry).problems]
 
-    assert refused(own_record) == [("type_mismatch_series_given_one_value", ("join", "texts"))]
-    assert refused(per_word) == [("subgraph_has_problems", ("shout-all",))]
-    assert Graph.compile(flat, registry).run({"text": "a b"}).outputs == {"result": "A+B"}
+    assert refused(own_record) == [
+        ("type_mismatch_series_given_one_value", ("nodes", "join", "inputs", "texts"))
+    ]
+    assert refused(per_word) == [("subgraph_has_problems", ("nodes", "shout-all"))]
+    assert Graph.compile(flat, registry).run_sync({"text": "a b"}).outputs == {"result": "A+B"}
 
 
 def test_a_table_input_wired_to_any_made_once_per_call_takes_it_as_a_whole_table_flat_and_inside_a_subgraph():
@@ -1402,13 +1416,16 @@ def test_a_table_input_wired_to_any_made_once_per_call_takes_it_as_a_whole_table
     def count(word: str, names: Table[Name]) -> str:
         return f"{word}:{names.height}"
 
-    count_letters = subgraph("count-letters", title="Count letters", description="For a test.")(
+    count_letters = subgraph(
+        "count-letters",
         make_graph(
             as_any,
             count,
             edges=[("as-any.result", "count.names")],
             inputs={"word": ["as-any.text", "count.word"]},
-        )
+        ),
+        title="Count letters",
+        description="For a test.",
     )
     registry = registry_of(_words, as_any, count, count_letters)
     flat = make_graph(
@@ -1423,7 +1440,7 @@ def test_a_table_input_wired_to_any_made_once_per_call_takes_it_as_a_whole_table
     )
     in_subgraph = make_graph(_words, count_letters, edges=[("words.result", "count-letters.word")])
     for record in (flat, in_subgraph):
-        assert Graph.compile(record, registry).run({"text": "ab c"}).outputs == {
+        assert Graph.compile(record, registry).run_sync({"text": "ab c"}).outputs == {
             "result": ["ab:2", "c:1"]
         }
 
@@ -1440,7 +1457,7 @@ def test_a_series_input_given_a_constant_list_or_its_default_gets_it_whole_in_on
         registry=reg,
         ports={"outputs": {"typed": "typed.result", "absent": "absent.result"}},
     )
-    assert {k: v.per_item_of for k, v in run.graph.describe().nodes.items()} == {
+    assert {k: v.loops_over for k, v in run.graph.describe().nodes.items()} == {
         "typed": None,
         "absent": None,
     }
@@ -1471,7 +1488,7 @@ def test_collecting_ends_one_loop_so_a_node_reading_a_document_and_its_lines_run
         registry=registry_of(split, deep),
         text="a,b;c|d",
     )
-    assert run.graph.describe().nodes["d"].per_item_of == "paras.result"
+    assert run.graph.describe().nodes["d"].loops_over == Source("paras", "result")
     assert run.results["d"]["result"] == [["a,b;c:2", "a,b;c:1"], ["d:1"]]
 
 
@@ -1498,7 +1515,7 @@ def test_two_inputs_collecting_at_different_depths_run_the_node_in_the_deeper_lo
         registry=DEEP,
         text="a,b;c|d",
     )
-    assert run.graph.describe().nodes["n"].per_item_of == "paras.result"
+    assert run.graph.describe().nodes["n"].loops_over == Source("paras", "result")
     assert run.results["n"]["result"] == [["a,b,c+a,b", "a,b,c+c"], ["d+d"]]
 
 
@@ -1526,7 +1543,7 @@ def test_a_series_read_whole_beside_its_own_items_is_the_whole_series_on_each_ca
         registry=DEEP,
         text="a,b",
     )
-    assert run.graph.describe().nodes["j"].per_item_of == "s.result"
+    assert run.graph.describe().nodes["j"].loops_over == Source("s", "result")
     assert run.results["j"]["result"] == ["a:a+b", "b:a+b"]
 
 
@@ -1575,7 +1592,7 @@ def test_a_documents_keywords_collected_are_beside_each_of_its_invoices_also_aft
 
     assert run.results["b"]["result"] == [["i1[k1/k2]", "i2[k1/k2]"], ["i3[k3]"]]
     assert through_json(run).results == run.results
-    assert run.graph.describe().nodes["b"].per_item_of == "p.invoices"
+    assert run.graph.describe().nodes["b"].loops_over == Source("p", "invoices")
 
 
 def test_two_series_outputs_of_one_node_and_two_series_under_one_document_never_pair_up():
@@ -1629,16 +1646,18 @@ def test_each_input_in_describe_says_how_it_receives_on_each_call_of_its_node():
     nodes = compiled.describe().nodes
 
     def source_of(node_id: str) -> dict[str, tuple[str, str | None]]:
-        return {i.port.name: (i.source.mode, i.source.series) for i in nodes[node_id].inputs}
+        return {
+            i.port.name: (i.source.mode, i.source.series) for i in nodes[node_id].inputs.values()
+        }
 
-    assert nodes["j"].per_item_of is None
-    assert nodes["u"].per_item_of == "s.result"
-    assert source_of("u") == {"text": ("item", "s.result")}
-    assert source_of("j") == {"texts": ("collected", "s.result")}
-    assert source_of("p") == {"a": ("item", "s.result"), "b": ("constant", None)}
-    assert source_of("k") == {"a": ("outer_value", None), "b": ("item", "s.result")}
-    assert (
-        nodes["k"].per_item_of == "s.result"
+    assert nodes["j"].loops_over is None
+    assert nodes["u"].loops_over == Source("s", "result")
+    assert source_of("u") == {"text": ("item", Source("s", "result"))}
+    assert source_of("j") == {"texts": ("collected", Source("s", "result"))}
+    assert source_of("p") == {"a": ("item", Source("s", "result")), "b": ("constant", None)}
+    assert source_of("k") == {"a": ("outer_value", None), "b": ("item", Source("s", "result"))}
+    assert nodes["k"].loops_over == Source(
+        "s", "result"
     )  # a node reading an outer value is still in the loop
     assert source_of("s") == {
         "text": ("graph_input", None),
@@ -1658,23 +1677,24 @@ def test_describe_writes_how_often_a_node_runs_and_where_an_input_gets_its_value
         "node",
         "version",
         "found",
-        "problems",
-        "per_item_of",
+        "loops_over",
         "inputs",
         "outputs",
-        "deprecation",
+        "deprecated",
     }
-    assert {node_id: node["per_item_of"] for node_id, node in nodes.items()} == {
+    assert {node_id: node["loops_over"] for node_id, node in nodes.items()} == {
         "s": None,
-        "u": "s.result",
+        "u": {"node": "s", "output": "result"},
         "j": None,
     }
-    assert [node_input["source"] for node_input in nodes["u"]["inputs"]] == [
-        {"mode": "item", "series": "s.result"}
-    ]
-    assert [node_input["source"] for node_input in nodes["j"]["inputs"]] == [
-        {"mode": "collected", "series": "s.result"}
-    ]
+    assert nodes["u"]["inputs"]["text"]["source"] == {
+        "mode": "item",
+        "series": {"node": "s", "output": "result"},
+    }
+    assert nodes["j"]["inputs"]["texts"]["source"] == {
+        "mode": "collected",
+        "series": {"node": "s", "output": "result"},
+    }
 
 
 # -- no items, and skips upstream of a loop ----------------------------------------------------
@@ -1688,7 +1708,7 @@ def test_a_node_in_a_loop_over_an_empty_series_never_starts_and_collecting_gets_
         edges=(("s.result", "u.text"), ("u.result", "j.texts")),
     )
 
-    said = streamed(compiled.with_inputs({"text": ""}))
+    said = streamed(Run(compiled, {"text": ""}))
     assert [e.type for e in said if getattr(e, "loc", None) == ("u",)] == [
         "node_complete"
     ]  # never started
@@ -1811,7 +1831,7 @@ def test_a_skip_for_one_document_reaches_the_calls_for_its_lines_and_the_other_d
         ),
         text="a,b|c,no",
     )
-    assert run.graph.describe().nodes["u"].per_item_of == "l.result"
+    assert run.graph.describe().nodes["u"].loops_over == Source("l", "result")
     assert run.results["u"]["result"] == [["A:A,B", "B:A,B"], None]
 
 
@@ -1856,7 +1876,7 @@ def test_a_skip_upstream_of_an_empty_series_skips_the_collecting_node():
         ),
         text="p,no",
     )
-    assert run.graph.describe().nodes["j"].per_item_of == "l.result"
+    assert run.graph.describe().nodes["j"].loops_over == Source("l", "result")
     assert run.results["j"]["result"] == [None]
 
 
@@ -1901,7 +1921,7 @@ def test_collecting_waits_for_the_branch_upstream_of_its_loop_before_it_is_calle
     timer = Timer(0.2, release.set)
     started = time.monotonic()
     timer.start()
-    run = compiled.run({"text": "a|slow-no"})
+    run = compiled.run_sync({"text": "a|slow-no"})
     assert time.monotonic() - started >= 0.2 and run.status == "complete", run.cause
     assert run.results["j"]["result"] == ["a", None]
     assert "join []" not in CALLED
@@ -1927,7 +1947,7 @@ def test_a_refused_item_of_a_returned_series_is_at_its_own_index_counting_skippe
     def patchy() -> Series[int]:
         return [1, SKIPPED, "c"]  # type: ignore[list-item]
 
-    run = graph({"id": "p", "node": "patchy"}, registry=registry_of(patchy)).run({})
+    run = graph({"id": "p", "node": "patchy"}, registry=registry_of(patchy)).run_sync({})
 
     assert (run.cause.type, [e["loc"] for e in run.cause.ctx["errors"]]) == (
         "invalid_output",
@@ -1945,7 +1965,7 @@ def test_a_refused_field_of_a_returned_series_item_is_at_the_item_s_own_index():
     def stocks() -> Series[Stock]:
         return [SKIPPED, {"count": -1}]  # type: ignore[list-item]
 
-    run = graph({"id": "s", "node": "stocks"}, registry=registry_of(stocks)).run({})
+    run = graph({"id": "s", "node": "stocks"}, registry=registry_of(stocks)).run_sync({})
 
     assert (run.cause.type, [e["loc"] for e in run.cause.ctx["errors"]]) == (
         "invalid_output",
@@ -2012,7 +2032,7 @@ def test_a_table_wired_into_a_table_input_reaches_the_node_as_that_table():
         text=CSV,
     )
     assert seen[0].equals(seen[1]) and seen[0].equals(run.results["c"]["result"])
-    assert {k: v.per_item_of for k, v in run.graph.describe().nodes.items()} == {
+    assert {k: v.loops_over for k, v in run.graph.describe().nodes.items()} == {
         "c": None,
         "a": None,
         "b": None,
@@ -2041,7 +2061,7 @@ def test_a_column_of_a_table_is_no_source_until_the_table_is_split():
         edges=(("c.result.email", "u.text"),),
     )
     assert [(p.type, p.loc) for p in compiled.problems] == [
-        ("unknown_output_field_of_whole_table_or_list", ("u", "text"))
+        ("unknown_output_field_of_whole_table_or_list", ("nodes", "u", "inputs", "text"))
     ]
     assert (
         problems(
@@ -2116,12 +2136,12 @@ def test_each_invoice_of_each_document_is_checked_and_a_skipped_check_is_none_fo
         ports={"outputs": {"checks": "check.result", "totals": "total.result"}},
         text="acme:10,unknown:5|beta:7",
     )
-    assert {k: v.per_item_of for k, v in run.graph.describe().nodes.items()} == {
+    assert {k: v.loops_over for k, v in run.graph.describe().nodes.items()} == {
         "docs": None,
-        "read": "docs.result",
-        "lines": "docs.result",
-        "check": "lines.result",
-        "total": "docs.result",
+        "read": Source("docs", "result"),
+        "lines": Source("docs", "result"),
+        "check": Source("lines", "result"),
+        "total": Source("docs", "result"),
     }
     assert run.results["check"]["result"] == [["acme ok", None], ["beta ok"]]
     assert run.results["total"]["result"] == [15.0, 7.0]
@@ -2177,7 +2197,7 @@ def test_a_table_input_collects_each_documents_records_into_one_table_per_docume
         registry=registry_of(docs, invoices, invoice_lines, check, checked),
         text="acme:10,unknown:5||gamma:7",
     )
-    assert run.graph.describe().nodes["x"].per_item_of == "docs.result"
+    assert run.graph.describe().nodes["x"].loops_over == Source("docs", "result")
     assert [sheet.to_dicts() for sheet in run.results["x"]["result"]] == [
         [
             {"vendor": "acme", "amount": 10.0, "check": "acme ok"},
@@ -2408,7 +2428,7 @@ def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns(
         edges=(*READ_EDGES, ("lines.result.vendor", "check.vendor")),
     )
     assert compiled.problems == []
-    (result,) = compiled.describe().nodes["read"].outputs
+    (result,) = compiled.describe().nodes["read"].outputs.values()
     assert (
         not result.is_series
         and result.type.startswith("Table")
@@ -2421,7 +2441,7 @@ def test_a_table_returned_per_document_is_described_as_a_table_with_its_columns(
 
 
 def test_a_bare_table_offers_no_columns():
-    (result,) = graph({"id": "s", "node": "show"}).describe().nodes["s"].outputs
+    (result,) = graph({"id": "s", "node": "show"}).describe().nodes["s"].outputs.values()
     assert (result.is_series, result.type) == (
         False,
         "Table",
@@ -2430,7 +2450,7 @@ def test_a_bare_table_offers_no_columns():
 
 def test_a_constant_list_of_records_is_one_table_not_a_loop():
     run = ran({"id": "x", "node": "show", "constants": {"table": [{"a": "1"}, {"a": "2"}]}})
-    assert run.graph.describe().nodes["x"].per_item_of is None
+    assert run.graph.describe().nodes["x"].loops_over is None
     assert isinstance(run.results["x"]["result"], pl.DataFrame) and run.results["x"][
         "result"
     ].to_dicts() == [{"a": "1"}, {"a": "2"}]
@@ -2475,12 +2495,12 @@ DATED = registry_of(describe_dated, total_price, show, upper)
 def test_a_table_the_caller_gives_is_read_by_its_column_types_and_read_back_alike_from_json():
     compiled = graph({"id": "d", "node": "describe-dated"}, registry=DATED)
 
-    run = compiled.run({"rows": [{"name": "a", "when": "2024-01-02", "extra": 1}]})
+    run = compiled.run_sync({"rows": [{"name": "a", "when": "2024-01-02", "extra": 1}]})
 
     assert run.results["d"]["result"] == "['name', 'when']:[datetime.date(2024, 1, 2)]"
     assert through_json(run).results == run.results
     assert (
-        compiled.run(
+        compiled.run_sync(
             {"rows": pl.DataFrame({"name": ["b"], "when": [datetime.date(2024, 5, 6)]})}
         ).status
         == "complete"
@@ -2491,14 +2511,14 @@ def test_a_caller_s_table_missing_a_column_is_refused_naming_it_and_an_empty_lis
     compiled = graph({"id": "d", "node": "describe-dated"}, registry=DATED)
 
     with pytest.raises(InvalidCallError) as refused:
-        compiled.run({"rows": [{"name": "a"}]})
+        compiled.run_sync({"rows": [{"name": "a"}]})
     (problem,) = refused.value.problems
     assert (problem.type, problem.loc, problem.ctx["column"]) == (
         "invalid_input",
         ("inputs", "rows"),
         "when",
     )
-    assert compiled.run({"rows": []}).results["d"]["result"] == "['name', 'when']:[]"
+    assert compiled.run_sync({"rows": []}).results["d"]["result"] == "['name', 'when']:[]"
 
 
 def test_a_constant_table_reads_each_cell_by_its_columns_own_type():
@@ -2527,7 +2547,7 @@ def test_a_constant_cell_its_column_type_cannot_read_is_a_compile_problem_naming
     (problem,) = compiled.problems
     assert (problem.type, problem.loc, problem.ctx["column"]) == (
         "invalid_value",
-        ("d", "rows"),
+        ("nodes", "d", "inputs", "rows"),
         "when",
     )
     assert (
@@ -2590,7 +2610,7 @@ def test_series_from_different_branches_names_the_node_they_go_into():
 
     (problem,) = Graph.compile(record, registry).problems
 
-    assert (problem.type, problem.loc) == ("series_from_different_branches", ("c",))
+    assert (problem.type, problem.loc) == ("series_from_different_branches", ("nodes", "c"))
     assert (problem.ctx["node_id"], problem.ctx["inputs"]) == ("c", ["a", "b"])
 
 
@@ -2672,7 +2692,7 @@ def test_two_edges_into_one_input_that_can_both_have_a_value_are_a_problem_never
     (problem,) = compiled.problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "several_edges_into_one_input",
-        ("m", "text"),
+        ("nodes", "m", "inputs", "text"),
         {"node_id": "m", "input": "text", "sources": ["a.result", "b.result"]},
     )
 
@@ -2693,7 +2713,7 @@ def test_two_branches_wired_into_one_input_merge_back_per_item_and_the_chain_sta
     )
 
     assert run.results["u"]["result"] == ["OK", "NO", "FINE"]
-    assert run.graph.describe().nodes["after"].per_item_of == "s.result"
+    assert run.graph.describe().nodes["after"].loops_over == Source("s", "result")
 
 
 def test_nodes_downstream_of_two_branches_merge_back_too():
@@ -2790,7 +2810,7 @@ def test_a_node_returning_values_on_two_branches_fails_with_invalid_output():
     def both(text: str) -> YesNo:
         return YesNo(text, text)
 
-    run = graph({"id": "b", "node": "both"}, registry=registry_of(both)).run({"text": "a"})
+    run = graph({"id": "b", "node": "both"}, registry=registry_of(both)).run_sync({"text": "a"})
 
     assert (run.status, run.cause.type, run.cause.loc, run.cause.ctx["output"]) == (
         "failed",
@@ -2914,7 +2934,7 @@ def test_a_table_not_returned_on_the_branch_that_ran_is_none_as_from_a_single_so
 
     for run in (one_source, alternatives):
         assert run.results["w"] == {"result": None}
-        assert NoneInputCall(loc=("w",), input="table") in run.none_input_calls
+        assert LeftOut(loc=("w",), input="table") in run.left_out
 
 
 def test_two_tables_that_can_both_have_a_value_into_one_table_input_are_a_problem():
@@ -2959,13 +2979,13 @@ def test_questions_listed_per_document_are_asked_of_each_document_and_each_answe
         registry=ASKING,
     )
     assert compiled.problems == []
-    run = compiled.run({"text": "x,y"})
+    run = compiled.run_sync({"text": "x,y"})
 
-    assert compiled.describe().nodes["q"].per_item_of == "l.result"
+    assert compiled.describe().nodes["q"].loops_over == Source("l", "result")
     assert [w.prompt for w in run.waiting] == ["x: a", "x: b", "x: c", "y: a", "y: b", "y: c"]
     assert [w.loc[1:] for w in run.waiting] == [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
     saved = Run.from_json(run.to_json(), compiled)
-    done = saved.with_answers({w.id: w.loc[1:] == (1, 2) for w in saved.waiting}).resume()
+    done = saved.answer({w.id: w.loc[1:] == (1, 2) for w in saved.waiting}).resume_sync()
     assert done.results["q"]["result"] == [[False, False, False], [False, False, True]]
 
 
@@ -3002,7 +3022,7 @@ def test_no_documents_ask_no_questions_and_a_skipped_document_asks_none_of_its_o
             ("l.result", "q.question"),
         ),
         registry=ASKING,
-    ).run({"text": "ok,no"})
+    ).run_sync({"text": "ok,no"})
     assert [w.prompt for w in skipped.waiting] == ["ok: a", "ok: b", "ok: c"]
 
 
@@ -3044,28 +3064,31 @@ def test_an_output_inside_two_loops_is_a_list_per_outer_item_and_none_where_no_i
     lines are never split: its entry is ``None``. A document that is there but has no lines gives ``[]``.
     """
     registry = registry_of(_documents, _lines, _shout, _words_of)
-    flat = Graph.compile(_PER_LINE, registry).run({"text": "a,b||c"})
+    flat = Graph.compile(_PER_LINE, registry).run_sync({"text": "a,b||c"})
 
     assert flat.results["shout"] == {"result": [["A", "B"], None, ["C"]]}
     assert flat.outputs == {"result": [["A", "B"], None, ["C"]]} and json.loads(
         flat.outputs_to_json()
     ) == {"result": [["A", "B"], None, ["C"]]}
-    assert Graph.compile(_PER_LINE, registry).run({"text": "a,b|-|c"}).results["shout"] == {
+    assert Graph.compile(_PER_LINE, registry).run_sync({"text": "a,b|-|c"}).results["shout"] == {
         "result": [["A", "B"], [], ["C"]]
     }
-    assert Graph.compile(_PER_LINE, registry).with_inputs({"text": "a,b||c"}).results["shout"] == {
+    assert Run(Graph.compile(_PER_LINE, registry), {"text": "a,b||c"}).results["shout"] == {
         "result": None
     }
     assert through_json(flat).results == flat.results
 
-    per_line = subgraph("per-line", title="Per line", description="For a test.")(
-        make_graph(_lines, _shout, edges=[("lines.result", "shout.line")])
+    per_line = subgraph(
+        "per-line",
+        make_graph(_lines, _shout, edges=[("lines.result", "shout.line")]),
+        title="Per line",
+        description="For a test.",
     )
     outer_graph = Graph.compile(
         make_graph(_documents, per_line, edges=[("documents.result", "per-line.document")]),
         registry_of(_documents, _lines, _shout, per_line),
     )
-    outer_run = outer_graph.run({"text": "a,b||c"})
+    outer_run = outer_graph.run_sync({"text": "a,b||c"})
     assert outer_run.results["per-line"] == {"result": [["A", "B"], None, ["C"]]}
     assert json.loads(outer_run.outputs_to_json()) == {"result": [["A", "B"], None, ["C"]]}
 
@@ -3080,7 +3103,7 @@ def test_an_output_inside_two_loops_is_a_list_per_outer_item_and_none_where_no_i
             ("words-of.result", "shout.line"),
         ],
     )
-    assert Graph.compile(per_word, registry).run({"text": "a b,c||d"}).results["shout"] == {
+    assert Graph.compile(per_word, registry).run_sync({"text": "a b,c||d"}).results["shout"] == {
         "result": [[["A", "B"], ["C"]], None, [["D"]]]
     }
 
@@ -3094,7 +3117,7 @@ def test_a_series_longer_than_the_item_limit_stops_the_run_before_any_call_in_it
         {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
     )
 
-    stopped = compiled.run({"text": "a,b,c"}, max_items=2)
+    stopped = compiled.run_sync({"text": "a,b,c"}, max_items=2)
 
     assert (stopped.status, stopped.cause.type, stopped.cause.loc) == (
         "stopped",
@@ -3102,45 +3125,67 @@ def test_a_series_longer_than_the_item_limit_stops_the_run_before_any_call_in_it
         ("s",),
     )
     assert stopped.cause.ctx == {"series": "s.result", "items": 3, "max_items": 2} and CALLED == []
-    assert stopped.with_max_items(3).resume().results["u"]["result"] == ["A", "B", "C"]
+    assert stopped.resume_sync(max_items=3).results["u"]["result"] == ["A", "B", "C"]
 
 
-def test_with_max_items_is_the_same_run_with_a_higher_item_limit_and_calls_nothing():
-    CALLED.clear()
+async def _last_run(events: AsyncGenerator[Any]) -> Run:
+    return [event async for event in events][-1].run
+
+
+@pytest.mark.parametrize(
+    "go_on",
+    [
+        lambda run, **limit: run.resume_sync(**limit),
+        lambda run, **limit: asyncio.run(run.resume(**limit)),
+        lambda run, **limit: asyncio.run(_last_run(run.stream(**limit))),
+        lambda run, **limit: run.again_sync(**limit),
+        lambda run, **limit: asyncio.run(run.again(**limit)),
+        lambda run, **limit: Run(run.graph, run.inputs, previous=run, **limit).resume_sync(),
+        lambda run, **limit: Run.from_json(run.to_json(), run.graph, **limit).resume_sync(),
+        lambda run, **limit: run.graph.run_sync(run.inputs, previous=run, **limit),
+        lambda run, **limit: asyncio.run(run.graph.run(run.inputs, previous=run, **limit)),
+        lambda run, **limit: asyncio.run(
+            _last_run(run.graph.stream(run.inputs, previous=run, **limit))
+        ),
+    ],
+    ids=[
+        "resume_sync",
+        "resume",
+        "stream",
+        "again_sync",
+        "again",
+        "Run",
+        "Run.from_json",
+        "graph.run_sync",
+        "graph.run",
+        "graph.stream",
+    ],
+)
+def test_a_run_goes_on_under_a_new_item_limit_which_it_keeps(go_on: Callable[..., Run]) -> None:
+    """Left out, the limit of the run it goes on from stays. ``None`` is a limit too: it removes the one there was."""
     compiled = graph(
         {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
     )
-    stopped = compiled.run({"text": "a,b,c"}, max_items=2)
+    stopped = compiled.run_sync({"text": "a,b,c"}, max_items=2)
 
-    raised = stopped.with_max_items(3)
-
-    assert (raised.max_items, stopped.max_items) == (3, 2) and CALLED == []
-    assert (
-        (raised.status, raised.cause) == (stopped.status, stopped.cause)
-        and raised.results == stopped.results
-        and raised.inputs == stopped.inputs
-    )
-    assert json.loads(raised.to_json()) == {**json.loads(stopped.to_json()), "max_items": 3}
-    assert Run.from_json(raised.to_json(), compiled).resume().status == "complete"
+    kept = go_on(stopped)
+    assert (kept.status, kept.max_items) == ("stopped", 2)
+    for limit in (3, None):
+        raised = go_on(stopped, max_items=limit)
+        assert raised.results["u"]["result"] == ["A", "B", "C"]
+        assert raised.max_items == limit and stopped.max_items == 2
+        assert Run.from_json(raised.to_json(), compiled).max_items == limit
+        assert raised.resume_sync().max_items == raised.again_sync().max_items == limit
     with pytest.raises(InvalidCallError) as refused:
-        stopped.with_max_items(0)
+        go_on(stopped, max_items=0)
     assert [(p.type, p.loc) for p in refused.value.problems] == [("invalid_limit", ("max_items",))]
-    # the item limit belongs to the run, so only with_max_items changes it
-    for method in (stopped.resume, stopped.stream, stopped.with_inputs, stopped.again):
-        with pytest.raises(TypeError):
-            method(max_items=3)
 
 
-def test_with_max_items_none_removes_the_item_limit_and_a_run_made_from_a_run_keeps_it():
-    compiled = graph(
-        {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
-    )
-    stopped = compiled.run({"text": "a,b,c"}, max_items=2)
-
-    assert stopped.with_inputs().max_items == stopped.again().max_items == 2
-    unlimited = stopped.with_max_items(None)
-    assert unlimited.max_items is None
-    assert unlimited.resume().results["u"]["result"] == ["A", "B", "C"]
+def test_a_new_item_limit_and_a_wrong_timeout_are_refused_together() -> None:
+    compiled = graph({"id": "u", "node": "upper"})
+    with pytest.raises(InvalidCallError) as refused:
+        Run(compiled, {"text": "a"}).resume_sync(max_items=0, timeout=0)
+    assert [p.loc for p in refused.value.problems] == [("max_items",), ("timeout",)]
 
 
 @pytest.mark.parametrize(
@@ -3161,9 +3206,9 @@ def test_max_items_is_a_whole_number_of_at_least_one_and_a_bool_is_not_one(
         {"id": "s", "node": "split"}, {"id": "u", "node": "upper"}, edges=(("s.result", "u.text"),)
     )
     calls = [
-        lambda: compiled.with_inputs({"text": "a"}, max_items=max_items),
-        lambda: compiled.run({"text": "a"}, max_items=max_items),
-        lambda: compiled.with_inputs({"text": "a"}).with_max_items(max_items),
+        lambda: Run(compiled, {"text": "a"}, max_items=max_items),
+        lambda: compiled.run_sync({"text": "a"}, max_items=max_items),
+        lambda: Run(compiled, {"text": "a"}).resume_sync(max_items=max_items),
     ]
     for call in calls:
         with pytest.raises(InvalidCallError) as refused:
@@ -3192,9 +3237,9 @@ def test_the_item_limit_is_on_each_series_never_on_all_their_items_together():
     )
 
     assert (
-        compiled.run({"text": "a,b|c,d|e,f"}, max_items=3).status == "complete"
+        compiled.run_sync({"text": "a,b|c,d|e,f"}, max_items=3).status == "complete"
     )  # six lines in all, but no Series has more than three
-    stopped = compiled.run({"text": "a,b|c,d,e,f|g"}, max_items=3)
+    stopped = compiled.run_sync({"text": "a,b|c,d,e,f|g"}, max_items=3)
     assert (stopped.status, stopped.cause.type, stopped.cause.loc, stopped.cause.ctx) == (
         "stopped",
         "item_limit",
@@ -3211,7 +3256,7 @@ def test_the_item_limit_problem_names_the_call_that_returned_the_series_inside_t
         {"id": "m", "node": "split"},
         {"id": "u", "node": "upper"},
         edges=(("d.result", "l.text"), ("l.result", "m.text"), ("m.result", "u.text")),
-    ).run({"text": "a|b;c,d,e,f"}, max_items=3)
+    ).run_sync({"text": "a|b;c,d,e,f"}, max_items=3)
 
     assert (nested.cause.type, nested.cause.loc) == ("item_limit", ("m", 1, 1))
 
@@ -3233,10 +3278,10 @@ def test_the_item_limit_stops_a_run_whose_calls_wait_for_threads_and_resume_call
         registry=registry_of(split, explode, upper),
     )
 
-    stopped = compiled.run({"text": ",".join("abcdefghij")}, max_items=10)
+    stopped = compiled.run_sync({"text": ",".join("abcdefghij")}, max_items=10)
 
     assert (stopped.status, stopped.cause.type) == ("stopped", "item_limit") and len(calls) < 10
-    assert stopped.with_max_items(100).resume().status == "complete" and sorted(calls) == list(
+    assert stopped.resume_sync(max_items=100).status == "complete" and sorted(calls) == list(
         "abcdefghij"
     )
 
@@ -3253,8 +3298,11 @@ def as_subgraph(
 ) -> Any:
     """Builds a subgraph definition with the id ``node_id`` from ``record_of(nodes, edges, inputs, outputs)``."""
     title = node_id.replace("-", " ").replace("_", " ").strip().capitalize()
-    return subgraph(node_id, title=title, description="For a test.")(
-        record_of(*nodes, edges=edges, registry=registry, **ports)
+    return subgraph(
+        node_id,
+        record_of(*nodes, edges=edges, registry=registry, **ports),
+        title=title,
+        description="For a test.",
     )
 
 
@@ -3271,7 +3319,7 @@ def test_two_series_into_one_subgraph_node_are_one_problem_with_the_outer_graphs
     (problem,) = compiled.problems
     assert (problem.type, problem.loc, problem.ctx) == (
         "series_not_nested",
-        ("sub",),
+        ("nodes", "sub"),
         {"node_id": "sub", "series": ["d1.result", "d2.result"], "inputs": ["a", "b"]},
     )
     assert "sub/" not in problem.msg
@@ -3325,12 +3373,14 @@ def test_a_loop_over_a_series_returned_inside_a_subgraph_is_named_by_its_inner_s
         outputs={"split": "split.result", "upper": "u2.result"},
     )
 
-    assert {k: v.per_item_of for k, v in compiled.describe().nodes.items()} == {
+    assert {k: v.loops_over for k, v in compiled.describe().nodes.items()} == {
         "e": None,
         "split": None,
-        "u2": "e/split.result",
+        "u2": SubgraphSource(node="e", inside=Source("split", "result")),
     }
-    assert compiled.describe().nodes["u2"].inputs[0].source.series == "e/split.result"
+    assert compiled.describe().nodes["u2"].inputs["text"].source.series == SubgraphSource(
+        node="e", inside=Source("split", "result")
+    )
 
 
 def test_outputs_read_from_branches_inside_a_subgraph_are_described_as_may_be_skipped():
@@ -3339,7 +3389,7 @@ def test_outputs_read_from_branches_inside_a_subgraph_are_described_as_may_be_sk
 
     assert {
         output.name: (output.required, output.default)
-        for output in compiled.describe().nodes["e"].outputs
+        for output in compiled.describe().nodes["e"].outputs.values()
     } == {"no": (False, MISSING), "yes": (False, MISSING)}
 
 
@@ -3382,7 +3432,7 @@ def test_two_branching_nodes_inside_one_subgraph_each_choose_their_own_branch():
     )
     compiled = graph({"id": "e", "node": "two"}, registry=registry_of(decide, inner))
 
-    assert compiled.run({"first": "yes", "second": "no"}).outputs == {
+    assert compiled.run_sync({"first": "yes", "second": "no"}).outputs == {
         "first-yes": "yes",
         "first-no": None,
         "second-yes": None,
@@ -3405,7 +3455,9 @@ def test_a_subgraph_node_wired_from_upstream_needs_every_other_input_wired_too()
     }
     compiled = Graph.compile(record, registry_of(upper, pair, inner))
 
-    assert [(p.type, p.loc) for p in compiled.problems] == [("input_has_no_value", ("e", "b"))]
+    assert [(p.type, p.loc) for p in compiled.problems] == [
+        ("input_has_no_value", ("nodes", "e", "inputs", "b"))
+    ]
 
 
 def _nested() -> Any:
@@ -3436,11 +3488,11 @@ def test_a_nested_subgraph_names_its_inputs_and_outputs_by_the_names_each_graph_
     compiled = _nested()
 
     assert compiled.problems == [] and sorted(compiled.inputs) == ["a", "b", "c"]
-    assert [o.name for o in compiled.describe().nodes["o"].outputs] == ["a", "b", "c"]
+    assert list(compiled.describe().nodes["o"].outputs) == ["a", "b", "c"]
 
 
 def test_a_nested_subgraph_runs_with_its_inputs_and_outputs_named_by_each_graph_record():
-    assert _nested().run({"a": "a", "b": "b", "c": "c"}).results["o"] == {
+    assert _nested().run_sync({"a": "a", "b": "b", "c": "c"}).results["o"] == {
         "a": "A",
         "b": "B",
         "c": "C",
@@ -3461,7 +3513,7 @@ def test_a_series_returned_inside_a_subgraph_in_a_loop_is_returned_per_item_wire
         registry=registry_of(split, join, wired_inside),
         text="a/b,c",
     )
-    assert run.graph.describe().nodes["sub"].per_item_of == "docs.result"
+    assert run.graph.describe().nodes["sub"].loops_over == Source("docs", "result")
     assert run.results["sub"]["result"] == ["a+b", "c"]
 
     constant_inside = as_subgraph(
@@ -3529,7 +3581,7 @@ def test_inputs_from_a_document_and_from_its_lines_call_the_subgraph_per_line():
         registry=registry_of(split, upper, pair, shout, inner),
         text="a,b|c",
     )
-    assert run.graph.describe().nodes["sub"].per_item_of == "lines.result"
+    assert run.graph.describe().nodes["sub"].loops_over == Source("lines", "result")
     assert run.results["sub"]["result"] == [["A,B:A", "A,B:B"], ["C:C"]]
 
 
@@ -3543,7 +3595,7 @@ def test_a_series_into_a_subgraphs_series_input_is_collected_and_the_subgraph_ru
         text="a,b",
     )
     assert (
-        run.graph.describe().nodes["sub"].per_item_of is None
+        run.graph.describe().nodes["sub"].loops_over is None
         and run.results["sub"]["result"] == "a+b"
     )
 
@@ -3562,10 +3614,9 @@ def test_a_subgraph_reading_a_series_whole_and_per_item_gets_the_whole_series_on
         registry=registry_of(split, upper, join, inner),
         text="a,b",
     )
-    assert (
-        set(run.graph.describe().nodes) == {"docs", "sub"}
-        and run.graph.describe().nodes["sub"].per_item_of == "docs.result"
-    )
+    assert set(run.graph.describe().nodes) == {"docs", "sub"} and run.graph.describe().nodes[
+        "sub"
+    ].loops_over == Source("docs", "result")
     assert run.results["sub"] == {"u": ["A", "B"], "j": ["a+b", "a+b"]}
 
 
@@ -3593,8 +3644,8 @@ def test_a_subgraph_in_a_loop_gives_what_its_nodes_give_in_the_outer_graph_itsel
         text="a/b;c,d",
     )
     assert subgraph_run.results["e"]["result"] == flat_run.results["p"]["result"]
-    assert (
-        subgraph_run.graph.describe().nodes["e"].per_item_of == "s.result"
+    assert subgraph_run.graph.describe().nodes["e"].loops_over == Source(
+        "s", "result"
     )  # the loop the subgraph node is wired into; its own loops stay inside it
 
 
@@ -3653,7 +3704,7 @@ def test_a_subgraph_with_an_output_per_inner_item_and_one_per_call_runs_per_item
         outputs={"count": "count.result", "shout": "shout.result"},
     )
     registry = registry_of(split, names, case, greet, count, shout)
-    registry.add(subgraph("inner", title="Inner", description="For a test.")(inner))
+    registry.add(subgraph("inner", inner, title="Inner", description="For a test."))
     graph = Graph.compile(
         make_graph(
             split,
@@ -3663,8 +3714,8 @@ def test_a_subgraph_with_an_output_per_inner_item_and_one_per_call_runs_per_item
         ),
         registry,
     )
-    assert graph.describe().nodes["inner"].per_item_of == "split.result"
-    assert graph.run().results["inner"] == {
+    assert graph.describe().nodes["inner"].loops_over == Source("split", "result")
+    assert graph.run_sync().results["inner"] == {
         "count": [2, 2],
         "shout": [["IDA A-1", "BO A-1"], ["IDA B-2", "BO B-2"]],
     }
@@ -3701,7 +3752,7 @@ def test_an_inner_node_collecting_an_inner_series_and_the_subgraph_input_gets_th
             registry=registry_of(split, each, two_series, inner),
         )
         assert compiled.problems == []
-        found.append(compiled.run({"text": "a,b"}).outputs)
+        found.append(compiled.run_sync({"text": "a,b"}).outputs)
     assert found[0] == found[1] == {"result": "x,y+a,b"}
 
 
@@ -3731,7 +3782,7 @@ def test_a_subgraph_node_listed_before_its_upstream_node_compiles_and_runs_the_s
             registry,
         )
         assert compiled.problems == []
-        found.append(compiled.run({"text": "a,b"}).outputs)
+        found.append(compiled.run_sync({"text": "a,b"}).outputs)
     assert found[0] == found[1]
 
 
@@ -3776,10 +3827,10 @@ def test_a_contact_with_no_email_is_not_mailed_and_keeps_its_row_in_the_collecte
         registry=registry_of(contacts, records, mail, collect),
     )
     assert compiled.problems == []
-    run = compiled.run({"text": CSV})
+    run = compiled.run_sync({"text": CSV})
 
     assert run.status == "complete" and mailed == ["ida@x", "nina@x"]
-    assert run.none_input_calls == [NoneInputCall(loc=("m", 1), input="email")]
+    assert run.left_out == [LeftOut(loc=("m", 1), input="email")]
     sheet = run.outputs["result"]
     assert sheet.select("name", "sent").to_dicts() == [
         {"name": "Ida", "sent": True},
@@ -3820,7 +3871,7 @@ def test_a_document_with_no_lines_counts_zero_and_its_count_is_called():
     )
 
     assert run.results["c"]["result"] == [2, 0, 1] and counted == [2, 0, 1]
-    assert run.outputs == {"result": 3} and run.none_input_calls == []
+    assert run.outputs == {"result": 3} and run.left_out == []
 
 
 def test_an_approval_per_line_of_each_document_pauses_saves_resumes_and_a_new_document_asks_only_its_own_lines():
@@ -3853,7 +3904,7 @@ def test_an_approval_per_line_of_each_document_pauses_saves_resumes_and_a_new_do
     )
     assert compiled.problems == []
 
-    paused = compiled.run({"folder": "a1,a2|b1"})
+    paused = compiled.run_sync({"folder": "a1,a2|b1"})
     assert paused.status == "waiting"
     assert [(w.loc[0], w.loc[1:], w.prompt) for w in paused.waiting] == [
         ("a", (0, 0), "approve a1?"),
@@ -3863,20 +3914,20 @@ def test_an_approval_per_line_of_each_document_pauses_saves_resumes_and_a_new_do
 
     saved = Run.from_json(paused.to_json(), compiled)
     assert [w.id for w in saved.waiting] == [w.id for w in paused.waiting]
-    done = saved.with_answers(
+    done = saved.answer(
         {w.id: "no" if w.prompt == "approve a2?" else "yes" for w in saved.waiting}
-    ).resume()
+    ).resume_sync()
     assert done.status == "complete" and done.results["a"]["result"] == [["yes", "no"], ["yes"]]
     assert done.outputs == {"result": [1, 1]}
 
     asked.clear()
-    again = done.again({"folder": "a1,a2|new1,new2|b1"})
+    again = done.again_sync({"folder": "a1,a2|new1,new2|b1"})
     assert again.status == "waiting" and asked == ["new1", "new2"]
     assert [(w.loc[1:], w.prompt) for w in again.waiting] == [
         ((1, 0), "approve new1?"),
         ((1, 1), "approve new2?"),
     ]
-    finished = again.with_answers({w.id: "yes" for w in again.waiting}).resume()
+    finished = again.answer({w.id: "yes" for w in again.waiting}).resume_sync()
     assert finished.results["a"]["result"] == [["yes", "no"], ["yes", "yes"], ["yes"]]
     assert finished.outputs == {"result": [1, 2, 1]}
 
@@ -3906,7 +3957,7 @@ def test_a_collecting_node_over_no_items_waits_for_a_value_its_loop_reads_from_o
         registry=registry_of(split, mark, pair, count),
     )
     assert compiled.problems == []
-    paused = compiled.run({"text": ""})
+    paused = compiled.run_sync({"text": ""})
     assert paused.status == "waiting" and CALLED == []
-    done = paused.with_answers(paused.waiting[0], "!").resume()
+    done = paused.answer(paused.waiting[0], "!").resume_sync()
     assert done.status == "complete" and done.results["n"]["result"] == 0 and CALLED == ["count 0"]

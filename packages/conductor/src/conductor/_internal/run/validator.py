@@ -2,10 +2,9 @@
 forget or go up to.
 
 ``EdgeValidator`` checks a value an edge brings to an input when the graph's types can't vouch for it.
-``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.with_answers``, ``run.with_decline`` and
+``WaitingIdValidator`` reads the id a host names a waiting call by, in ``run.answer``, ``run.decline`` and
 ``graph.answers_as_json``.
 ``NodeIdsValidator`` checks the node ids a host gives as ``forget=`` or ``up_to=``.
-``YesOrNoValidator`` checks ``only_costs_nothing=``.
 
 When a graph is compiled, each edge is checked: the output's type must fit the input's type. Often that's enough
 to know every value will be fine. Sometimes it isn't, and then the value is checked at run time, before the call.
@@ -24,17 +23,19 @@ exactly the polars types ``R``'s own frame has; the table's own checks still hol
 keeps each cell (``with_rows_checked``).
 
 Compiling checks that each edge's types fit. Which inputs still need a check at run time is worked out once, when
-the run blueprint is built, by ``EdgeValidator.of``. The validator is built then, and called before each call of the
-node.
+the run blueprint is built, by ``ValueCheck.of``. The validator is built then, and called before each call of the
+node. An edge from a graph input follows the same rule, so an ``int`` a caller gives reaches a ``float`` input as a
+``float``.
 """
 
 from __future__ import annotations
 
 import functools
 from collections.abc import Collection, Iterable, Mapping
-from typing import Any, assert_never
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, final
 
-from pydantic import StrictBool, StrictStr, TypeAdapter, ValidationError
+from pydantic import StrictStr, TypeAdapter, ValidationError
 
 from conductor._internal.base import (
     READ_BY_NAME,
@@ -47,7 +48,6 @@ from conductor._internal.base import (
     parse_waiting_id,
 )
 from conductor._internal.graph import CollectingInput, EdgeInput
-from conductor._internal.port import Port
 from conductor._internal.problem import (
     InvalidCallError,
     argument_errors,
@@ -57,35 +57,66 @@ from conductor._internal.problem import (
 from conductor._internal.table import is_bare_table_row, with_rows_checked
 from conductor._internal.types import Type
 
+if TYPE_CHECKING:
+    from .blueprint import BlueprintInput
 
-def _demands_more(node_input: EdgeInput | CollectingInput) -> bool:
-    """Whether an input's type asks for more than the outputs wired to it promise.
 
-    If it does, the node's edge validator checks the input's value before each call.
+@final
+@dataclass(frozen=True, slots=True)
+class ValueCheck:
+    """What one input checks each value by, where the graph's types can't vouch that it is one of the input's already.
 
-    Every ``str`` is already a valid ``str | None``, so an edge from ``-> str`` into ``line: str | None`` needs no
-    check. An edge from ``-> int`` into ``Annotated[int, Param(le=3)]`` does, and so does an edge from ``-> Any``.
-
-    An input that collects a loop gets one item of its value from each edge, not the whole value. Then each output
-    is compared with the input's item type, which for a table is its row type.
+    Attributes:
+        type: The type of the value, which says what is wrong with one it refuses.
+        read_by: The type that checks and converts the value. It is ``type``, but for a table of rows that its sources
+            checked already.
     """
-    port, sources = node_input.port, [edge.type for edge in node_input.sources]
-    match node_input:
-        case EdgeInput():
-            return not all(port.whole.holds(source) for source in sources)
-        case CollectingInput():
-            item = port.type if port.whole.row is None else port.whole.row
-            return not all(item.holds(source) for source in sources)
-        case _:
-            assert_never(node_input)
+
+    type: Type
+    read_by: Type
+
+    @classmethod
+    def of(cls, node_input: EdgeInput | CollectingInput) -> ValueCheck | None:
+        """Returns the check of an input, or ``None`` when every value that arrives is a value of its type already.
+
+        Every ``str`` is already a valid ``str | None``, so an edge from ``-> str`` into ``line: str | None`` needs no
+        check. An edge from ``-> int`` into ``Annotated[int, Param(le=3)]`` or into ``float`` does, and so does an edge
+        from ``-> Any``.
+
+        An input that collects a loop gets one item of its value from each edge, not the whole value. Then each output
+        is compared with the input's item type, which for a table is its row type. A table input that collects rows
+        always has a check, since its rows are made into a table there. Where its row type names columns and every
+        output wired to it declares that row type, it is read by its type for rows already that row type's values
+        (``with_rows_checked``), so the cells aren't checked again. A bare table's rows are read as they come, since
+        their keys must be text.
+        """
+        port, whole = node_input.port, node_input.port.whole
+        collected_row = whole.row if isinstance(node_input, CollectingInput) else None
+        expected = whole
+        if isinstance(node_input, CollectingInput):
+            expected = port.type if collected_row is None else collected_row
+        if not all(expected.holds(edge.type) for edge in node_input.sources):
+            return cls(whole, whole)
+        if collected_row is None:
+            return None
+        if is_bare_table_row(collected_row.hint):
+            return cls(whole, whole)
+        return cls(whole, Type(with_rows_checked(whole.hint)))
+
+    def of_item(self) -> ValueCheck:
+        """Returns the check of one item, for the check of a ``Series``."""
+        assert self.type.item is not None and self.read_by.item is not None, "a Series has items"
+        return ValueCheck(self.type.item, self.read_by.item)
 
 
 class EdgeValidator(Validator[dict[str, Any], dict[str, Any]]):
     """A validator for the arguments of a node's call, for the inputs the graph's types can't vouch for and the
     table inputs that collect rows.
 
-    It checks each of those inputs against the input's type, and returns the arguments with the checked values. A
-    value whose class is exactly one of the type's plain classes is kept as it is, and so is ``SKIPPED``.
+    It checks each of those inputs by its checks (``BlueprintInput.checks``), and returns the arguments with the checked
+    values. An input inside a subgraph may have several: the subgraph node's input reads the value first, and then its
+    own type does. A value whose class is exactly one of the type's plain classes is kept as it is, and so is
+    ``SKIPPED``.
 
     ``EdgeValidator.of`` builds one for each node that needs it. That happens once, with the run blueprint.
 
@@ -95,52 +126,35 @@ class EdgeValidator(Validator[dict[str, Any], dict[str, Any]]):
     """
 
     @classmethod
-    def of(cls, inputs: Mapping[str, EdgeInput | CollectingInput]) -> EdgeValidator | None:
-        """Returns the edge validator for a node, or ``None`` if it needs none.
-
-        The validator checks each input whose type asks for more than the outputs wired to it promise. A table
-        input that collects rows is read too, since its rows are made into a table there. Where its row type names
-        columns and every output wired to it declares that row type, it is read by its type for rows already that row
-        type's values (``with_rows_checked``), so the cells aren't checked again. A bare table's rows are read as they come, since their keys must be text. If no input
-        needs any of this, this returns ``None``.
+    def of(cls, inputs: Mapping[str, BlueprintInput]) -> EdgeValidator | None:
+        """Returns the edge validator for a node, or ``None`` if none of its inputs has a check.
 
         Args:
-            inputs: The node's inputs that get their values through edges, by name.
+            inputs: What each of the node's inputs reads, by name.
         """
-        read: dict[str, tuple[Port, Type]] = {}
-        for name, node_input in inputs.items():
-            whole = node_input.port.whole
-            if _demands_more(node_input):
-                read[name] = (node_input.port, whole)
-            elif isinstance(node_input, CollectingInput) and (row := whole.row) is not None:
-                read[name] = (
-                    node_input.port,
-                    whole if is_bare_table_row(row.hint) else Type(with_rows_checked(whole.hint)),
-                )
-        return cls(read) if read else None
+        checks = [(name, check) for name, each in inputs.items() for check in each.checks]
+        return cls(checks) if checks else None
 
-    def __init__(self, inputs: Mapping[str, tuple[Port, Type]]) -> None:
-        """Builds the validator for ``inputs``: by name, each input to check and the type its value is checked by,
-        which for a table of rows its sources already checked is the table for rows already its row type's values
-        (``with_rows_checked``)."""
-        self._inputs = tuple(
+    def __init__(self, checks: Iterable[tuple[str, ValueCheck]]) -> None:
+        """Builds the validator for ``checks``: each with the input it is for, in the order they are made."""
+        self._checks = tuple(
             (
                 name,
-                port.whole,
-                port.whole.exact_classes,
-                functools.partial(checked_by.argument_validator.validate_python, **READ_BY_NAME),
+                check.type,
+                check.type.exact_classes,
+                functools.partial(check.read_by.argument_validator.validate_python, **READ_BY_NAME),
             )
-            for name, (port, checked_by) in inputs.items()
+            for name, check in checks
         )
 
     def __call__(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Returns a copy of ``arguments``, with each of the validator's inputs checked against its type.
+        """Returns a copy of ``arguments``, with each of the validator's inputs checked by its checks.
 
         Raises:
             InvalidCallError: See the class.
         """
         read = dict(arguments)
-        for name, whole, exact, validate in self._inputs:
+        for name, whole, exact, validate in self._checks:
             value = read[name]
             if value is SKIPPED or type(value) in exact:
                 continue
@@ -184,7 +198,7 @@ _KEYED_BY_IDS = TypeAdapter(dict[str, dict[StrictStr, Any]])
 
 
 class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndexes, str | None]]]):
-    """A validator for the ids a host names waiting calls by: in ``run.with_answers``, ``run.with_decline``
+    """A validator for the ids a host names waiting calls by: in ``run.answer``, ``run.decline``
     and ``graph.answers_as_json``.
 
     It is called with the argument that holds them: one id given alone, or a mapping keyed by ids. Each id must be
@@ -204,7 +218,7 @@ class WaitingIdValidator(Validator[Any, dict[str, tuple[Loc, NodePath, ItemIndex
         """Builds the validator for the ids one function is given.
 
         Args:
-            function: The function, such as ``run.with_decline``, for the refusal's message.
+            function: The function, such as ``run.decline``, for the refusal's message.
             argument: The argument the ids are given in, as the function's signature names it.
             keyed: Whether the argument is a mapping keyed by ids, rather than one id.
         """
@@ -238,7 +252,7 @@ class NodeIdsValidator(Validator[Any, frozenset[NodePath]]):
 
     Raises (when called):
         InvalidCallError: One ``invalid_argument`` when they aren't given that way. Else ``node_not_in_graph`` for
-            each text that names none of the nodes, in the order given, with the argument first in its ``loc``.
+            each text that names none of the nodes, in the order given, at the argument and the text's index in it.
     """
 
     def __init__(self, nodes: Collection[NodePath], *, function: str, argument: str) -> None:
@@ -259,38 +273,11 @@ class NodeIdsValidator(Validator[Any, frozenset[NodePath]]):
         """
         named = _read_argument(_NODE_IDS, self._function, self._argument, given)
         paths = {node_id: parse_node_path(node_id) for node_id in named}
-        unknown = [node_id for node_id, path in paths.items() if path not in self._nodes]
+        unknown = [
+            call_problems.node_not_in_graph(self._argument, index, node_id=node_id)
+            for index, node_id in enumerate(named)
+            if paths[node_id] not in self._nodes
+        ]
         if unknown:
-            raise InvalidCallError(
-                [
-                    call_problems.node_not_in_graph(self._argument, node_id, node_id=node_id)
-                    for node_id in unknown
-                ]
-            )
+            raise InvalidCallError(unknown)
         return frozenset(paths.values())
-
-
-#: The argument that is a yes or no, by its name.
-_YES_OR_NO = TypeAdapter(dict[str, StrictBool])
-
-
-class YesOrNoValidator(Validator[Any, bool]):
-    """A validator for an argument that is ``True`` or ``False``: ``only_costs_nothing=``.
-
-    Anything else is refused, ``"no"``, ``1`` and ``None`` included.
-
-    Raises (when called):
-        InvalidCallError: One ``invalid_argument``.
-    """
-
-    def __init__(self, *, function: str, argument: str) -> None:
-        """Builds the validator for the argument ``argument`` of ``function``, for the refusal's message."""
-        self._function, self._argument = function, argument
-
-    def __call__(self, given: Any) -> bool:
-        """Returns ``given``, a ``bool``.
-
-        Raises:
-            InvalidCallError: See the class.
-        """
-        return _read_argument(_YES_OR_NO, self._function, self._argument, given)

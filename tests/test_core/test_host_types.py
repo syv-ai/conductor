@@ -13,15 +13,18 @@ from http import HTTPStatus
 from ipaddress import IPv4Address
 from pathlib import Path
 from re import Pattern
-from typing import Annotated, Any, Generic, Literal, NotRequired, TypedDict, TypeVar
+from typing import Annotated, Any, Generic, Literal, NamedTuple, NotRequired, TypedDict, TypeVar
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import polars as pl
 import pytest
 from conductor import (
     Ask,
     Graph,
+    InvalidCallError,
     NodeDeclarationError,
+    Param,
     Run,
     Series,
     Table,
@@ -42,6 +45,8 @@ from pydantic import (
     IPvAnyAddress,
     NaiveDatetime,
     PastDate,
+    PlainSerializer,
+    PlainValidator,
     PostgresDsn,
     computed_field,
     field_serializer,
@@ -131,7 +136,7 @@ def test_a_class_declared_with_host_type_is_a_fields_type_under_its_id(
     def f(value: held) -> str:  # type: ignore[valid-type]
         return ""
 
-    (described,) = declared(f).describe().inputs
+    (described,) = declared(f).describe().inputs.values()
     assert described.type == type_id
 
 
@@ -143,9 +148,9 @@ def test_a_subclass_of_a_builtin_needs_no_schema_of_its_own_and_its_own_check_ru
     registry = registry_of(short)
     graph = Graph.compile(make_graph(short), registry)
 
-    assert type(graph.run({"text": "hello"}).outputs["result"]) is Text
+    assert type(graph.run_sync({"text": "hello"}).outputs["result"]) is Text
     with pytest.raises(Exception) as refused:
-        graph.run({"text": "x" * 21})
+        graph.run_sync({"text": "x" * 21})
     assert refused.value.problems[0].type == "invalid_input"
 
 
@@ -179,7 +184,7 @@ def test_a_generic_pydantic_model_is_named_by_its_declared_id_and_its_arguments(
         return ""
 
     registry = registry_of(declared(f))
-    assert [i.type for i in declared(f).describe().inputs] == ["box[int]", "box[str]"]
+    assert [i.type for i in declared(f).describe().inputs.values()] == ["box[int]", "box[str]"]
     assert {"box[int]", "box[str]"} <= set(registry.types)
 
 
@@ -205,6 +210,9 @@ def _faults(build: Any) -> list[tuple[str, list[str | int]]]:
         ("date", "conductors_own_type_id"),
         ("list[int]", "type_id_not_one_word"),
         ("a b", "type_id_not_one_word"),
+        ("a\n", "type_id_not_one_word"),
+        ("row", "conductors_own_type_id"),
+        ("Literal", "conductors_own_type_id"),
         ("a|b", "type_id_not_one_word"),
         ("", "type_id_not_one_word"),
     ],
@@ -262,7 +270,8 @@ def test_a_plain_class_pydantic_cant_validate_fails_at_the_class_statement() -> 
                 self.path = path
 
     refused = _refused(build)
-    assert refused.problems[0].type == "host_type_not_supported" and "Handle" in str(refused)
+    assert refused.problems[0].type == "type_not_supported_by_pydantic"
+    assert "Handle" in str(refused)
 
 
 def test_host_type_written_under_dataclass_fails_at_the_class_statement_and_says_to_put_it_on_top() -> (
@@ -277,80 +286,298 @@ def test_host_type_written_under_dataclass_fails_at_the_class_statement_and_says
     refused = _refused(build)
     assert refused.problems[
         0
-    ].type == "host_type_not_supported" and "@host_type above @dataclass" in str(refused)
+    ].type == "type_not_supported_by_pydantic" and "@host_type above @dataclass" in str(refused)
 
 
 def test_a_class_python_lets_nobody_write_on_is_refused_with_the_way_out() -> None:
-    refused = _refused(lambda: host_type("ordered", title="Ordered")(OrderedDict))
-    assert refused.problems[
-        0
-    ].type == "type_declaration_not_writable" and "a class of your own" in str(refused)
+    for cls in (OrderedDict, np.float64):  # pydantic checks the second one as a float
+        refused = _refused(lambda cls=cls: host_type("library-class", title="Library class")(cls))
+        (problem,) = refused.problems
+        assert problem.type == "type_declaration_not_writable"
+        assert "a class of your own" in problem.msg
 
 
-def test_a_class_that_is_not_declared_fails_at_node_naming_the_class_and_the_line_to_write() -> (
-    None
-):
-    @dataclasses.dataclass
-    class Plain:
-        x: float
+class Person(BaseModel, frozen=True):
+    name: str
 
-    def f(values: list[Plain]) -> str:
-        return ""
 
-    refused = _refused(lambda: declared(f))
-    assert (
-        refused.problems[0].type == "type_not_named"
-        and "Plain" in str(refused)
-        and '@host_type("plain", title="Plain")' in str(refused)
-    )
+@dataclasses.dataclass(frozen=True)
+class DeliveryAddress:
+    city: str
+
+
+@pydantic_dataclass(frozen=True)
+class Parcel:
+    grams: int
+
+
+class Size(Enum):
+    SMALL = "s"
+    LARGE = "l"
+
+
+class Kørsel(BaseModel, frozen=True):
+    km: int
+
+
+class Pair(BaseModel, Generic[T], frozen=True):
+    one: T
+    other: T
+
+
+class Rich(Money):
+    """A frozen model whose parent is declared with ``@host_type``."""
+
+    note: str = ""
 
 
 @pytest.mark.parametrize(
-    ("name", "line"),
+    ("hint", "type_id", "title"),
     [
-        ("InvoiceLine", '@host_type("invoice-line", title="Invoice line")'),
-        ("IPAddress", '@host_type("ip-address", title="IP address")'),
-        ("Date", '@host_type("date-type", title="Date")'),
+        (Person, "Person", "Person"),
+        (DeliveryAddress, "DeliveryAddress", "Delivery address"),
+        (Parcel, "Parcel", "Parcel"),
+        (Size, "Size", "Size"),
+        (Kørsel, "Kørsel", "Kørsel"),
+        (Pair[int], "Pair[int]", "Pair"),
+        (Pair[Person], "Pair[Person]", "Pair"),
+        (Rich, "Rich", "Rich"),
     ],
 )
-def test_the_line_a_class_that_is_not_declared_is_told_to_write_declares_it(
-    name: str, line: str
+def test_a_model_a_dataclass_and_an_enum_are_types_by_their_class_names(
+    hint: Any, type_id: str, title: str
 ) -> None:
-    """The refusal suggests an id and a title made from the class's name, and pasting them declares the class.
+    @node("pass")
+    def passes(value: hint, more: list[hint]) -> hint | None:  # type: ignore[valid-type]
+        return value
 
-    ``Date`` would give ``"date"``, which is one of conductor's own ids, so it gets ``-type`` after it.
-    """
-    undeclared = dataclasses.make_dataclass(name, [("x", float)], frozen=True)
+    registry = registry_of(passes)
+    described = passes.describe()
+    (value, more), (result,) = described.inputs.values(), described.outputs.values()
 
-    def f(value: undeclared) -> str:  # type: ignore[valid-type]
+    assert (value.type, more.type, result.type) == (type_id, f"list[{type_id}]", type_id)
+    assert {each.id: each.title for each in registry.describe().types.values()}[type_id] == title
+
+
+def test_a_value_of_an_undeclared_class_travels_and_a_saved_run_reads_it_back() -> None:
+    @node("deliver")
+    def deliver(person: Person, to: list[DeliveryAddress], size: Size) -> Pair[Person]:
+        return Pair[Person](one=person, other=Person(name=f"{to[0].city} {size.value}"))
+
+    registry = registry_of(deliver)
+    record = {
+        "inputs": {
+            "person": {"type": "Person"},
+            "to": {"type": "list[DeliveryAddress]"},
+            "size": {"type": "Size"},
+        },
+        "nodes": {
+            "deliver": {
+                "node": "deliver",
+                "inputs": {name: {"graph_input": name} for name in ("person", "to", "size")},
+            }
+        },
+        "outputs": {"pair": {"node": "deliver", "output": "result"}},
+    }
+    graph = Graph.compile(record, registry)
+    run = graph.run_sync({"person": {"name": "Ida"}, "to": [{"city": "Aarhus"}], "size": "s"})
+
+    assert graph.problems == []
+    assert run.outputs == {"pair": Pair(one=Person(name="Ida"), other=Person(name="Aarhus s"))}
+    assert Run.from_json(run.to_json(), graph).outputs == run.outputs
+
+
+def test_a_subclass_lands_on_its_parent_and_a_parents_declaration_isnt_inherited() -> None:
+    @node("earn")
+    def earn(amount: float) -> Rich:
+        return Rich(amount=amount, note="paid")
+
+    @node("spend")
+    def spend(money: Money) -> float:
+        return money.amount
+
+    graph = Graph.compile(make_graph(earn, spend), registry_of(earn, spend))
+
+    assert (earn.describe().outputs["result"].type, spend.describe().inputs["money"].type) == (
+        "Rich",
+        "money",
+    )
+    assert graph.run_sync({"amount": 2.5}).outputs == {"result": 2.5}
+
+
+def test_two_classes_of_one_name_in_a_registry_are_refused_and_told_to_take_an_id() -> None:
+    def another() -> type:
+        class Person(BaseModel, frozen=True):
+            email: str
+
+        return Person
+
+    other = another()
+
+    @node("one")
+    def one(person: Person) -> str:
         return ""
 
-    refused = _refused(lambda: declared(f))
-    assert line in str(refused)
-    problem = refused.problems[0]
-    host_type(problem.ctx["suggested_id"], title=problem.ctx["suggested_title"])(undeclared)
-    assert declared(f).describe().inputs[0].type == problem.ctx["suggested_id"]
+    @node("two")
+    def two(person: other) -> str:  # type: ignore[valid-type]
+        return ""
+
+    (problem,) = _refused(lambda: registry_of(one, two)).problems
+
+    assert (problem.type, problem.ctx["id"]) == ("duplicate_type_id", "Person")
+    assert "with @host_type" in problem.msg
 
 
-def test_a_subclass_does_not_inherit_its_parents_declaration() -> None:
-    class Rich(Money):
-        note: str = ""
+@pytest.mark.parametrize(
+    ("name", "code", "line"),
+    [
+        ("Table", "conductors_own_type_id", '@host_type("Table-type", title="Table")'),
+        ("Path", "conductors_own_type_id", '@host_type("Path-type", title="Path")'),
+        ("Row of 2", "type_id_not_one_word", '@host_type("Row-of", title="Row of 2")'),
+    ],
+)
+def test_a_class_whose_name_cant_be_an_id_is_told_the_declaration_to_write(
+    name: str, code: str, line: str
+) -> None:
+    named = dataclasses.make_dataclass("Named", [("x", float)], frozen=True)
+    named.__name__ = name
 
-    def f(value: Rich) -> str:
+    def f(value: named) -> str:  # type: ignore[valid-type]
         return ""
 
     (problem,) = _refused(lambda: declared(f)).problems
-    assert problem.type == "type_not_named" and "a subclass doesn't inherit it" in problem.msg
+    assert (problem.type, [e["type"] for e in problem.ctx["errors"]]) == (
+        "type_name_not_an_id",
+        [code],
+    )
+    assert line in problem.msg
+    host_type(problem.ctx["suggested_id"], title=problem.ctx["suggested_title"])(named)
+    assert declared(f).describe().inputs["value"].type == problem.ctx["suggested_id"]
+
+
+class InvoiceNumber(str):
+    pass
+
+
+class IPRange:
+    """A class that says only to pydantic how it is checked."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> core_schema.CoreSchema:
+        return core_schema.is_instance_schema(cls)
+
+
+class Spot(NamedTuple):
+    x: int
+
+
+@pytest.mark.parametrize(
+    ("undeclared", "line"),
+    [
+        (InvoiceNumber, '@host_type("InvoiceNumber", title="Invoice number")'),
+        (IPRange, '@host_type("IPRange", title="IP range")'),
+        (Spot, '@host_type("Spot", title="Spot")'),
+    ],
+)
+def test_any_other_class_is_told_the_declaration_to_write(undeclared: Any, line: str) -> None:
+    def f(values: list[undeclared]) -> str:  # type: ignore[valid-type]
+        return ""
+
+    (problem,) = _refused(lambda: declared(f)).problems
+    assert problem.type == "type_not_named" and line in problem.msg
     assert problem.ctx.keys() == {"cls", "suggested_id", "suggested_title"}
 
 
-def test_a_hook_that_returns_a_class_that_is_not_declared_is_the_hooks_failure() -> None:
-    @dataclasses.dataclass
-    class Plain:
-        x: float
+class Link:
+    """A library's class: pydantic can't check it, and it isn't the host's to change."""
 
+    def __init__(self, url: "str | Link") -> None:
+        self.url = url.url if isinstance(url, Link) else url
+
+    def __str__(self) -> str:
+        return self.url
+
+
+class Reference(str):
+    """A host's text with no ``@host_type``."""
+
+
+_LINK_SAID = Annotated[Link, PlainValidator(Link), PlainSerializer(str, return_type=str)]
+
+
+@pytest.mark.parametrize("hint", [Link, Link | None, dict[str, Link], Series[Link], _LINK_SAID])
+def test_a_class_pydantic_cant_check_is_told_so_before_any_host_type(hint: Any) -> None:
+    """``@host_type`` refuses the class too, so the first refusal doesn't ask for one: the two are one problem."""
+    (on_a_port,) = _refused(lambda: declared(_an_input(hint))).problems
+    (on_the_class,) = _refused(lambda: host_type("link", title="Link")(Link)).problems
+
+    assert on_a_port.type == on_the_class.type == "type_not_supported_by_pydantic"
+    assert (on_a_port.msg, on_a_port.ctx) == (on_the_class.msg, on_the_class.ctx)
+    assert "Write @host_type" not in on_a_port.msg
+
+
+def test_a_librarys_class_goes_in_a_model_whose_field_says_how_it_is_checked() -> None:
+    class Page(BaseModel):
+        link: _LINK_SAID  # type: ignore[valid-type]
+
+    @node("page")
+    def page(url: str) -> Page:
+        return Page(link=url)
+
+    @node("address")
+    def address(page: Page) -> str:
+        return str(page.link)
+
+    registry = registry_of(page, address)
+    graph = Graph.compile(make_graph(page, address), registry)
+    run = graph.run_sync({"url": "https://a.dk"})
+    given = Graph.compile(make_graph(address), registry).run_sync({"page": Page(link="a")})
+
+    assert run.outputs == {"result": "https://a.dk"} and given.outputs == {"result": "a"}
+    assert str(Run.from_json(run.to_json(), graph).results["page"]["result"].link) == "https://a.dk"
+
+
+@pytest.mark.parametrize(
+    "use",
+    [lambda cls: declared(_an_input(cls)), host_type("parcel", title="Parcel")],
+    ids=["on a port", "under @host_type"],
+)
+@pytest.mark.parametrize(
+    ("hint", "cls", "refused_as"),
+    [
+        (Link, Link, "type_not_supported_by_pydantic"),
+        (Link | None, Link, "type_not_supported_by_pydantic"),
+        (dict[str, list[Link]], Link, "type_not_supported_by_pydantic"),
+        (Reference, Reference, "type_not_named"),
+    ],
+    ids=["the class", "or None", "deep inside", "a text of the host's"],
+)
+def test_a_class_in_a_dataclasss_field_is_refused_as_it_is_on_a_port(
+    use: Any, hint: Any, cls: type, refused_as: str
+) -> None:
+    """The field that says how its own class is checked is let be."""
+    parcel = dataclasses.make_dataclass("Parcel", [("said", _LINK_SAID), ("field", hint)])
+
+    (in_a_field,) = _refused(lambda: use(parcel)).problems
+    (on_a_port,) = _refused(lambda: declared(_an_input(cls))).problems
+
+    assert in_a_field.type == on_a_port.type == refused_as
+    assert (in_a_field.msg, in_a_field.ctx) == (on_a_port.msg, on_a_port.ctx)
+
+
+def test_an_enum_with_no_members_has_no_values_to_take() -> None:
+    def f(value: Enum) -> str:
+        return ""
+
+    assert _refused(lambda: declared(f)).problems[0].type == "choices_invalid"
+
+
+def test_a_hook_that_returns_a_class_that_is_not_declared_is_the_hooks_failure() -> None:
     @node(
-        "made", title="Made", description="For a test.", compute_outputs=lambda: {"result": Plain}
+        "made",
+        title="Made",
+        description="For a test.",
+        compute_outputs=lambda: {"result": InvoiceNumber},
     )
     def made() -> dict[str, Any]:
         return {}
@@ -406,9 +633,9 @@ def test_pydantics_own_types_and_the_standard_librarys_need_no_declaration(
     definition = node("passes", title="Passes", description="For a test.")(passes)
     registry = registry_of(definition)
     graph = Graph.compile(make_graph(definition), registry)
-    run = graph.run({"value": given})
+    run = graph.run_sync({"value": given})
 
-    assert definition.describe().inputs[0].type == type_id
+    assert definition.describe().inputs["value"].type == type_id
     assert run.status == "complete"
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
 
@@ -444,13 +671,13 @@ def test_a_marker_class_is_read_as_the_class_of_its_values_with_its_check() -> N
         ),
         registry,
     )
-    described = closest.describe().inputs
+    described = closest.describe().inputs.values()
 
-    assert aware.describe().inputs[0].type == "datetime"
+    assert aware.describe().inputs["moment"].type == "datetime"
     assert [port.type for port in described] == ["IPv4Address | IPv6Address", "date"]
     assert graph.problems == []
-    assert graph.run({"naive": False}).outputs == {"result": "2026-01-02T03:04:00+00:00"}
-    assert graph.run({"naive": True}).cause.type == "invalid_edge_value"
+    assert graph.run_sync({"naive": False}).outputs == {"result": "2026-01-02T03:04:00+00:00"}
+    assert graph.run_sync({"naive": True}).cause.type == "invalid_edge_value"
 
 
 def test_a_value_of_pydantics_own_class_built_by_hand_is_still_checked() -> None:
@@ -461,7 +688,7 @@ def test_a_value_of_pydantics_own_class_built_by_hand_is_still_checked() -> None
         return ByteSize(-5)
 
     registry = registry_of(size)
-    run = Graph.compile(make_graph(size), registry).run()
+    run = Graph.compile(make_graph(size), registry).run_sync()
 
     assert (run.status, run.cause.type) == ("failed", "invalid_output")
 
@@ -483,80 +710,99 @@ def test_host_type_on_a_class_conductor_names_is_refused_and_says_to_declare_a_s
     assert "the type the signature says" not in str(refused)
 
 
-class _OpenModel(BaseModel):
-    x: int
-
-
-class _ThawedModel(BaseModel, frozen=False):
-    x: int
+class _Meter(BaseModel):
+    readings: list[int]
 
 
 @dataclasses.dataclass
-class _OpenDataclass:
-    x: int
+class _Counter:
+    readings: list[int]
 
 
 @pydantic_dataclass
-class _OpenPydanticDataclass:
-    x: int
+class _Gauge:
+    readings: list[int]
 
 
-@pytest.mark.parametrize(
-    "open_class", [_OpenModel, _ThawedModel, _OpenDataclass, _OpenPydanticDataclass]
-)
-def test_host_type_on_a_dataclass_or_model_that_isnt_frozen_is_refused_and_says_how_to_freeze_it(
-    open_class: type,
-) -> None:
-    """Every node that reads a value gets the same object, so a node never changes a value it is given, and a class
-    that lets a node set its fields is refused where it is declared."""
-    refused = _refused(lambda: host_type("open", title="Open")(open_class))
-
-    assert refused.problems[0].type == "invalid_declaration_argument"
-    assert [(e["type"], e["loc"]) for e in refused.problems[0].ctx["errors"]] == [
-        ("type_not_frozen", ["cls"])
-    ]
-    assert f"cls: {open_class.__qualname__} isn't frozen" in str(refused)
-    assert "@dataclass(frozen=True)" in str(refused)
-    assert "ConfigDict(frozen=True)" in str(refused)
-    assert "model_copy(update=...)" in str(refused)
+class _FrozenMeter(BaseModel, frozen=True):
+    readings: list[int]
 
 
-class _FrozenModel(BaseModel, frozen=True):
-    x: int
-
-
-class _FrozenModelsChild(_FrozenModel):
-    y: int
-
-
-@dataclasses.dataclass(frozen=True)
-class _FrozenDataclass:
-    x: int
-
-
-class _FrozenDataclassesChild(_FrozenDataclass):
+class _FrozenMetersChild(_FrozenMeter):
     pass
 
 
-@pydantic_dataclass(frozen=True)
-class _FrozenPydanticDataclass:
-    x: int
+_CLASSES_WITH_FIELDS = [_Meter, _Counter, _Gauge, _FrozenMeter, _FrozenMetersChild]
 
 
-@pytest.mark.parametrize(
-    "frozen_class",
-    [
-        _FrozenModel,
-        _FrozenModelsChild,
-        _FrozenDataclass,
-        _FrozenDataclassesChild,
-        _FrozenPydanticDataclass,
-    ],
-)
-def test_host_type_takes_a_frozen_dataclass_or_model_and_a_subclass_that_inherits_it(
-    frozen_class: type,
-) -> None:
-    assert host_type("frozen", title="Frozen")(frozen_class) is frozen_class
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_model_or_a_dataclass_is_a_type_frozen_or_not(cls: type) -> None:
+    def read(meter: cls) -> list[cls]:  # type: ignore[valid-type]
+        return [meter]
+
+    described = declared(read).describe()
+
+    assert described.inputs["meter"].type == cls.__name__
+    assert described.outputs["result"].type == f"list[{cls.__name__}]"
+
+
+def test_host_type_takes_a_class_that_isnt_frozen() -> None:
+    @host_type("meter", title="Meter")
+    class Meter(BaseModel):
+        readings: list[int]
+
+    assert declared(_an_input(Meter)).describe().inputs["value"].type == "meter"
+
+
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_node_that_changes_a_constant_or_a_default_changes_no_later_run(cls: Any) -> None:
+    """As with a list, each run has its own copy of what its graph holds."""
+
+    def read(
+        constant: cls,  # type: ignore[valid-type]
+        given: cls,  # type: ignore[valid-type]
+        default: cls = cls(readings=[1]),  # type: ignore[valid-type]  # noqa: B008
+    ) -> str:
+        for meter in (constant, given, default):
+            meter.readings.append(2)
+        return f"{constant.readings} {given.readings} {default.readings}"
+
+    graph = Graph.compile(
+        {
+            "inputs": {"given": {"default": {"readings": [1]}}},
+            "nodes": {
+                "a": {
+                    "node": "x",
+                    "inputs": {
+                        "constant": {"constant": {"readings": [1]}},
+                        "given": {"graph_input": "given"},
+                    },
+                }
+            },
+            "outputs": {"text": {"node": "a", "output": "result"}},
+        },
+        registry_of(declared(read)),
+    )
+
+    for _ in range(2):
+        assert graph.run_sync().outputs == {"text": "[1, 2] [1, 2] [1, 2]"}
+
+
+@pytest.mark.parametrize("cls", _CLASSES_WITH_FIELDS)
+def test_a_run_with_a_value_of_a_class_that_isnt_frozen_is_saved_and_reused(cls: Any) -> None:
+    calls = []
+
+    def make() -> list[cls]:  # type: ignore[valid-type]
+        calls.append(1)
+        return [cls(readings=[1])]
+
+    graph = Graph.compile(make_graph(declared(make)), registry_of(declared(make)))
+
+    run = graph.run_sync()
+    again = Run.from_json(run.to_json(), graph).again_sync()
+
+    assert again.outputs == {"result": [cls(readings=[1])]}
+    assert calls == [1]
 
 
 def test_a_hosts_subclass_of_a_class_conductor_names_is_its_own_type() -> None:
@@ -582,11 +828,11 @@ def test_a_hosts_subclass_of_a_class_conductor_names_is_its_own_type() -> None:
 
     registry = registry_of(fetch, now)
     graph = Graph.compile(make_graph(fetch), registry)
-    run = graph.run({"site": "https://a.example", "at": "2026-01-02T03:04:00"})
-    titles = {described.id: described.title for described in registry.describe().types}
+    run = graph.run_sync({"site": "https://a.example", "at": "2026-01-02T03:04:00"})
+    titles = {described.id: described.title for described in registry.describe().types.values()}
     wired = Graph.compile(make_graph(now, fetch, edges=[("now.result", "fetch.at")]), registry)
 
-    assert [port.type for port in fetch.describe().inputs] == ["site", "local-time"]
+    assert [port.type for port in fetch.describe().inputs.values()] == ["site", "local-time"]
     assert (titles["site"], titles["local-time"]) == ("Site", "Local time")
     assert Run.from_json(run.to_json(), graph).outputs == {"result": Site("https://a.example")}
     assert wired.problems == []
@@ -629,47 +875,49 @@ def test_a_node_returning_a_declared_dataclass_has_one_output_an_edge_reads_whol
         outputs={"north": "north.result", "plot": "plot.result"},
     )
     graph = Graph.compile(record, registry)
-    run = graph.run({"name": "home"})
-    place = registry.subgraph("place", title="Place", description="For a test.")(
-        make_graph(locate, outputs={"where": "locate.result"})
+    run = graph.run_sync({"name": "home"})
+    place = registry.subgraph(
+        "place",
+        make_graph(locate, outputs={"where": "locate.result"}),
+        title="Place",
+        description="For a test.",
     )
     outer = Graph.compile(make_graph(place, plot, edges=[("place.where", "plot.point")]), registry)
 
-    assert [(port.name, port.type) for port in locate.describe().outputs] == [("result", "point")]
-    assert [port.name for port in parts.describe().outputs] == ["x", "y"]
+    assert [(port.name, port.type) for port in locate.describe().outputs.values()] == [
+        ("result", "point")
+    ]
+    assert list(parts.describe().outputs) == ["x", "y"]
     assert run.outputs == {"north": 3.5, "plot": "1.5,2.5"}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
-    (described,) = (each for each in registry.describe().nodes if each.id == "place")
-    assert [(port.name, port.type) for port in described.outputs] == [("where", "point")]
-    assert outer.run({"name": "home"}).outputs == {"result": "1.5,2.5"}
+    described = registry.describe().nodes["place"]
+    assert [(port.name, port.type) for port in described.outputs.values()] == [("where", "point")]
+    assert outer.run_sync({"name": "home"}).outputs == {"result": "1.5,2.5"}
 
 
-def test_an_undeclared_subclass_of_a_declared_dataclass_is_refused_on_a_return_as_on_an_input() -> (
-    None
-):
-    """A subclass doesn't inherit its parent's declaration, and a dataclass with a declaration anywhere among its
-    parents is a type, not a dataclass of outputs, so returning one is ``type_not_named``, as taking one is."""
+def test_a_dataclass_lists_outputs_only_as_the_return_type_itself() -> None:
+    """The return type is where a node says its outputs, and a dataclass there says several. Around it, as in
+    ``| None`` or ``list``, and everywhere else, it is a type. ``@host_type`` makes it one value there too, and is for
+    the class it is written on, so an undeclared subclass of a declared dataclass lists its fields."""
 
     @dataclasses.dataclass(frozen=True)
     class Point3(Point):
         z: float = 0.0
 
-    def returning() -> None:
-        @node("locate", title="Locate", description="For a test.")
-        def locate(name: str) -> Point3:
-            return Point3(1.0, 2.0)
+    def outputs(hint: Any) -> list[tuple[str, str]]:
+        def f(value: Any) -> str:
+            return ""
 
-    def taking() -> None:
-        @node("plot", title="Plot", description="For a test.")
-        def plot(point: Point3) -> str:
-            return "here"
+        f.__annotations__["return"] = hint
+        return [(port.name, port.type) for port in declared(f).describe().outputs.values()]
 
-    returned, taken = _refused(returning), _refused(taking)
-
-    for refused in (returned, taken):
-        assert [(each.type, each.ctx["suggested_id"]) for each in refused.problems] == [
-            ("type_not_named", "point-3")
-        ]
+    assert outputs(DeliveryAddress) == [("city", "str")]
+    assert outputs(DeliveryAddress | None) == [("result", "DeliveryAddress")]
+    assert outputs(list[DeliveryAddress]) == [("result", "list[DeliveryAddress]")]
+    assert outputs(Series[DeliveryAddress]) == [("result", "DeliveryAddress")]
+    assert outputs(Person) == [("result", "Person")]
+    assert outputs(Point) == [("result", "point")]
+    assert outputs(Point3) == [("x", "float"), ("y", "float"), ("z", "float")]
 
 
 def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> None:
@@ -682,16 +930,16 @@ def test_a_node_returning_a_declared_dataclass_is_answered_with_one_value() -> N
 
     registry = registry_of(pick)
     graph = Graph.compile(make_graph(pick), registry)
-    run = graph.run({"name": "home"})
+    run = graph.run_sync({"name": "home"})
     (waiting,) = run.waiting
-    queued = run.with_answers({waiting.id: Point(3, 4)})
+    queued = run.answer({waiting.id: Point(3, 4)})
 
     assert [question.name for question in waiting.questions] == ["result"]
-    assert queued.resume().outputs == {"result": Point(3, 4)}
-    assert run.with_answers({waiting.id: {"x": 3, "y": 4}}).resume().outputs == {
+    assert queued.resume_sync().outputs == {"result": Point(3, 4)}
+    assert run.answer({waiting.id: {"x": 3, "y": 4}}).resume_sync().outputs == {
         "result": Point(3, 4)
     }
-    assert Run.from_json(queued.to_json(), graph).resume().outputs == {"result": Point(3, 4)}
+    assert Run.from_json(queued.to_json(), graph).resume_sync().outputs == {"result": Point(3, 4)}
 
 
 @host_type("wallet", title="Wallet")
@@ -743,9 +991,9 @@ def test_a_series_of_rows_with_a_hosts_class_in_a_cell_runs_and_its_saved_run_re
     )
     registry = registry_of(rows)
     graph = Graph.compile(make_graph(rows), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
     if given == "answered":
-        run = run.with_answers(run.waiting[0], [value]).resume()
+        run = run.answer(run.waiting[0], [value]).resume_sync()
 
     assert run.outputs == {"result": [value]}
     assert Run.from_json(run.to_json(), graph).outputs == {"result": [value]}
@@ -849,7 +1097,7 @@ def test_a_series_of_rows_gives_a_hosts_class_in_a_cell_whether_the_node_returne
     graph = Graph.compile(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.results["rows"] == {"result": [value]}
     assert got == [value]
@@ -874,7 +1122,7 @@ def test_a_table_keeps_a_hosts_class_in_a_cell_as_its_fields_or_its_value(
     table = node("table", title="Table", description="For a test.")(returns)
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [kept]
     assert Run.from_json(run.to_json(), graph).outputs["result"].to_dicts() == [kept]
@@ -890,7 +1138,7 @@ def test_a_frames_column_of_python_objects_is_read_by_each_objects_class() -> No
             return pl.DataFrame({"money": pl.Series(cells, dtype=pl.Object)})
 
         registry = registry_of(table)
-        return Graph.compile(make_graph(table), registry).run({})
+        return Graph.compile(make_graph(table), registry).run_sync({})
 
     refused = returns([object()])
 
@@ -941,7 +1189,7 @@ def test_a_cell_a_model_changes_is_the_changed_value_in_the_table_the_series_and
     graph = Graph.compile(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
-    run = graph.run({})
+    run = graph.run_sync({})
     result = run.results["rows"]["result"]
 
     if declared == "Series":
@@ -996,7 +1244,7 @@ def test_a_frame_returned_for_a_series_of_rows_reads_each_cell_once(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
 
-    assert graph.run({}).outputs == {"result": 10}
+    assert graph.run_sync({}).outputs == {"result": 10}
     assert len(calls) == 10
 
 
@@ -1052,7 +1300,7 @@ def test_a_model_or_none_cell_holding_none_runs_and_reads_back(
         registry.add(counts)
         nodes, edges = [rows, counts], [("rows.result", "counts.rows")]
     graph = Graph.compile(make_graph(*nodes, edges=edges), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
     result = run.results["rows"]["result"]
     kept = [{"money": None if cell is None else {"amount": 1.0}} for cell in cells]
 
@@ -1171,7 +1419,7 @@ def test_a_table_keeps_a_cell_by_the_fields_its_type_declares_at_any_depth(
     table = node("table", title="Table", description="For a test.")(returns)
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [{name: kept}]
     assert Run.from_json(run.to_json(), graph).to_json() == run.to_json()
@@ -1214,7 +1462,7 @@ def _any_table(cells: list[Any]) -> Any:
     ],
 )
 def test_an_any_cell_that_stays_equal_is_kept(cells: list[Any]) -> None:
-    run = _any_table(cells).run({})
+    run = _any_table(cells).run_sync({})
 
     assert run.outputs["result"]["cell"].to_list() == cells
 
@@ -1232,7 +1480,7 @@ def test_an_any_cell_that_stays_equal_is_kept(cells: list[Any]) -> None:
 def test_an_any_cell_of_a_hosts_class_is_kept_as_a_column_of_that_class_is(
     cells: list[Any], read: list[Any]
 ) -> None:
-    run = _any_table(cells).run({})
+    run = _any_table(cells).run_sync({})
 
     assert run.outputs["result"]["cell"].to_list() == read
 
@@ -1257,7 +1505,7 @@ def test_an_any_cell_polars_would_change_fails_the_run_naming_the_column(
 ) -> None:
     """A column of ``Any`` gets the type polars picks for its values, so it is kept only if polars gives each value
     back equal: ``1`` beside ``"x"`` would come back as ``"1"``."""
-    run = _any_table(cells).run({})
+    run = _any_table(cells).run_sync({})
 
     assert (run.cause.type, run.cause.loc) == ("invalid_output", ("table",))
     assert [(e["type"], e["ctx"]["column"], e["ctx"]["cell"]) for e in run.cause.ctx["errors"]] == [
@@ -1299,7 +1547,7 @@ def test_a_series_of_rows_whose_cell_leaves_out_a_not_required_key_reads_back(
     node_rows = node("rows", title="Rows", description="For a test.")(returns)
     registry = registry_of(node_rows)
     graph = Graph.compile(make_graph(node_rows), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs == {"result": rows}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1379,7 +1627,7 @@ def test_a_series_of_rows_of_a_cell_a_table_does_not_keep_is_taken_as_a_list_and
     node_rows = node("rows", title="Rows", description="For a test.")(returns)
     registry = registry_of(node_rows)
     graph = Graph.compile(make_graph(node_rows), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     if returned == "list":
         assert run.outputs == {"result": rows}
@@ -1411,7 +1659,7 @@ def test_a_table_cell_whose_type_holds_itself_is_kept_as_deep_as_its_value(retur
     table = node("table", title="Table", description="For a test.")(returns)
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [{"deep": [[[]]]}]
     assert Run.from_json(run.to_json(), graph).to_json() == run.to_json()
@@ -1430,7 +1678,7 @@ def test_a_table_column_whose_type_can_not_be_hashed_is_kept() -> None:
 
     registry = registry_of(table)
     graph = Graph.compile(make_graph(table), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs["result"].to_dicts() == [{"text": "a"}]
 
@@ -1460,7 +1708,7 @@ def test_rows_of_a_wider_row_into_a_table_input_keep_only_the_tables_fields(retu
     graph = Graph.compile(
         make_graph(rows, counts, edges=[("rows.result", "counts.rows")]), registry
     )
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert (run.status, got) == ("complete", [{"money": {"amount": 1.0}}])
 
@@ -1476,7 +1724,7 @@ def test_a_frame_with_two_columns_of_python_objects_names_the_one_with_no_json_f
         )
 
     registry = registry_of(table)
-    refused = Graph.compile(make_graph(table), registry).run({})
+    refused = Graph.compile(make_graph(table), registry).run_sync({})
 
     assert refused.cause is not None
     assert refused.cause.ctx["reason"].startswith(
@@ -1500,7 +1748,7 @@ def test_a_node_whose_two_outputs_hold_the_same_model_returns_both() -> None:
 
     registry = registry_of(accounts)
 
-    assert Graph.compile(make_graph(accounts), registry).run({}).outputs == {
+    assert Graph.compile(make_graph(accounts), registry).run_sync({}).outputs == {
         "paid": row,
         "owed": row,
     }
@@ -1535,7 +1783,7 @@ def test_a_series_of_rows_with_named_values_in_a_cell_is_declared_and_runs(
 
     registry = registry_of(named)
     graph = Graph.compile(make_graph(named), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs == {"result": rows}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1568,8 +1816,8 @@ def test_a_plain_dataclass_in_a_row_is_read_by_the_rows_config_and_its_saved_run
 
     registry = registry_of(labels)
     graph = Graph.compile(make_graph(labels), registry)
-    run = graph.run({})
-    run = run.with_answers(run.waiting[0], [{"label": {"text": "  a  "}}]).resume()
+    run = graph.run_sync({})
+    run = run.answer(run.waiting[0], [{"label": {"text": "  a  "}}]).resume_sync()
 
     assert run.outputs == {"result": [{"label": Label("a")}]}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1585,7 +1833,7 @@ def test_a_plain_dataclass_in_a_frame_for_a_series_of_rows_is_read_by_the_rows_c
 
     registry = registry_of(labels)
     graph = Graph.compile(make_graph(labels), registry)
-    run = graph.run({})
+    run = graph.run_sync({})
 
     assert run.outputs == {"result": [{"label": Label("a")}]}
     assert Run.from_json(run.to_json(), graph).outputs == run.outputs
@@ -1610,4 +1858,183 @@ def test_a_return_whose_two_outputs_hold_one_plain_dataclass_under_two_configs_i
     registry = registry_of(two_labels)
     graph = Graph.compile(make_graph(two_labels), registry)
 
-    assert graph.run({}).outputs == {"stripped": stripped, "kept": kept}
+    assert graph.run_sync({}).outputs == {"stripped": stripped, "kept": kept}
+
+
+def _late_model() -> type:
+    class Address(BaseModel, frozen=True):
+        city: str
+
+    return Address
+
+
+def _late_dataclass() -> type:
+    @dataclasses.dataclass(frozen=True)
+    class Address:
+        city: str
+
+    return Address
+
+
+def _an_input(cls: type) -> Any:
+    def f(value: cls) -> str:  # type: ignore[valid-type]
+        return ""
+
+    return f
+
+
+def _an_item_of_a_return(cls: type) -> Any:
+    def f() -> list[cls]:  # type: ignore[valid-type]
+        return []
+
+    return f
+
+
+def _the_return(cls: type) -> Any:
+    def f() -> cls:  # type: ignore[valid-type]
+        return cls("Aarhus")
+
+    return f
+
+
+def _a_column(cls: type) -> Any:
+    def f(value: Table[TypedDict("Row", {"at": cls})]) -> str:  # type: ignore[misc]
+        return ""
+
+    return f
+
+
+@pytest.mark.parametrize(
+    ("made", "used"),
+    [
+        (_late_model, _an_input),
+        (_late_model, _an_item_of_a_return),
+        (_late_model, _a_column),
+        (_late_model, _the_return),
+        (_late_dataclass, _an_input),
+        # its fields are the outputs, and a declaration would make it one value
+        (_late_dataclass, _the_return),
+    ],
+)
+def test_host_type_after_a_node_took_the_class_as_it_is_is_refused(made: Any, used: Any) -> None:
+    """Else the class's id would hang on which module is imported first."""
+    cls = made()
+    declared(used(cls))
+
+    (problem,) = _refused(lambda: host_type("address", title="Address")(cls)).problems
+
+    assert (problem.type, problem.loc) == ("type_declared_too_late", ())
+    assert problem.ctx == {"id": "address", "cls": cls.__qualname__}
+    assert "before the first node or type that uses it" in problem.msg
+
+
+def test_another_host_type_after_a_node_took_the_class_is_refused() -> None:
+    @host_type("address", title="Address")
+    @dataclasses.dataclass(frozen=True)
+    class Address:
+        street: str
+
+    declared(_an_input(Address))
+
+    for id, title in [("place", "Address"), ("address", "Place")]:
+        (problem,) = _refused(lambda: host_type(id, title=title)(Address)).problems  # noqa: B023
+        assert problem.type == "type_declared_too_late"
+    assert declared(_the_return(Address)).describe().outputs["result"].type == "address"
+
+
+def test_the_same_host_type_again_is_taken_after_a_node_took_the_class() -> None:
+    """A module that declares a library's class may be loaded again."""
+    cls = _late_model()
+    for _ in range(2):
+        host_type("address", title="Address", accepts=[str])(cls)
+        assert declared(_an_input(cls)).describe().inputs["value"].type == "address"
+
+
+def test_a_host_type_that_says_what_the_class_went_by_is_refused_if_it_listed_outputs() -> None:
+    cls = _late_dataclass()
+    declared(_the_return(cls))
+    declared(_an_input(cls))
+
+    (problem,) = _refused(lambda: host_type("Address", title="Address")(cls)).problems
+
+    assert problem.type == "type_declared_too_late"
+
+
+class _Marker(BaseModel):
+    pass
+
+
+class _OpenMarker(BaseModel, extra="allow"):
+    pass
+
+
+@dataclasses.dataclass
+class _MarkerDataclass:
+    pass
+
+
+@pytest.mark.parametrize("cls", [BaseModel, _Marker, _OpenMarker, _MarkerDataclass])
+@pytest.mark.parametrize("used", [_an_input, _an_item_of_a_return])
+def test_a_class_with_no_fields_doesnt_say_what_its_values_are(cls: Any, used: Any) -> None:
+    """A subclass returned as one would be saved as ``{}``."""
+    (problem,) = _refused(lambda: declared(used(cls))).problems
+
+    assert problem.type == "type_not_named"
+    assert "has a field" in problem.msg
+
+
+def test_a_class_with_no_fields_is_a_type_when_host_type_declares_it() -> None:
+    @host_type("done", title="Done")
+    class Finished(BaseModel):
+        pass
+
+    assert declared(_an_input(Finished)).describe().inputs["value"].type == "done"
+
+
+def test_a_dataclass_with_no_fields_as_the_return_type_lists_no_outputs() -> None:
+    assert declared(_the_return(_MarkerDataclass)).describe().outputs == {}
+
+
+def test_host_type_after_a_refusal_that_asked_for_it_is_taken() -> None:
+    class Email(str):
+        pass
+
+    _refused(lambda: declared(_an_input(Email)))
+    host_type("email", title="Email")(Email)
+    assert declared(_an_input(Email)).describe().inputs["value"].type == "email"
+
+
+def test_metadata_for_annotated_used_as_a_type_is_no_type() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Checked:
+        """A host's own metadata, whose hook pydantic calls on an instance of it."""
+
+        def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+            return handler(source)
+
+    for hint in (Param, list[Param], Param | None, Checked):
+        (problem,) = _refused(lambda hint=hint: declared(_an_input(hint))).problems
+        assert problem.type == "type_not_supported", hint
+        assert "Annotated" in problem.msg
+
+
+def test_a_chain_from_a_node_that_passes_a_dataclass_on_says_how_to_make_it_one_output() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Area:
+        w: int
+        h: int
+
+    @node("pass-on")
+    def pass_on(area: Area) -> Area:
+        return area
+
+    @node("measure")
+    def measure(area: Area) -> int:
+        return area.w * area.h
+
+    with pytest.raises(InvalidCallError) as refused:
+        make_graph(pass_on, measure)
+
+    (problem,) = refused.value.problems
+    assert problem.type == "not_a_chain" and problem.ctx["outputs"] == ["w", "h"]
+    assert "one output per field" in problem.msg and "@host_type" in problem.msg

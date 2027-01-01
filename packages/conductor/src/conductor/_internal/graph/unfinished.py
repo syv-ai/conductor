@@ -17,17 +17,10 @@ from collections.abc import Collection
 
 from conductor._internal.problem import Problem, compile_problems
 from conductor._internal.record import (
-    GraphInputEntry,
     GraphRecord,
     NodeRecord,
     graph_inputs_taken,
     sources_read,
-)
-
-#: The problems of a graph input itself, though each is reported at one of the node inputs that take it: inputs that
-#: disagree on its type, and a default its type refuses.
-_OF_A_GRAPH_INPUT = frozenset(
-    {compile_problems.graph_input_used_two_ways.code, compile_problems.invalid_value.code}
 )
 
 
@@ -35,13 +28,15 @@ class Unfinished:
     """What the problems of one compiled graph stop. In a graph with no problems, that is nothing.
 
     A node can't be called when a problem is on it, or when it reads such a node, at any distance. A problem of a graph
-    input is on every node that takes it. The compiler reports it at one of them, and which one depends on their ids. A
-    problem of the graph's own outputs, or of a graph input nobody takes, is on no node.
+    input is on every node that takes it. So is ``graph_input_used_two_ways``, though it is reported at the inputs that
+    disagree with the first, and which one is first depends on the nodes' ids. A problem of the graph's own outputs, or
+    of a graph input nobody takes, is on no node.
 
     Attributes:
         nodes: The ids of the nodes that can't be called.
-        untyped_inputs: The graph inputs that have no type now, so a value given for one can't be checked. The nodes
-            that take it didn't compile or disagree on its type, or no node takes it. They are sorted by name.
+        untyped_inputs: The graph inputs that have no type now, so a value given for one can't be checked. The type
+            it declares can't be used. Or it declares none, and the nodes that take it didn't compile or disagree on it,
+            or no node takes it. They are sorted by name.
     """
 
     def __init__(
@@ -57,7 +52,7 @@ class Unfinished:
             record: The graph's record.
             order: The id of every node of the record, in the order they run in.
             problems: The graph's problems.
-            typed_inputs: The graph inputs that a compiled node gave a type.
+            typed_inputs: The graph inputs that the record or a compiled node gave a type.
         """
         self._record = record
         self._taking: dict[str, set[str]] = {}
@@ -79,10 +74,10 @@ class Unfinished:
         used_two_ways = {
             problem.ctx["graph_input"]
             for problem in problems
-            if problem.type == compile_problems.graph_input_used_two_ways.code
+            if problem.type == compile_problems.graph_input_used_two_ways.type
         }
         offered = record.inputs_offered.keys()
-        not_taken = record.inputs.keys() - self._taking.keys()
+        not_taken = record.inputs.keys() - self._taking.keys() - set(typed_inputs)
         self.untyped_inputs = tuple(
             sorted((offered - (set(typed_inputs) - used_two_ways)) | not_taken)
         )
@@ -121,15 +116,15 @@ class Unfinished:
 
     def _nodes_with(self, problem: Problem) -> frozenset[str]:
         """Returns the ids of the nodes that ``problem`` is on."""
-        if not problem.loc:
-            return frozenset()
-        node_id, *place = map(str, problem.loc)
-        if problem.type in _OF_A_GRAPH_INPUT:
-            entry = self._record.nodes[node_id].inputs.get(place[0])
-            # a constant its input refuses is an ``invalid_value`` too, of its own node alone
-            if isinstance(entry, GraphInputEntry):
-                return frozenset(self._taking[entry.graph_input])
-        return frozenset({node_id})
+        if problem.type == compile_problems.graph_input_used_two_ways.type:
+            return frozenset(self._taking[str(problem.ctx["graph_input"])])
+        match problem.loc:
+            case ("nodes", str(node_id), *_):
+                return frozenset({node_id})
+            case ("inputs", str(name), *_):
+                return frozenset(self._taking.get(name, ()))
+            case _:
+                return frozenset()
 
 
 def _nodes_read_by(node_record: NodeRecord) -> frozenset[str]:

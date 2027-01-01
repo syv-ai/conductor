@@ -22,7 +22,7 @@ from pydantic import Field as PydanticField
 from pydantic_core import PydanticKnownError
 
 from conductor._internal.base import JSON_CONFIG
-from conductor._internal.problem import Problem, conductor_error
+from conductor._internal.problem import Problem, saved_lists_disagree
 from conductor._internal.series import SeriesItems
 
 from ..outcome import Unanswered
@@ -143,7 +143,7 @@ class SavedOutcomes(BaseModel):
                 outputs, call numbers and keys, and no value.
         """
         if (wrong := self._disagreement()) is not None:
-            raise conductor_error("saved_lists_disagree", wrong)
+            raise saved_lists_disagree(wrong)
         return self
 
     def _disagreement(self) -> str | None:
@@ -183,7 +183,7 @@ class SavedOutcomes(BaseModel):
             PydanticCustomError: ``saved_lists_disagree``, as ``_lists_agree`` raises it.
         """
         if (wrong := self._null_where_none_is_refused(takes_none)) is not None:
-            raise conductor_error("saved_lists_disagree", wrong)
+            raise saved_lists_disagree(wrong)
         return self
 
     def _calls_can_have_them(self) -> bool:
@@ -256,7 +256,7 @@ class SavedOutcomes(BaseModel):
 class SavedReusable(SavedOutcomes):
     r"""The outcomes of one node that a run may still reuse from a previous run, in a saved run.
 
-    Say the README run has finished, and ``run.with_inputs({"text": "a\nb\nd"})`` makes a new run. The new run may reuse
+    Say the README run has finished, and ``Run(graph, {"text": "a\nb\nd"}, previous=run)`` makes a new run. The new run may reuse
     the three outcomes of ``shout``. Before it has called anything, it saves them as::
 
         "shout": {"states": ["done", "done", "done"], "outputs": {"result": ["A!", "B!", "C!"]},
@@ -291,9 +291,7 @@ class SavedReusable(SavedOutcomes):
             PydanticCustomError: ``saved_lists_disagree``.
         """
         if len(self.item_indexes) != len(self.states):
-            raise conductor_error(
-                "saved_lists_disagree", "'item_indexes' is not as long as 'states'"
-            )
+            raise saved_lists_disagree("'item_indexes' is not as long as 'states'")
         return self
 
 
@@ -369,12 +367,12 @@ class SavedRun(BaseModel):
 def question_disagreement(question: Unanswered, outputs: Iterable[str]) -> str | None:
     """Returns why a saved question isn't one an ``Ask`` of a node with these outputs gives, or ``None`` if it is.
 
-    An ``Ask`` gives choices and defaults only for the node's outputs. A saved question is a record of what a person
+    An ``Ask`` gives choices, suggestions and defaults only for the node's outputs. A saved question is a record of what a person
     was shown, so its values are kept as they were saved, and never read again by the output's type: a deploy may
     have changed the type, and the person was shown them all the same. The codec checks the rest of its shape: a
-    prompt and titles as text, choices and defaults by output name, at least one choice and none twice
+    prompt and titles as text, the three by output name, at least one choice, and no choice or suggestion twice
     (``Choices``), values as JSON. An output the node doesn't have is what no deploy explains.
     """
-    if not {*question.choices, *question.defaults} <= set(outputs):
+    if not {*question.choices, *question.suggestions, *question.defaults} <= set(outputs):
         return "a question names an output the node does not have"
     return None

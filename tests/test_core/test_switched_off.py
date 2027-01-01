@@ -19,6 +19,7 @@ from conductor import (
     NodeDeclarationError,
     NodeRecord,
     Param,
+    Run,
     Series,
     Upgrade,
     make_graph,
@@ -112,20 +113,20 @@ def test_off_is_read_strictly_as_a_yes_or_no():
     with pytest.raises(InvalidCallError) as refused:
         Graph.compile({"nodes": {"u": {"node": "off-upper", "off": 1}}}, REGISTRY)
     [problem] = refused.value.problems
-    assert (problem.type, problem.ctx["errors"][0]["type"]) == ("invalid_record", "bool_type")
+    assert problem.type == "bool_type"
 
 
 def test_a_node_switched_off_is_never_called_and_what_reads_it_is_skipped():
     CALLED.clear()
     graph = _chain(off=True)
     assert graph.is_runnable
-    run = graph.run({})
+    run = graph.run_sync({})
     assert CALLED == []
     assert run.status == "complete"
     assert run.results == {"upper": {"result": None}, "exclaim": {"result": None}}
     assert run.outputs == {"result": None}
     assert run.progress.nodes["upper"] == CallCount(
-        finished=1, waiting=0, skipped=1, none_input=0, known=1, total=1
+        finished=1, waiting=0, skipped=1, left_out=0, known=1, total=1
     )
     assert run.progress.nodes["exclaim"].skipped == 1
 
@@ -135,7 +136,7 @@ def test_a_graph_input_only_a_node_switched_off_takes_is_no_graph_input():
     assert list(graph.inputs) == ["mark"]
     assert list(graph.describe().inputs) == ["mark"]
     with pytest.raises(InvalidCallError) as refused:
-        graph.with_inputs({"text": "a"})
+        Run(graph, {"text": "a"})
     assert [problem.type for problem in refused.value.problems] == ["unknown_graph_input"]
     assert list(_chain(off=False).inputs) == ["text", "mark"]
 
@@ -150,7 +151,8 @@ def test_an_output_of_a_node_switched_off_is_no_graph_output():
 def test_a_graph_output_downstream_of_a_node_switched_off_may_be_skipped():
     off, on = _chain(off=True).outputs["result"], _chain(off=False).outputs["result"]
     assert (on.required, off.required) == (True, False)
-    assert off == on.model_copy(update={"required": False})
+    or_null = {"anyOf": [on.json_schema, {"type": "null"}]}
+    assert off == on.model_copy(update={"required": False, "json_schema": or_null})
 
 
 def test_a_subgraph_output_downstream_of_a_node_switched_off_inside_may_be_skipped():
@@ -168,7 +170,7 @@ def test_a_subgraph_output_downstream_of_a_node_switched_off_inside_may_be_skipp
             "outputs": {"result": {"node": "exclaim", "output": "result"}},
         }
     )
-    part = subgraph("off-part-2", title="Part", description="For a test.")(inner)
+    part = subgraph("off-part-2", inner, title="Part", description="For a test.")
     # the subgraph's text feeds only the node switched off inside, so it is no input of the subgraph node
     graph = Graph.compile(
         {
@@ -183,9 +185,9 @@ def test_a_subgraph_output_downstream_of_a_node_switched_off_inside_may_be_skipp
         },
         registry_of(upper, exclaim, part),
     )
-    assert [port.required for port in graph.describe().nodes["part"].outputs] == [False]
+    assert [port.required for port in graph.describe().nodes["part"].outputs.values()] == [False]
     assert (graph.outputs["part"].required, graph.outputs["after"].required) == (False, False)
-    assert graph.run({}).outputs == {"part": None, "after": None}
+    assert graph.run_sync({}).outputs == {"part": None, "after": None}
 
 
 def _part_record(*, off: bool) -> GraphRecord:
@@ -209,20 +211,25 @@ def _part_record(*, off: bool) -> GraphRecord:
 
 
 def test_a_subgraph_version_that_switches_off_the_node_behind_an_output_needs_an_upgrade():
-    first = subgraph("off-part-3", title="Part", description="For a test.")(_part_record(off=False))
+    first = subgraph("off-part-3", _part_record(off=False), title="Part", description="For a test.")
     with pytest.raises(NodeDeclarationError) as refused:
-        subgraph("off-part-3", title="Part", description="For a test.", replaces=first)(
-            _part_record(off=True)
+        subgraph(
+            "off-part-3",
+            _part_record(off=True),
+            title="Part",
+            description="For a test.",
+            replaces=first,
         )
     [problem] = refused.value.problems
     assert (problem.type, problem.ctx["gone"]) == ("upgrade_missing", ["loud"])
     second = subgraph(
         "off-part-3",
+        _part_record(off=True),
         title="Part",
         description="For a test.",
         replaces=first,
         upgrade=Upgrade(renamed_outputs={"loud": "result"}),
-    )(_part_record(off=True))
+    )
     assert list(second.graph.outputs_offered) == ["result"]
     assert check_registry(registry_of(upper, exclaim, second)) == []
 
@@ -256,7 +263,7 @@ def _problems(nodes: dict) -> list[str]:
 def test_a_node_switched_off_needs_no_value_for_its_inputs():
     graph = Graph.compile({"nodes": {"u": {"node": "off-upper", "off": True}}}, REGISTRY)
     assert graph.problems == []
-    assert graph.run({}).status == "complete"
+    assert graph.run_sync({}).status == "complete"
     assert _problems({"u": {"node": "off-upper"}}) == ["input_has_no_value"]
 
 
@@ -346,7 +353,7 @@ def test_a_node_switched_off_in_a_subgraph_used_per_item_makes_what_collects_it_
             "outputs": {"result": {"node": "exclaim", "output": "result"}},
         }
     )
-    part = subgraph("off-part-4", title="Part", description="For a test.")(inner)
+    part = subgraph("off-part-4", inner, title="Part", description="For a test.")
     graph = Graph.compile(
         {
             "inputs": {"text": {}},
@@ -360,7 +367,7 @@ def test_a_node_switched_off_in_a_subgraph_used_per_item_makes_what_collects_it_
         registry_of(upper, exclaim, split, join, part),
     )
     assert not graph.outputs["result"].required
-    assert graph.run({"text": "a b"}).outputs == {"result": None}
+    assert graph.run_sync({"text": "a b"}).outputs == {"result": None}
 
 
 def test_an_input_with_several_edges_takes_the_source_that_is_on():
@@ -386,8 +393,8 @@ def test_an_input_with_several_edges_takes_the_source_that_is_on():
         "outputs": {"result": {"node": "last", "output": "result"}},
     }
     graph = Graph.compile(record, REGISTRY)
-    assert graph.run({"text": "ab"}).outputs == {"result": "ab!?"}
-    assert graph.run({"text": "abcd"}).outputs == {"result": None}
+    assert graph.run_sync({"text": "ab"}).outputs == {"result": "ab!?"}
+    assert graph.run_sync({"text": "abcd"}).outputs == {"result": None}
 
 
 def test_a_node_switched_off_inside_a_loop_skips_each_call_and_what_collects_it_which_may_be_skipped():
@@ -405,13 +412,13 @@ def test_a_node_switched_off_inside_a_loop_skips_each_call_and_what_collects_it_
         REGISTRY,
     )
     assert not graph.outputs["result"].required
-    run = graph.run({"text": "a b c"})
+    run = graph.run_sync({"text": "a b c"})
     assert CALLED == []
     assert run.status == "complete"
     # no item can have a value, so the list is shown as None, as for a node skipped by a branch outside the loop
     assert run.results["upper"] == {"result": None}
     assert run.progress.nodes["upper"] == CallCount(
-        finished=3, waiting=0, skipped=3, none_input=0, known=3, total=3
+        finished=3, waiting=0, skipped=3, left_out=0, known=3, total=3
     )
     assert run.progress.nodes["join"].skipped == 1
 
@@ -433,7 +440,7 @@ def test_a_node_that_asks_switched_off_never_waits():
         REGISTRY,
     )
     assert not graph.asks
-    run = graph.run({"text": "a"})
+    run = graph.run_sync({"text": "a"})
     assert run.status == "complete"
     assert run.waiting == []
     assert run.outputs == {"result": "A"}
@@ -441,7 +448,8 @@ def test_a_node_that_asks_switched_off_never_waits():
 
 def _loud():
     """The subgraph ``upper -> exclaim``: its graph input ``text`` and its output ``result``."""
-    return subgraph("off-loud", title="Loud", description="For a test.")(
+    return subgraph(
+        "off-loud",
         GraphRecord.model_validate(
             {
                 "inputs": {"text": {}},
@@ -451,7 +459,9 @@ def _loud():
                 },
                 "outputs": {"result": {"node": "exclaim", "output": "result"}},
             }
-        )
+        ),
+        title="Loud",
+        description="For a test.",
     )
 
 
@@ -475,7 +485,7 @@ def test_a_subgraph_node_switched_off_calls_no_node_inside_it():
     )
     assert graph.is_runnable
     assert list(graph.inputs) == []
-    run = graph.run({})
+    run = graph.run_sync({})
     assert CALLED == []
     assert run.status == "complete"
     assert run.outputs == {"result": None}
@@ -500,7 +510,7 @@ def test_a_subgraph_whose_node_is_switched_off_offers_no_port_only_that_node_ser
             },
         }
     )
-    part = subgraph("off-part", title="Part", description="For a test.")(inner)
+    part = subgraph("off-part", inner, title="Part", description="For a test.")
     assert list(part.graph.inputs_offered) == ["text"]
     assert list(part.graph.outputs_offered) == ["result"]
     graph = Graph.compile(
@@ -508,24 +518,24 @@ def test_a_subgraph_whose_node_is_switched_off_offers_no_port_only_that_node_ser
         registry_of(upper, exclaim, part),
     )
     assert graph.is_runnable
-    assert [port.name for port in graph.describe().nodes["part"].outputs] == ["result"]
-    assert graph.run({"text": "a"}).outputs == {"result": "A"}
+    assert list(graph.describe().nodes["part"].outputs) == ["result"]
+    assert graph.run_sync({"text": "a"}).outputs == {"result": "A"}
 
 
 def test_switched_back_on_a_node_is_called_fresh():
     CALLED.clear()
-    first = _chain(off=False).run({"text": "a"})
-    switched_off = _chain(off=True).with_inputs({}, previous=first).resume()
+    first = _chain(off=False).run_sync({"text": "a"})
+    switched_off = Run(_chain(off=True), {}, previous=first).resume_sync()
     assert CALLED == ["upper a", "exclaim A"]
     CALLED.clear()
-    again = _chain(off=False).with_inputs({"text": "a"}, previous=switched_off).resume()
+    again = Run(_chain(off=False), {"text": "a"}, previous=switched_off).resume_sync()
     assert CALLED == ["upper a", "exclaim A"]
     assert again.outputs == {"result": "A!", "upper": "A"}
 
 
 def test_a_run_with_a_node_switched_off_saves_and_reads_back():
     graph = _chain(off=True)
-    run = graph.run({})
+    run = graph.run_sync({})
     read = type(run).from_json(run.to_json(), graph)
     assert read.status == "complete"
     assert read.results == run.results

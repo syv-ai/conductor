@@ -33,9 +33,7 @@ import pytest
 from conductor import (
     PROBLEMS,
     SKIPPED,
-    Ask,
     CallCount,
-    Deprecation,
     ExternalError,
     Graph,
     InvalidCallError,
@@ -44,11 +42,13 @@ from conductor import (
     NodeRegistry,
     Problem,
     Run,
+    RunError,
     Series,
     Table,
     Waiting,
     make_graph,
     node,
+    subgraph,
 )
 from conductor.events import (
     Event,
@@ -106,6 +106,32 @@ def test_a_node_prints_what_it_declares():
     )
 
 
+def test_a_definition_hands_out_nothing_a_host_cannot_import():
+    """A class of conductor's own on a public attribute is one a host would rely on and can't name."""
+
+    def names_added(names: str) -> dict[str, Any]:
+        return {name: (str, "") for name in names.split(",")}
+
+    def names_given(names: str) -> dict[str, Any]:
+        return dict.fromkeys(names.split(","), str)
+
+    @node("hooked", compute_added_inputs=names_added, compute_outputs=names_given)
+    def hooked(names: str, **values: str) -> dict[str, str]:
+        return values
+
+    loud = subgraph("loud", make_graph(raised))
+    public = set(map(id, vars(conductor).values()))
+    for definition in (raised, hooked, loud):
+        for name in dir(definition):
+            if name.startswith("_") or callable(value := getattr(definition, name)):
+                continue
+            values = [*value.keys(), *value.values()] if isinstance(value, Mapping) else [value]
+            for part in values:
+                made_of = type(part)
+                own = made_of.__module__.startswith("conductor.")
+                assert not own or id(made_of) in public, (definition, name, made_of)
+
+
 def test_a_node_prints_its_tags_only_when_it_has_them():
     @node("old", description="For a test.", title="Old", tags=("legacy",))
     def old(name: str) -> str:
@@ -158,8 +184,6 @@ def test_a_compiled_graph_prints_a_one_line_summary():
 
 
 def test_a_record_prints_only_what_is_not_at_its_default():
-    assert repr(Deprecation()) == "Deprecation()"
-    assert repr(Deprecation(header="Gone")) == "Deprecation(header='Gone')"
     assert (
         repr(Problem(type="cycle", msg="m", loc=("a",)))
         == "Problem(type='cycle', loc=('a',), msg='m')"
@@ -171,7 +195,6 @@ def test_a_record_prints_a_field_set_back_to_its_default_value_as_absent():
 
     The repr shows the data, not how the record was built.
     """
-    assert repr(Deprecation(header=None)) == "Deprecation()"
     assert repr(Problem(type="cycle", msg="m", ctx={})) == "Problem(type='cycle', msg='m')"
 
 
@@ -207,7 +230,7 @@ def test_a_problem_dumps_to_json_and_reads_back():
 
     assert dumped == {
         "type": "unknown_input",
-        "loc": ["s", "facter"],
+        "loc": ["nodes", "s", "inputs", "facter"],
         "msg": told.msg,
         "ctx": {"node_id": "s", "input": "facter", "version": 1},
     }
@@ -246,11 +269,11 @@ def test_a_problems_message_is_its_sentence_filled_from_the_ctx_it_keeps():
     assert {problem.type for problem in graph.problems} == {"unknown_output", "unknown_input"}
     for problem in graph.problems:
         assert "{" not in problem.msg
-        (kind,) = (kind for kind in PROBLEMS if kind.code == problem.type)
+        (kind,) = (kind for kind in PROBLEMS if kind.type == problem.type)
         assert filled(kind.sentence, problem.ctx) == problem.msg
 
 
-def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
+def test_an_edge_from_an_output_that_is_not_there_says_to_name_one_there_is():
     graph = Graph.compile(
         {
             "nodes": {
@@ -267,8 +290,8 @@ def test_an_edge_to_a_missing_output_says_to_wire_from_one_there_is():
     (found,) = graph.problems
     assert (found.type, found.ctx, found.msg) == (
         "unknown_output",
-        {"node_id": "b", "input": "value", "source": "a.reslt"},
-        "'a.reslt' isn't an output of its node. Wire from one of the node's outputs, which its graph's describe() lists, or remove the edge.",
+        {"source": "a.reslt"},
+        "'a.reslt' isn't an output of its node. Name one of the node's outputs, which its graph's describe() lists, or remove what reads 'a.reslt'.",
     )
 
 
@@ -287,18 +310,18 @@ def test_a_wrong_constant_names_the_input_and_the_type_but_never_the_value():
     )
 
     (found,) = graph.problems
-    assert (found.type, found.loc) == ("invalid_value", ("s", "factor"))
+    assert (found.type, found.loc) == ("invalid_value", ("nodes", "s", "inputs", "factor"))
     assert "integer" in found.msg
     assert "seventy" not in found.msg and "seventy" not in json.dumps(found.ctx)
 
 
 def test_a_refused_run_lists_each_problem_with_its_place_and_code():
     with pytest.raises(InvalidCallError) as raised:
-        _misspelt().run()
+        _misspelt().run_sync()
 
     assert (
         str(raised.value)
-        == "1 problem(s):\n  s.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
+        == "1 problem(s):\n  nodes.s.inputs.facter — unknown_input: 's' is version 1 of its node, which has no input 'facter'. Use the name of one of its inputs, or remove 'facter' from the node. A node saved without a version is version 1, and registry.describe() has the inputs of the newest."
     )
 
 
@@ -318,45 +341,13 @@ def test_the_outputs_of_a_failed_run_are_refused_and_its_results_say_what_it_did
     run = Graph.compile(
         make_graph(("n", numbers), ("e", each)),
         registry,
-    ).run({"upto": 3})
+    ).run_sync({"upto": 3})
 
     assert run.status == "failed" and run.cause is not None and run.cause.loc == ("e", 1)
-    with pytest.raises(InvalidCallError) as raised:
+    with pytest.raises(RunError) as raised:
         run.outputs
-    (refused,) = raised.value.problems
-    assert (refused.type, refused.ctx) == (
-        "run_not_complete_ended",
-        {"status": "failed", "reason": run.cause.msg},
-    )
+    assert raised.value.problems == [run.cause]
     assert run.results["e"]["result"][0] == 0
-
-
-def test_the_outputs_of_a_run_that_waits_and_of_one_that_ended_are_refused_under_two_codes() -> (
-    None
-):
-    """A run that waits is answered and resumed. One that ended says why it ended, in the words of its cause."""
-
-    @node("sure", title="Sure", description="For a test.", asks=True)
-    def sure(text: str) -> bool:
-        raise Ask("Sure?")
-
-    registry = NodeRegistry()
-    registry.add(sure)
-    waiting = Graph.compile(make_graph(sure), registry).run({"text": "a"})
-
-    def refused(run: Run) -> tuple[str, dict[str, Any]]:
-        with pytest.raises(InvalidCallError) as raised:
-            run.outputs
-        (problem,) = raised.value.problems
-        return problem.type, dict(problem.ctx)
-
-    assert refused(waiting) == ("run_not_complete", {"status": "waiting"})
-    for ended in (waiting.with_decline(waiting.waiting[0]), waiting.with_cancel()):
-        assert ended.cause is not None
-        assert refused(ended) == (
-            "run_not_complete_ended",
-            {"status": ended.status, "reason": ended.cause.msg},
-        )
 
 
 # --- errors a caller catches ------------------------------------------------
@@ -366,6 +357,7 @@ def test_the_errors_a_caller_catches_share_one_base():
     (base,) = (
         set(NodeDeclarationError.__mro__)
         & set(InvalidCallError.__mro__)
+        & set(RunError.__mro__)
         & set(NodeError.__mro__) - {Exception, BaseException, object}
     )
 
@@ -376,7 +368,7 @@ def test_the_errors_a_caller_catches_share_one_base():
     assert issubclass(NodeDeclarationError, TypeError)
     assert not any(
         issubclass(error, ValidationError)
-        for error in (NodeDeclarationError, NodeError, ExternalError)
+        for error in (NodeDeclarationError, RunError, NodeError, ExternalError)
     )
 
 
@@ -426,13 +418,13 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
     with pytest.raises(NodeDeclarationError) as declared:
 
         @node("pickled", title="Pickled", description="For a test.")
-        async def pickled(text: str) -> str:
+        def pickled(text) -> str:  # type: ignore[no-untyped-def]
             return text
 
     errors: list[InvalidCallError | NodeDeclarationError | NodeError] = [
         _refused(),
         declared.value,
-        NodeError("No pages.", code="unreadable", ctx={"pages": 0}),
+        NodeError("No pages.", type="unreadable", ctx={"pages": 0}),
     ]
 
     for error in errors:
@@ -444,21 +436,21 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
 @pytest.mark.parametrize(
     "refuse",
     [
-        lambda run, text: run.with_decline(text),
-        lambda run, text: run.with_answers(text, True),
-        lambda run, text: run.with_answers({text: True}),
+        lambda run, text: run.decline(text),
+        lambda run, text: run.answer(text, True),
+        lambda run, text: run.answer({text: True}),
         lambda run, text: run.graph.answers_as_json({text: text}),
-        lambda run, text: run.graph.run({text: 1}),
-        lambda run, text: run.again({text: 1}),
-        lambda run, text: run.again(forget=[text]),
-        lambda run, text: run.resume(up_to=[text]),
+        lambda run, text: run.graph.run_sync({text: 1}),
+        lambda run, text: run.again_sync({text: 1}),
+        lambda run, text: run.again_sync(forget=[text]),
+        lambda run, text: run.resume_sync(up_to=[text]),
         lambda run, text: make_graph(raised, outputs={"out": text}),
         lambda run, text: make_graph(raised, edges=[(text, "raised.text")]),
     ],
     ids=[
-        "with_decline",
-        "with_answers",
-        "with_answers-many",
+        "decline",
+        "answer",
+        "answer-many",
         "answers_as_json",
         "run",
         "again",
@@ -471,7 +463,7 @@ def test_conductors_errors_pickle_and_copy_with_their_problems():
 def test_a_refusal_that_names_half_an_emoji_can_be_read_and_written_as_json(refuse):
     """JSON can't write a lone surrogate, half of an emoji's pair. A name with one is refused as any wrong name is,
     and the problem names it by its escape."""
-    run = Graph.compile(make_graph(raised), registry_of(raised)).run({"text": "a"})
+    run = Graph.compile(make_graph(raised), registry_of(raised)).run_sync({"text": "a"})
 
     with pytest.raises(InvalidCallError) as refused:
         refuse(run, "ida\ud83d")
@@ -539,7 +531,7 @@ def test_the_union_reads_an_event_back_by_its_type():
                 "finished": 1,
                 "waiting": 0,
                 "skipped": 0,
-                "none_input": 0,
+                "left_out": 0,
                 "known": 1,
                 "total": None,
             },
@@ -548,7 +540,7 @@ def test_the_union_reads_an_event_back_by_its_type():
 
     assert progress == NodeProgress(
         loc=("a",),
-        count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=None),
+        count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=None),
     )
 
 
@@ -589,9 +581,7 @@ def _streamed_events() -> list[Any]:
     async def stream() -> list[Any]:
         return [
             event
-            async for event in graph.with_inputs({"f_x": 1.0, "s_x": 1.0}).stream(
-                checkpoint_every=1e-9
-            )
+            async for event in Run(graph, {"f_x": 1.0, "s_x": 1.0}).stream(checkpoint_every=1e-9)
         ]
 
     return asyncio.run(stream())
@@ -623,7 +613,7 @@ def _every_event() -> list[Any]:
         RunStart(waiting=(waiting,)),
         NodeProgress(
             loc=("n",),
-            count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=1, total=None),
+            count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=1, total=None),
         ),
         NodeEmitted(loc=("n",), call=("n", 0), event={"page": 1, "of": [1.5, None]}),
         NodeFailed(loc=("n",), cause=cause),
@@ -654,7 +644,7 @@ def test_a_node_complete_of_a_frame_with_floats_that_are_not_finite_is_a_small_s
             "finished": 1,
             "waiting": 0,
             "skipped": 0,
-            "none_input": 0,
+            "left_out": 0,
             "known": 1,
             "total": 1,
         },
@@ -1040,11 +1030,11 @@ def test_every_description_is_a_typed_record_a_host_publishes_as_its_schema():
     registry = registry_of(upper)
     described = registry.describe()
     assert isinstance(described, RegistryDescription) and isinstance(
-        described.nodes[0], NodeDescription
+        described.nodes["upper"], NodeDescription
     )
-    assert isinstance(described.nodes[0].inputs[0], PortDescription) and described.nodes[0].inputs[
-        0
-    ].json_schema == {"type": "string"}
+    assert isinstance(described.nodes["upper"].inputs["text"], PortDescription) and described.nodes[
+        "upper"
+    ].inputs["text"].json_schema == {"type": "string"}
     assert isinstance(
         Graph.compile(
             make_graph(("u", upper)),

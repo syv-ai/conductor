@@ -9,7 +9,7 @@ Take the first graph in conductor's README. It has three nodes::
     shout(line: str, mark: str = "!") -> str # wired to lines.result: called once per line
     join(texts: Series[str]) -> str          # wired to shout.result: called once, with ["A!", "B!"]
 
-``async for event in graph.with_inputs({"text": "a\\nb"}).stream()`` gets these events, in this order::
+``async for event in graph.stream({"text": "a\\nb"})`` gets these events, in this order::
 
     RunStart(waiting=())
     NodeStart(loc=("lines",))
@@ -22,7 +22,7 @@ Take the first graph in conductor's README. It has three nodes::
     NodeComplete(loc=("join",), count=CallCount(finished=1, known=1, total=1, ...))
     RunEnd(status="complete")
 
-The ``...`` stands for the count's ``waiting``, ``skipped`` and ``none_input``, all 0 here. Left out as well are
+The ``...`` stands for the count's ``waiting``, ``skipped`` and ``left_out``, all 0 here. Left out as well are
 ``at``, when the event happened, which every event has, and the ``seconds`` a node's calls took.
 
 ``RunStart`` always comes first and ``RunEnd`` last. The one exception is a stream stopped with ``hand_back``,
@@ -44,9 +44,10 @@ the run isn't in the JSON. The rules are in the reference: ``python -m conductor
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Generic, Literal
 
 from pydantic import AwareDatetime, ConfigDict, Field, PrivateAttr, SerializeAsAny
+from typing_extensions import TypeVar
 
 from conductor._internal.base import ConductorModel, Loc
 from conductor._internal.problem import Problem
@@ -57,6 +58,9 @@ from .waiting import Waiting
 
 if TYPE_CHECKING:
     from . import Run
+
+#: The type of what a node emits: whatever it is, for a ``NodeEmitted`` that names none.
+E = TypeVar("E", default=object)
 
 
 class EventBase(ConductorModel):
@@ -111,7 +115,7 @@ class NodeStart(_NodeEvent):
     """A node has started: its first call is about to be made, or it got its first outcome without a call.
 
     A node can get an outcome without being called in two ways. The outcome may be reused from the previous run,
-    the one ``run.with_inputs(...)`` or ``run.again(...)`` was called on. Or the function isn't called because an
+    the one ``run.again(...)`` was called on. Or the function isn't called because an
     argument is ``None``. Either way the node has started.
 
     A node that is skipped on every call, because it sits on a skipped branch, gets no ``NodeStart``.
@@ -130,7 +134,7 @@ class NodeStart(_NodeEvent):
     type: Literal["node_start"] = "node_start"
 
 
-class NodeEmitted[E](_NodeEvent):
+class NodeEmitted(_NodeEvent, Generic[E]):
     """A value a node handed to ``emit`` while one of its calls ran, such as a page it has read.
 
     The host chooses what a node emits, and declares its type once: ``NodeRegistry(event_type=PageRead)``. A node
@@ -139,7 +143,7 @@ class NodeEmitted[E](_NodeEvent):
 
     An emitted value counts only while its call is open, in a stream. So a call's events come after its node's
     ``NodeStart``, and before that call's ``NodeRetry``, ``NodeFailed``, ``NodeWaiting`` or ``NodeComplete``. Outside
-    a stream, as in ``run.resume()`` or a test that calls the node itself, ``emit`` drops the value. The rules are
+    a stream, as in ``run.resume_sync()`` or a test that calls the node itself, ``emit`` drops the value. The rules are
     in the reference: ``python -m conductor.about events``.
 
     In a stream, ``event`` is the value the node emitted. It is written as the registry's ``event_type`` says, with
@@ -168,7 +172,7 @@ class NodeProgress(_NodeEvent):
     has only one call, so it gets no ``NodeProgress``.
 
     In the README example, ``shout`` first has
-    ``count=CallCount(finished=1, waiting=0, skipped=0, none_input=0, known=2, total=2)``, and then the same with
+    ``count=CallCount(finished=1, waiting=0, skipped=0, left_out=0, known=2, total=2)``, and then the same with
     ``finished=2``.
 
     Attributes:
@@ -183,15 +187,15 @@ class NodeComplete(_NodeEvent):
     """Sent when a node is finished: every call of it has an outcome.
 
     None of those outcomes is waiting for a person, and no call of the node, or of a node upstream of it, is still
-    running. Each outcome may be done, answered, a ``None`` input or skipped. A node gets at most one ``NodeComplete`` in
+    running. Each outcome may be done, answered, left out or skipped. A node gets at most one ``NodeComplete`` in
     a run.
 
-    The event doesn't carry the node's values. They are in the run, in ``run.results`` and ``run.none_input_calls``, so
+    The event doesn't carry the node's values. They are in the run, in ``run.results`` and ``run.left_out``, so
     the event stays small however large the values are.
 
     Its ``count`` is the node's ``CallCount``, the same as ``run.progress`` has for the node. Some examples. Run the
     README graph with ``text="a\\n \\nb"``, and put a node ``strip`` before ``shout`` that returns ``None`` for
-    the line ``" "``. Then ``shout``'s count has ``finished=3, none_input=1``. A node was skipped when every one of
+    the line ``" "``. Then ``shout``'s count has ``finished=3, left_out=1``. A node was skipped when every one of
     its calls was: ``finished > 0`` and ``skipped == finished``. A node inside a loop over an empty list has
     ``finished=0, skipped=0``, and wasn't skipped. A subgraph node completes once every node inside it has, and its
     count is the sum of theirs.
@@ -271,7 +275,7 @@ class NodeWaiting(_NodeEvent):
 
     It comes as soon as the call's outcome is written. The calls downstream of the waiting call wait for the answer
     too. Every other call is still made. The node that asked gets no ``NodeComplete`` in this stream, and the stream
-    ends with ``RunEnd(status="waiting")``. Once someone answers with ``run.with_answers(...)``, the next stream has the
+    ends with ``RunEnd(status="waiting")``. Once someone answers with ``run.answer(...)``, the next stream has the
     node's ``NodeComplete``.
 
     Say a node ``approve`` asks about each line. The call for the second line gets
@@ -279,7 +283,7 @@ class NodeWaiting(_NodeEvent):
     node, and ``waiting.loc`` says which call it is.
 
     Attributes:
-        waiting: The question, and which call asked it. Its ``id`` is what ``run.with_answers`` takes.
+        waiting: The question, and which call asked it. Its ``id`` is what ``run.answer`` takes.
     """
 
     type: Literal["node_waiting"] = "node_waiting"
@@ -338,7 +342,7 @@ class RunEnd(_EventWithRun):
     Attributes:
         status: ``complete``, ``waiting`` (for a person's answer), or how the run ended before it was complete. It
             ends early as ``failed`` when a call failed, as ``stopped`` when a series had more items than the run's
-            item limit, set with ``run.with_max_items(...)``, and as ``timed_out`` when the stream's ``timeout``
+            item limit, its ``max_items``, and as ``timed_out`` when the stream's ``timeout``
             passed. It ends for good as ``cancelled`` when the stream's ``cancel`` was set. A stream of a run already
             ``cancelled`` or ``declined`` calls no node.
         cause: The problem that ended the run, or ``None`` when the status is ``complete`` or ``waiting``.
@@ -368,7 +372,7 @@ class RunCheckpoint(_EventWithRun):
     is taken once the host asks for the event after it, so a host that saves it in its loop holds the next one back
     until the save is done. The seconds count from then, so a slow save gives fewer copies.
 
-    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running on pool threads.
+    With ``checkpoint_every``, one more copy comes when the run stops while calls are still running.
     Those are the calls of a node whose ``Policy`` sets a ``concurrency`` above 1 or an ``attempt_timeout``. The run
     may stop because a call failed, or because of ``cancel``, ``hand_back`` or ``timeout``. That copy comes before
     those calls are back. If the process dies while it waits for them, the host has everything but them. During a call
@@ -376,14 +380,14 @@ class RunCheckpoint(_EventWithRun):
     Once the run has stopped, every copy is made, whether or not the last one was taken.
 
     The second case is ``stream(hand_back=event)``, once ``event`` is set. The stream makes no more calls, waits
-    for the calls on threads, and ends with a ``RunCheckpoint`` instead of ``RunEnd``. The run hasn't ended. Its
-    copy has the outcomes of those calls, and another process can go on with it.
+    for the calls going on, and ends with a ``RunCheckpoint`` instead of ``RunEnd``, unless every call is done by then.
+    The run hasn't ended. Its copy has the outcomes of those calls, and another process can go on with it.
 
     Its JSON is just ``{"type": "run_checkpoint"}``. The copy is for the host, not for a web page.
 
     Attributes:
-        run: The copy of the run. Its status is ``running`` while the run goes on, and after ``hand_back``. A copy
-            made as the run stops early has the status it stops with: ``failed``, ``stopped``, ``cancelled`` or
+        run: The copy of the run. Its status is ``running`` while the run goes on, and after ``hand_back``, and
+            ``complete`` once every call is done. A copy made as the run stops early has the status it stops with: ``failed``, ``stopped``, ``cancelled`` or
             ``timed_out``. ``running`` is never saved, though. A copy loaded back from ``to_json()`` has the status
             its outcomes say.
     """
@@ -391,27 +395,31 @@ class RunCheckpoint(_EventWithRun):
     type: Literal["run_checkpoint"] = "run_checkpoint"
 
 
-# Any event ``run.stream()`` gives, with ``E`` the type of what a node emits (``NodeEmitted``). The events are told
-# apart by their ``type`` field, so ``TypeAdapter(EventOf[PageRead])`` can load any of them back from JSON, with each
-# emitted value as a ``PageRead``. A ``NodeEmitted`` a stream gives holds the node's value as it is, whatever ``E`` a
-# reader names, so it is written as its own class says (``SerializeAsAny``), with no warning from pydantic.
-type EventOf[E] = Annotated[
+# The events that are the same whatever a node emits.
+_EventOfAnyGraph = (
     RunStart
     | NodeStart
-    | SerializeAsAny[NodeEmitted[E]]
     | NodeProgress
     | NodeComplete
     | NodeFailed
     | NodeRetry
     | NodeWaiting
     | RunCheckpoint
-    | RunEnd,
-    Field(discriminator="type"),
+    | RunEnd
+)
+
+# Any event ``run.stream()`` gives, with ``T`` the type of what a node emits (``NodeEmitted``). The events are told
+# apart by their ``type`` field, so ``TypeAdapter(EventOf[PageRead])`` can load any of them back from JSON, with each
+# emitted value as a ``PageRead``. A ``NodeEmitted`` a stream gives holds the node's value as it is, whatever ``T`` a
+# reader names, so it is written as its own class says (``SerializeAsAny``), with no warning from pydantic.
+type EventOf[T] = Annotated[
+    _EventOfAnyGraph | SerializeAsAny[NodeEmitted[T]], Field(discriminator="type")
 ]
 
 # Any event, with what a node emits as whatever it is: the host's own value in a stream, plain JSON when read back
 # with ``TypeAdapter(Event)``, which knows no host's types. It is ``object``, not ``Any``, so a type checker makes a
 # host narrow it, with ``isinstance(event.event, PageRead)``. It is a ``type`` statement so that a JSON schema that
 # uses it gives it a name: a model with a field ``event: Event`` gets ``{"$ref": "#/$defs/Event"}``, and FastAPI
-# lists it as the component ``Event``.
-type Event = EventOf[object]
+# lists it as the component ``Event``. Pydantic names a generic model's schema by its class and its type, so this
+# has the bare ``NodeEmitted``, where ``EventOf[object]`` would be listed with a ``NodeEmitted_object_``.
+type Event = Annotated[_EventOfAnyGraph | SerializeAsAny[NodeEmitted], Field(discriminator="type")]

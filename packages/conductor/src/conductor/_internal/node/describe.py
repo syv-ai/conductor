@@ -15,14 +15,12 @@ from conductor._internal.base import ConductorModel
 from conductor._internal.port import PortDescription, PortTitles
 from conductor._internal.types import NotBlank
 
-from .policy import Deprecation
-
 
 @with_config(ConfigDict(strict=True, extra="forbid"))
 class NodeTitles(TypedDict, total=False):
     """A host's own title and description for a node, and the titles of its inputs and outputs.
 
-    ``registry.with_titles`` gives them to a node by its id, as in another language. Every place a host reads the node
+    ``registry.reword`` gives them to a node by its id, as in another language. Every place a host reads the node
     shows them in place of the node's own, and what they leave out keeps the node's words::
 
         {
@@ -31,7 +29,8 @@ class NodeTitles(TypedDict, total=False):
             "outputs": {"result": {"title": "Med store bogstaver"}},
         }
 
-    They go to every version of the node, and each port to every version that declares it.
+    They go to every version of the node, and each port to every version that has it. A port one of the node's hooks
+    gives can be named too, though it exists only once a graph is compiled.
 
     Attributes:
         title: The node's title.
@@ -58,14 +57,14 @@ class NodeDescription(ConductorModel):
         version: The version described, which is the newest.
         versions: Every version there is, newest first.
         title: The node's name, as a person reads it.
-        description: What the node does, for a person who isn't a developer.
+        description: What the node does, for a person who isn't a developer. It is ``None`` when nobody wrote one.
         category: The group a palette lists the node under.
         tags: Words a palette can filter by.
         extra: The host's own data on the node. Conductor never looks at it.
         docs: A longer text or a link about the node.
-        deprecation: The notice that this version is going away, if it is.
-        inputs: The node's inputs.
-        outputs: The node's outputs.
+        deprecated: What to use instead, for a version that is going away. ``None`` for one that isn't.
+        inputs: The node's inputs, by name, in the order the node declares them.
+        outputs: The node's outputs, by name, in that order too.
         asks: Whether a call may wait for a person. That is a function that raises ``Ask``, or a subgraph with such
             a node somewhere inside. A graph with such a node can pause, so a host can't run it unattended.
         takes_added_inputs: Whether the node's constants can add inputs. Never for a subgraph.
@@ -77,14 +76,14 @@ class NodeDescription(ConductorModel):
     version: int
     versions: list[int]
     title: str
-    description: str
+    description: str | None
     category: str
     tags: list[str]
     extra: dict[str, JsonValue]
     docs: str | None
-    deprecation: Deprecation | None
-    inputs: list[PortDescription]
-    outputs: list[PortDescription]
+    deprecated: str | None
+    inputs: dict[str, PortDescription]
+    outputs: dict[str, PortDescription]
     asks: bool
     takes_added_inputs: bool
     computes_outputs: bool

@@ -172,12 +172,12 @@ def test_the_walk_finds_a_document_kept_as_plain_json_whatever_its_class(
 ) -> None:
     registry, given = _registry(document)
     graph = Graph.compile(_through(registry, node, value), registry)
-    inside = registry.subgraph("inside", title="Inside", description="For a test.")(graph.record)
+    inside = registry.subgraph("inside", graph.record, title="Inside", description="For a test.")
     page.__dict__["Document"] = document
 
     for compiled in (graph, Graph.compile(make_graph(inside), registry)):
         given.clear()
-        assert compiled.run().status == "complete"
+        assert compiled.run_sync().status == "complete"
         assert set(given) <= set(page.documents_found(compiled)) and given
 
 
@@ -200,7 +200,7 @@ def test_the_walk_misses_what_the_page_says_it_misses(
     graph = Graph.compile(_through(registry, node, value), registry)
     page.__dict__["Document"] = document
 
-    assert graph.run().status == "complete" and given
+    assert graph.run_sync().status == "complete" and given
     assert not set(given) & set(page.documents_found(graph))
 
 
@@ -228,8 +228,8 @@ def test_the_node_refuses_a_document_that_comes_through_a_table(page: ModuleType
     graph = Graph.compile(record, page.reading)
 
     assert list(page.documents_found(graph)) == []
-    assert graph.run(context=page.ida).status == "complete"
-    refused = graph.run(context=page.bo).cause
+    assert graph.run_sync(context=page.ida).status == "complete"
+    refused = graph.run_sync(context=page.bo).cause
     assert refused is not None and refused.type == "may_not_read"
 
 
@@ -269,7 +269,7 @@ def test_a_node_that_opens_a_document_inside_its_function_needs_the_same_policy(
         if how == "calls the node":
             text: str = page.open_document(ctx, page.Document(id))
             return text
-        run = page.opening.run(context=ctx)
+        run = page.opening.run_sync(context=ctx)
         if run.cause is not None:
             raise RuntimeError(run.cause.type)
         return str(run.outputs["result"])
@@ -278,10 +278,10 @@ def test_a_node_that_opens_a_document_inside_its_function_needs_the_same_policy(
     node = page.reading.node("around", title="Around", description="For a test.", policy=policy)(
         around
     )
-    run = Graph.compile(make_graph(node), page.reading).run({"id": "pay"}, context=page.ida)
+    run = Graph.compile(make_graph(node), page.reading).run_sync({"id": "pay"}, context=page.ida)
 
     assert run.status == "complete"
-    assert run.again(context=page.bo).status == status
+    assert run.again_sync(context=page.bo).status == status
 
 
 def test_a_run_made_from_anothers_has_what_later_nodes_made_in_its_json_alone(
@@ -292,7 +292,9 @@ def test_a_run_made_from_anothers_has_what_later_nodes_made_in_its_json_alone(
 
     node = page.reading.node("shout", title="Shout", description="For a test.")(shout)
     record = make_graph(page.open_document, node, constants={"open.document": {"id": "pay"}})
-    refused = Graph.compile(record, page.reading).run(context=page.ida).again(context=page.bo)
+    refused = (
+        Graph.compile(record, page.reading).run_sync(context=page.ida).again_sync(context=page.bo)
+    )
 
     assert refused.status == "failed"
     assert page.TEXTS["pay"].upper() not in str(refused.results)

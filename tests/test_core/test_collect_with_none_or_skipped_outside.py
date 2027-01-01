@@ -36,6 +36,7 @@ from conductor import (
     NodeRegistry,
     Run,
     Series,
+    Source,
     make_graph,
 )
 
@@ -162,20 +163,27 @@ def items_and_note(text: str, note: str | None) -> Listed:
 
 
 REGISTRY.subgraph(
-    "pair-then-up-or-none", title="Pair then up", description="A pair, in capitals, or none."
-)(make_graph(pair, up_or_none, edges=[("pair.result", "up-or-none.a")]))
+    "pair-then-up-or-none",
+    make_graph(pair, up_or_none, edges=[("pair.result", "up-or-none.a")]),
+    title="Pair then up",
+    description="A pair, in capitals, or none.",
+)
 
 
 REGISTRY.subgraph(
-    "items-then-up", title="Items then up", description="Each word of a text, in capitals."
-)(make_graph(items, up, edges=[("items.result", "up.a")]))
+    "items-then-up",
+    make_graph(items, up, edges=[("items.result", "up.a")]),
+    title="Items then up",
+    description="Each word of a text, in capitals.",
+)
 
 
 REGISTRY.subgraph(
     "pair-then-items-then-up",
+    make_graph(pair, items, up, edges=[("pair.result", "items.text"), ("items.result", "up.a")]),
     title="Pair then items then up",
     description="Each word of a pair, in capitals.",
-)(make_graph(pair, items, up, edges=[("pair.result", "items.text"), ("items.result", "up.a")]))
+)
 
 
 def ran(
@@ -202,7 +210,7 @@ def ran(
     )
     graph = Graph.compile(record, REGISTRY)
     assert not graph.problems, graph.problems
-    run = graph.run(values)
+    run = graph.run_sync(values)
     assert run.status == "complete"
     return run
 
@@ -210,15 +218,13 @@ def ran(
 def outcome_of(run: Any, node_id: str) -> Any:
     """Returns what happened to a node that isn't in a loop.
 
-    That is its result if it has one. Otherwise it is ``"none input"``, when an argument was ``None`` and its input
+    That is its result if it has one. Otherwise it is ``"left out"``, when an argument was ``None`` and its input
     doesn't take ``None``, or ``"skipped"``.
     """
     result = run.results[node_id]["result"]
     if result is not None:
         return result
-    return (
-        "none input" if any(call.loc == (node_id,) for call in run.none_input_calls) else "skipped"
-    )
+    return "left out" if any(call.loc == (node_id,) for call in run.left_out) else "skipped"
 
 
 BOTH_WAYS = (
@@ -250,8 +256,8 @@ BOTH_WAYS = (
         ("no", "no-value", "a b", 2),
         ("no", "no-value", "", 0),
         ("no", "x", "a b", 2),
-        ("yes", "no-value", "a b", "none input"),
-        ("yes", "no-value", "", "none input"),
+        ("yes", "no-value", "a b", "left out"),
+        ("yes", "no-value", "", "left out"),
         ("yes", "x", "a", 1),
     ],
 )
@@ -314,13 +320,13 @@ def test_a_none_or_a_skipped_branch_outside_nested_loops_decides_the_inner_and_t
         _nested_loops("join", "no-value", text),
         _nested_loops("join", "skip", text),
     )
-    assert (outcome_of(none_outside, "n"), outcome_of(skipped, "n")) == ("none input", "skipped")
+    assert (outcome_of(none_outside, "n"), outcome_of(skipped, "n")) == ("left out", "skipped")
     assert none_outside.results["j"]["result"] == [None] * len(
         text.split()
     )  # For each item, the inner collect is not called, so there is a None in its place.
     # With the branch outside skipped, no item can get a value, so there is one None for the whole loop.
     assert skipped.results["j"]["result"] is None
-    assert [call.loc[0] for call in skipped.none_input_calls] == []
+    assert [call.loc[0] for call in skipped.left_out] == []
     assert _nested_loops("join", "x", "ab cd").results["n"]["result"] == 2
 
 
@@ -369,7 +375,7 @@ def test_a_series_never_returned_is_none_for_the_whole_input_whatever_its_items_
         outputs={"n": "n.result", "o": "o.result"},
         kind="no-value",
     )
-    assert (outcome_of(run, "n"), outcome_of(run, "o")) == ("none input", "none")
+    assert (outcome_of(run, "n"), outcome_of(run, "o")) == ("left out", "none")
 
 
 @pytest.mark.parametrize("text", ["a b", ""])
@@ -407,7 +413,7 @@ def test_a_none_outside_beside_a_branch_taken_per_item_makes_the_collect_a_none_
     edges = [("s.result", "w.go"), ("w.yes", "p.a"), ("t.result", "p.b"), ("p.result", "n.values")]
     assert [
         outcome_of(ran(nodes, edges, kind="no-value", text=text), "n") for text in ("yes no", "")
-    ] == ["none input", "none input"]
+    ] == ["left out", "left out"]
 
 
 def test_a_skipped_branch_outside_skips_an_inner_collect_also_for_an_item_whose_series_is_none() -> (
@@ -431,12 +437,12 @@ def test_a_skipped_branch_outside_skips_an_inner_collect_also_for_an_item_whose_
         ("j.result", "n.values"),
     ]
     run = ran(nodes, edges, kind="skip", text="ab no-value")
-    assert (run.results["j"]["result"], outcome_of(run, "n"), run.none_input_calls[0].loc) == (
+    assert (run.results["j"]["result"], outcome_of(run, "n"), run.left_out[0].loc) == (
         None,
         "skipped",
         ("c", 1),
     )
-    assert [call.loc[0] for call in run.none_input_calls] == [
+    assert [call.loc[0] for call in run.left_out] == [
         "c"
     ]  # j is skipped for both items, even the one whose list is None.
 
@@ -480,7 +486,7 @@ def test_a_node_in_a_loop_collecting_a_series_never_returned_is_a_none_input_and
         text="ab cd",
     )
     assert run.results["n"]["result"] == [None, None]
-    assert [call.loc for call in run.none_input_calls] == [
+    assert [call.loc for call in run.left_out] == [
         ("z",),
         ("j", 0, 0),
         ("j", 0, 1),
@@ -585,7 +591,7 @@ def test_forty_stages_of_alternatives_in_the_loop_are_decided_node_by_node_not_p
         REGISTRY,
     )
     assert not graph.problems, graph.problems
-    assert outcome_of(graph.run(), "n") == n
+    assert outcome_of(graph.run_sync(), "n") == n
 
 
 @pytest.mark.parametrize("counter", ["count", "count-or-none", "dashes-for-none"])
@@ -608,7 +614,7 @@ def test_a_series_never_returned_into_a_branch_node_skips_the_collect_as_no_bran
 @pytest.mark.parametrize(
     ("kind", "counter", "n"),
     [
-        ("no-value", "count", "none input"),
+        ("no-value", "count", "left out"),
         ("no-value", "count-or-none", "none"),
         ("skip", "count", "skipped"),
         ("skip", "count-or-none", "skipped"),
@@ -662,13 +668,13 @@ def test_a_collect_reading_only_the_series_counts_its_items_and_one_reading_a_no
     ]
     outputs = {"m": "m.result", "n": "n.result"}
     run = ran(nodes, edges, outputs=outputs, kind="no-value", text=text)
-    assert (outcome_of(run, "m"), outcome_of(run, "n")) == (len(text.split()), "none input")
+    assert (outcome_of(run, "m"), outcome_of(run, "n")) == (len(text.split()), "left out")
     assert outcome_of(ran(nodes, edges, outputs=outputs, kind="x", text=text), "n") == len(
         text.split()
     )
 
 
-@pytest.mark.parametrize(("kind", "n"), [("no-value", "none input"), ("skip", "skipped"), ("v", 2)])
+@pytest.mark.parametrize(("kind", "n"), [("no-value", "left out"), ("skip", "skipped"), ("v", 2)])
 def test_a_subgraph_in_the_loop_whose_series_depends_on_outside_decides_the_outer_collect_as_flat(
     kind: str, n: Any
 ) -> None:
@@ -720,9 +726,6 @@ def both(a: str, b: Series[str]) -> str:
 
 REGISTRY.subgraph(
     "summary-and-letters",
-    title="Summary and letters",
-    description="A text in capitals beside its letters in capitals.",
-)(
     make_graph(
         up,
         chars,
@@ -730,7 +733,9 @@ REGISTRY.subgraph(
         both,
         edges=[("chars.result", "maybe.a"), ("up.result", "both.a"), ("maybe.result", "both.b")],
         inputs={"text": ["up.a", "chars.a"]},
-    )
+    ),
+    title="Summary and letters",
+    description="A text in capitals beside its letters in capitals.",
 )
 
 
@@ -786,12 +791,12 @@ def test_an_input_of_one_value_beside_a_collecting_input_gets_its_items_value_fl
     assert not flat.problems and not in_subgraph.problems
     feed = {
         node_input.port.name: (node_input.source.mode, node_input.source.series)
-        for node_input in flat.describe().nodes["j"].inputs
+        for node_input in flat.describe().nodes["j"].inputs.values()
     }
-    assert feed == {"a": ("item", "s.result"), "b": ("collected", "c.result")}
+    assert feed == {"a": ("item", Source("s", "result")), "b": ("collected", Source("c", "result"))}
     assert (
-        flat.run({"text": "ab c"}).results["j"]["result"]
-        == in_subgraph.run({"text": "ab c"}).results["e"]["result"]
+        flat.run_sync({"text": "ab c"}).results["j"]["result"]
+        == in_subgraph.run_sync({"text": "ab c"}).results["e"]["result"]
         == ["AB:AB", "C:C"]
     )
 
@@ -874,9 +879,9 @@ def test_a_waiting_runs_results_have_none_for_each_call_still_waiting_also_when_
         },
         REGISTRY,
     )
-    waiting = graph.run({"text": "a b"})
+    waiting = graph.run_sync({"text": "a b"})
     assert waiting.results["q"]["result"] == [None, None]
-    one = waiting.with_answers(waiting.waiting[0].id, "yes").resume()
+    one = waiting.answer(waiting.waiting[0].id, "yes").resume_sync()
     assert one.status == "waiting"
     assert (
         one.results["q"]["result"]
@@ -902,9 +907,6 @@ def test_a_subgraph_in_a_loop_shows_a_list_per_item_and_none_where_its_series_wa
 
 REGISTRY.subgraph(
     "words-up-and-letters",
-    title="Words and letters",
-    description="Each word in capitals, and each letter of each word.",
-)(
     make_graph(
         items,
         up,
@@ -912,7 +914,9 @@ REGISTRY.subgraph(
         maybe,
         edges=[("items.result", "up.a"), ("items.result", "chars.a"), ("chars.result", "maybe.a")],
         outputs={"words": "up.result", "letters": "maybe.result"},
-    )
+    ),
+    title="Words and letters",
+    description="Each word in capitals, and each letter of each word.",
 )
 
 
@@ -941,7 +945,7 @@ def test_a_node_wired_to_a_subgraphs_per_word_and_per_letter_outputs_is_called_p
         REGISTRY,
     )
     assert not graph.problems
-    assert graph.run({"text": "ab cd"}).results["n"]["result"] == ["AB:AB", "CD:CD"]
+    assert graph.run_sync({"text": "ab cd"}).results["n"]["result"] == ["AB:AB", "CD:CD"]
 
 
 def test_a_chain_of_a_thousand_nodes_in_a_loop_is_collected() -> None:
@@ -1000,7 +1004,7 @@ def test_the_order_of_a_nodes_parameters_does_not_change_a_collect_over_a_loop(t
             REGISTRY,
         )
         assert not graph.problems, graph.problems
-        statuses.append(graph.run({"text": text, "go": "no"}).status)
+        statuses.append(graph.run_sync({"text": text, "go": "no"}).status)
     assert statuses[0] == statuses[1]
 
 

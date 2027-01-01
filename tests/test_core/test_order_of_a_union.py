@@ -112,7 +112,7 @@ def test_a_constant_is_read_by_the_first_type_that_takes_it_in_the_order_of_the_
     """A ``float`` and a ``Decimal`` take the constant ``5`` equally well, so the first of them reads it."""
     graphs = [_joined(share, price, labelled), _joined(price, share, labelled)]
 
-    assert [graph.run().outputs["result"] for graph in graphs] == ["float", "Decimal"]
+    assert [graph.run_sync().outputs["result"] for graph in graphs] == ["float", "Decimal"]
 
 
 @dataclass
@@ -231,7 +231,7 @@ def test_an_input_a_hook_adds_has_the_order_the_hook_gives_it() -> None:
             constants={"adding.number_first": number_first},
         )
         described = Graph.compile(record, registry_of(number, adding)).describe()
-        types.append(described.nodes["adding"].inputs[1].port.type)
+        types.append(described.nodes["adding"].inputs["value"].port.type)
 
     assert types == ["int | str", "str | int"]
 
@@ -298,7 +298,7 @@ def compiled(first, second):
 # one of the processes has compiled another graph first, as a worker that serves several has
 if os.environ["PYTHONHASHSEED"] == "2":
     compiled("text.result", "number.result")
-paused = compiled("number.result", "text.result").run()
+paused = compiled("number.result", "text.result").run_sync()
 print(json.dumps([paused.waiting[0].id, json.loads(paused.to_json())["outcomes"]]))
 """
 
@@ -380,8 +380,8 @@ def seen(order: int) -> list[Any]:
         graph = Graph.compile(make_graph(given, take, edges=[(source, "take.value")]), registry)
         assert not graph.problems, graph.problems
         ports = graph.describe().nodes
-        described = ports[given.id].outputs[0]
-        found.append([ports["take"].outputs[0].json_schema, described.type, described.json_schema])
+        described = ports[given.id].outputs["result"]
+        found.append([ports["take"].outputs["result"].json_schema, described.type, described.json_schema])
     return found
 
 

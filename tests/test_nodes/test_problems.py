@@ -1,6 +1,6 @@
 """Tests of ``conductor_nodes.PROBLEMS``, the catalogue of every kind of problem the nodes fail with.
 
-A host words each problem in its own language by its code and its ``ctx``. So every code a node fails with must be
+A host words each problem in its own language by its type and its ``ctx``. So every type a node fails with must be
 declared there, and each failure's message must be the one its kind writes from its ``ctx``.
 """
 
@@ -37,8 +37,8 @@ _FROM_PROBLEM = vars(NodeError)["from_problem"].__func__
 #: What a name that isn't in a module's namespace stands for.
 _UNKNOWN = object()
 
-#: Each kind of the catalogue, by its code.
-KINDS = {kind.code: kind for kind in conductor_nodes.PROBLEMS}
+#: Each kind of the catalogue, by its type.
+KINDS = {kind.type: kind for kind in conductor_nodes.PROBLEMS}
 
 #: A table of one row, for ``table-collect`` and ``logic-compare``.
 ONE_ROW = pl.DataFrame({"a": [1]})
@@ -73,20 +73,25 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
 
 #: Each way a node is a problem when its graph is compiled, as the graph record.
 COMPILE_FAILURES: dict[str, GraphRecord] = {
-    "a case named other": make_graph(
+    "a case named else": make_graph(
         control.switch,
-        constants={"control-switch.cases": ["invoice", "other"]},
-        outputs={"a": "control-switch.invoice"},
+        constants={"control-switch.cases": [{"name": "invoice"}, {"name": "else"}]},
+    ),
+    "a case with a name no port can have": make_graph(
+        control.switch,
+        constants={"control-switch.cases": [{"name": "3.5"}]},
     ),
     "a case given twice": make_graph(
         control.switch,
-        constants={"control-switch.cases": ["a", "b", "a"]},
-        outputs={"a": "control-switch.a"},
+        constants={"control-switch.cases": [{"name": "a"}, {"name": "b"}, {"name": "a"}]},
+    ),
+    "two cases that match one text": make_graph(
+        control.switch,
+        constants={"control-switch.cases": [{"name": "a"}, {"name": "b", "equals": "a"}]},
     ),
     "a column named twice": make_graph(
         tables.collect,
         constants={"table-collect.columns": ["t"], "table-collect.constant_columns": ["t"]},
-        outputs={"result": "table-collect.result"},
     ),
 }
 
@@ -102,7 +107,7 @@ def _run_failure(name: str) -> tuple[str, str, dict[str, Any]]:
 def _compile_failure(name: str) -> tuple[str, str, dict[str, Any]]:
     """The code, the message and the ``ctx`` of the ``NodeError`` behind the compile failure ``name``.
 
-    A hook that raises a ``NodeError`` is ``compute_hook_failed``, which keeps the error's code, message and ``ctx``.
+    A hook that raises a ``NodeError`` is ``compute_hook_failed``, which keeps the error's type, message and ``ctx``.
     """
     (problem,) = Graph.compile(COMPILE_FAILURES[name], conductor_nodes.registry).problems
     assert problem.type == "compute_hook_failed"
@@ -144,7 +149,7 @@ def test_the_failures_above_raise_every_kind_the_catalogue_declares() -> None:
         _compile_failure(name)[0] for name in COMPILE_FAILURES
     }
 
-    assert raised == conductor_nodes.PROBLEMS.codes
+    assert raised == conductor_nodes.PROBLEMS.types
 
 
 def _resolved(expression: expr, module: ModuleType) -> object:
@@ -166,7 +171,7 @@ def _declared(found: object) -> bool:
 
 
 def _faults(module: ModuleType, tree: Module) -> list[str]:
-    """Every place in a module's source that could fail a node with a code ``conductor_nodes.PROBLEMS`` doesn't have.
+    """Every place in a module's source that could fail a node with a type ``conductor_nodes.PROBLEMS`` doesn't have.
 
     Names are resolved in the module's namespace, so an alias such as ``Fail`` for ``NodeError``, or a subclass of it,
     is found as what it is. So is ``from_problem`` under another name.
@@ -178,7 +183,7 @@ def _faults(module: ModuleType, tree: Module) -> list[str]:
             meant = _resolved(found, module)
             if isinstance(meant, ProblemKind) and not _declared(meant):
                 faults.append(
-                    f"{where} uses the kind {meant.code}, which conductor_nodes.PROBLEMS doesn't have"
+                    f"{where} uses the kind {meant.type}, which conductor_nodes.PROBLEMS doesn't have"
                 )
         if not isinstance(found, Call):
             continue
@@ -188,7 +193,7 @@ def _faults(module: ModuleType, tree: Module) -> list[str]:
         ):
             faults.append(f"{where} builds a Problem by hand")
         if isinstance(callee, type) and issubclass(callee, NodeError):
-            faults.append(f"{where} makes a {callee.__name__} with a code of its own")
+            faults.append(f"{where} makes a {callee.__name__} with a type of its own")
         if getattr(callee, "__func__", None) is _FROM_PROBLEM or (
             isinstance(found.func, Attribute) and found.func.attr == "from_problem"
         ):
@@ -228,7 +233,7 @@ def test_each_sentence_fills_from_its_ctx_keys_and_leaves_no_brace() -> None:
     for kind in conductor_nodes.PROBLEMS:
         filled = kind.sentence.format(**{key: "x" for key in kind.ctx_type.__annotations__})
 
-        assert "{" not in filled and "}" not in filled, kind.code
+        assert "{" not in filled and "}" not in filled, kind.type
 
 
 def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
@@ -236,17 +241,17 @@ def test_a_page_lists_every_kind_with_a_line_for_each_ctx_key() -> None:
     filled = fill_placeholders("<!-- problems: conductor_nodes.PROBLEMS -->")
 
     assert [
-        kind.code for kind in conductor_nodes.PROBLEMS if f"### `{kind.code}`" not in filled
+        kind.type for kind in conductor_nodes.PROBLEMS if f"### `{kind.type}`" not in filled
     ] == []
 
 
 def test_a_host_words_a_nodes_failure_in_the_catalogue_it_joins_with_conductors() -> None:
-    worded = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).with_sentences(
+    worded = ProblemCatalogue.joined(PROBLEMS, conductor_nodes.PROBLEMS).reword(
         {"division_by_zero": "Man kan ikke dele med 0."}
     )
-    failed = Graph.compile(make_graph(conductor_nodes.math.divide), conductor_nodes.registry).run(
-        {"a": 1.0, "b": 0.0}
-    )
+    failed = Graph.compile(
+        make_graph(conductor_nodes.math.divide), conductor_nodes.registry
+    ).run_sync({"a": 1.0, "b": 0.0})
 
     assert failed.cause is not None
     assert worded.words(failed.cause) == "Man kan ikke dele med 0."

@@ -53,7 +53,7 @@ def rows(table: Table) -> int:
 
 
 graph = Graph.compile(make_graph(sales, first_row, rows), registry)
-results = graph.run().results
+results = graph.run_sync().results
 first = results["first-row"]["result"]
 assert isinstance(first, pl.DataFrame)
 assert first["region"].to_list() == ["north"]
@@ -76,10 +76,65 @@ def upper(text: str) -> str:
 
 base = NodeRegistry()
 base.add(trim, upper)
-clean = subgraph("clean", title="Clean", description="For a test.")(make_graph(trim, upper))
+clean = subgraph("clean", make_graph(trim, upper), title="Clean", description="For a test.")
 base.add(clean)
 outer = make_graph(clean, upper, edges=[("clean.result", "upper.text")], constants={"clean.text": "  hi  "})
-assert Graph.compile(outer, base).run().outputs == {"result": "HI"}
+assert Graph.compile(outer, base).run_sync().outputs == {"result": "HI"}
+"""
+
+_AN_ASYNC_NODE = """
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from threading import Event
+
+from conductor import Context, Graph, NodeRegistry, Policy, Run, make_graph
+from conductor.events import RunEnd
+from conductor_providers import SqliteRunStore, Worker
+
+
+class Services:
+    def __init__(self, user: str) -> None:
+        self.user = user
+
+    async def translate(self, page: str) -> str:
+        return page.upper()
+
+
+registry = NodeRegistry(context_type=Services)
+
+
+@registry.node("translate", title="Translate", description="For a test.", policy=Policy(concurrency=8))
+async def translate(ctx: Context[Services], page: str) -> str:
+    return await ctx.translate(page)
+
+
+graph = Graph.compile(make_graph(translate), registry)
+services = Services("ida")
+
+
+async def app() -> Run[Services]:
+    text: str = await translate(services, "a")
+    assert text == "A"
+    run = await graph.run({"page": "a"}, context=services)
+    run = await run.resume(context=services)
+    async for event in Run(graph, {"page": "b"}).stream(context=services):
+        if isinstance(event, RunEnd):
+            assert event.run.outputs == {"result": "B"}
+    return await run.again({"page": "c"}, context=services)
+
+
+assert asyncio.run(app()).outputs == {"result": "C"}
+assert graph.run_sync({"page": "a"}, context=services).outputs == {"result": "A"}
+
+
+@asynccontextmanager
+async def context(run_id: str, metadata: dict[str, str], stop: Event) -> AsyncGenerator[Services]:
+    yield Services(metadata["user"])
+
+
+def worker() -> Worker[dict[str, str], Services]:
+    return Worker(SqliteRunStore("runs.db"), nodes_for=lambda metadata: registry, context=context)
 """
 
 
@@ -182,12 +237,17 @@ record = make_graph(
     ],
     defaults={"read.csv": "name,amount\\n"},
 )
+as_data: dict[str, object] = record.model_dump(mode="json")
+registry.subgraph("approved", as_data, title="Approved", description="Counts the invoices approved.")
+registry.upgrade(as_data)
+registry.upgrade(as_data, "read", to=1)
+Graph.compile(as_data, registry)
 make_graph(repeat, constants={"repeat.text": "ho", "repeat.times": 2})
 graph = Graph.compile(record.model_dump_json(), registry)
 assert isinstance(read_json(record.model_dump_json()), dict)
 
 csv: dict[str, str] = {"csv": "name,amount\\nIda,100\\nBo,5000\\n"}
-run = graph.run(csv)
+run = graph.run_sync(csv)
 given = run.inputs["csv"]
 assert isinstance(given, str)
 for waiting in run.waiting:
@@ -195,10 +255,10 @@ for waiting in run.waiting:
     assert isinstance(shown, str)
 
 queued = graph.answers_as_json({run.waiting[0].id: True})
-run.with_cancel(reason="Not today")
-run.with_answers(queued).resume()
-run.with_decline(run.waiting[0], reason="No").resume()
-answered = Run.from_json(run.with_answers(run.waiting[0], True).resume().to_json(), graph)
+run.cancel(reason="Not today")
+run.answer(queued).resume_sync()
+run.decline(run.waiting[0], reason="No").resume_sync()
+answered = Run.from_json(run.answer(run.waiting[0], True).resume_sync().to_json(), graph)
 for asked in answered.asked:
     if asked.answer is not None:
         assert asked.answer["result"] is True
@@ -207,20 +267,23 @@ summed = answered.outputs["result"]
 assert isinstance(summed, str)
 assert summed.startswith("2 of 2")
 assert answered.results["approve"]["result"] == [True, True]
-answered.again({"csv": "name,amount\\n"})
-answered.with_max_items(10).with_inputs({"csv": "name,amount\\n"}, forget=["approve"])
+answered.again_sync({"csv": "name,amount\\n"})
+answered.again_sync(max_items=10, forget=["approve"]).resume_sync(max_items=None)
+typed_run: Run[None] = Run(graph, {**answered.inputs, **csv}, previous=answered)
+graph.estimate_sync(csv, max_items=10)
+assert typed_run.estimate_sync().total
 
-for port in registry.describe().nodes[0].inputs:
+for port in next(iter(registry.describe().nodes.values())).inputs.values():
     assert port.json_schema and port.widget is None
-for definition in registry:
-    assert registry[definition.id] is definition
+for node_id, definition in registry.items():
+    assert registry[node_id] is definition
 assert Param(ge=0).limits
 assert not check_registry(registry, examples={"read": [csv]})
 assert Choice(True, "Yes", colour="green").id is True
 
 
 async def streamed() -> None:
-    async for event in graph.with_inputs(csv).stream():
+    async for event in graph.stream(csv):
         if isinstance(event, RunEnd):
             assert event.status == "waiting"
 
@@ -357,8 +420,8 @@ def result_of(run: Run) -> object:
 
 
 runs: list[Run] = [
-    Graph.compile(make_graph(upper), plain).run({"text": "a"}),
-    compiled(signing, "sign").run({"text": "a"}, context=Session("Ida")),
+    Graph.compile(make_graph(upper), plain).run_sync({"text": "a"}),
+    compiled(signing, "sign").run_sync({"text": "a"}, context=Session("Ida")),
 ]
 assert [result_of(run) for run in runs] == ["A", "a, Ida"]
 assert result_of(Run.from_json(saved(runs[0]), compiled(plain, "upper"))) == "A"
@@ -370,6 +433,7 @@ def _programs() -> dict[str, str]:
         "readme.py": "".join(re.findall(r"```python\n(.*?)```", _README.read_text(), re.S)),
         "a_frame_in_and_out.py": _A_FRAME_IN_AND_OUT,
         "a_subgraph.py": _A_SUBGRAPH,
+        "an_async_node.py": _AN_ASYNC_NODE,
         "a_table_keeps_its_row_type.py": _A_TABLE_KEEPS_ITS_ROW_TYPE,
         "a_column_is_text.py": _A_COLUMN_IS_TEXT,
         "a_host.py": _A_HOST,
@@ -513,7 +577,7 @@ from conductor.widgets import Textarea
 
 times = Param(gee=1)
 text = Param(widget=Textarea)
-called = subgraph("inner", title="Inner", description="A subgraph.")(GraphRecord())("a")
+called = subgraph("inner", GraphRecord(), title="Inner", description="A subgraph.")("a")
 """
 
 
@@ -538,3 +602,19 @@ def test_a_checker_refuses_an_unknown_limit_a_widget_class_passed_bare_and_a_gra
         for line in done.stdout.splitlines()
         if ": error: " in line
     ] == ["5", "6", "7"], done.stdout
+
+
+def test_a_checker_finds_a_forgotten_await(tmp_path: Path) -> None:
+    """Both say it where the run is used, and that a coroutine was given."""
+    program = tmp_path / "forgotten.py"
+    program.write_text(
+        "from conductor import Graph\n\n\ndef outputs(graph: Graph) -> object:\n    return graph.run({}).outputs\n"
+    )
+    mypy = subprocess.run(
+        [sys.executable, "-m", "mypy", "--strict", "--no-incremental", str(program)],
+        capture_output=True,
+        text=True,
+    )
+    assert 'has no attribute "outputs"' in mypy.stdout and 'forgot to use "await"' in mypy.stdout
+    errors = [d["message"] for d in _pyright_strict([program])["generalDiagnostics"]]
+    assert any('Cannot access attribute "outputs"' in message for message in errors), errors

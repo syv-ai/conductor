@@ -5,7 +5,10 @@ test picks one place where a hint could be read two ways, and checks that it is 
 """
 
 import datetime
+import functools
 import math
+from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from enum import Enum, IntEnum
 from ipaddress import IPv4Address
@@ -15,9 +18,10 @@ from uuid import UUID
 
 import polars as pl
 import pytest
-from annotated_types import LowerCase, Predicate, Timezone, Unit
+from annotated_types import Ge, LowerCase, Predicate, Timezone, Unit
 from conductor import (
     Ask,
+    Choice,
     Graph,
     InvalidCallError,
     NodeDeclarationError,
@@ -32,12 +36,24 @@ from conductor import (
 from conductor.widgets import Textarea, Widget
 from pydantic import (
     AfterValidator,
+    AllowInfNan,
     BaseModel,
     ConfigDict,
     Discriminator,
+    FailFast,
     Field,
     GetCoreSchemaHandler,
     JsonValue,
+    PlainValidator,
+    Strict,
+    StringConstraints,
+    conbytes,
+    condate,
+    condecimal,
+    confloat,
+    conint,
+    conlist,
+    constr,
     model_validator,
     with_config,
 )
@@ -79,13 +95,16 @@ def _run(definition: Any, *more: Any, edges: list[list[str]] | None = None, **va
     for source, target in edges or []:
         (source_node, output), (target_node, name) = source.split("."), target.split(".")
         nodes[target_node]["inputs"][name] = {"sources": [{"node": source_node, "output": output}]}
-    outputs = {name: {"node": "q", "output": name} for name in definition.outputs}
+    outputs = {
+        port.name: {"node": "q", "output": port.name}
+        for port in definition.describe().outputs.values()
+    }
     graph = Graph.compile(
         {"nodes": nodes, "outputs": outputs},
         registry_of(definition, *more),
     )
     assert not graph.problems, graph.problems
-    return graph.run().resume()
+    return graph.run_sync().resume_sync()
 
 
 def test_an_answer_to_a_series_of_dates_is_read_from_its_json() -> None:
@@ -94,7 +113,7 @@ def test_an_answer_to_a_series_of_dates_is_read_from_its_json() -> None:
         raise Ask("Which days?")
 
     run = _run(days)
-    assert run.with_answers("q", ["2026-01-01"]).resume().outputs == {
+    assert run.answer("q", ["2026-01-01"]).resume_sync().outputs == {
         "result": [datetime.date(2026, 1, 1)]
     }
 
@@ -279,7 +298,7 @@ def test_a_list_into_an_input_that_takes_a_list_is_the_plain_mismatch_as_a_call_
         registry,
     )
     with pytest.raises(InvalidCallError) as refused:
-        given.run({"x": [1, 2]})  # refused for its items, not as a list
+        given.run_sync({"x": [1, 2]})  # refused for its items, not as a list
     assert [p.type for p in refused.value.problems] == ["invalid_input"]
 
 
@@ -312,41 +331,351 @@ def test_a_pydantic_type_keeps_the_limits_it_has() -> None:
 _LIMIT = Field(ge=0)
 
 
-class _LimitedRow(TypedDict):
-    times: Annotated[int, _LIMIT]
+@pytest.mark.parametrize(
+    ("field", "param"),
+    [
+        (Annotated[int, _LIMIT], Annotated[int, Param(ge=0)]),
+        (Annotated[int, Field(..., gt=0)], Annotated[int, Param(gt=0)]),
+        (Annotated[int, _LIMIT] | None, Annotated[int, Param(ge=0)] | None),
+        (Annotated[int, _LIMIT] | str, Annotated[int, Param(ge=0)] | str),
+        (Series[Annotated[int, _LIMIT]], Series[Annotated[int, Param(ge=0)]]),
+        (Annotated[Series[int], _LIMIT], Annotated[Series[int], Param(ge=0)]),
+        (list[Annotated[int, _LIMIT]], list[Annotated[int, Param(ge=0)]]),
+        (dict[str, Annotated[int, _LIMIT]], dict[str, Annotated[int, Param(ge=0)]]),
+        (
+            Table[TypedDict("Row", {"times": Annotated[int, _LIMIT]})],
+            Table[TypedDict("Row", {"times": Annotated[int, Param(ge=0)]})],
+        ),
+        (
+            Annotated[float, Field(title="Share", description="Of the whole.", ge=0, lt=1)],
+            Annotated[float, Param(title="Share", description="Of the whole.", ge=0, lt=1)],
+        ),
+        (
+            Annotated[str, Field(min_length=1, max_length=3, pattern="^a")],
+            Annotated[str, Param(min_length=1, max_length=3, pattern="^a")],
+        ),
+        (Annotated[int, Field(multiple_of=5)], Annotated[int, Param(multiple_of=5)]),
+        (
+            Table[TypedDict("Row", {"a": Annotated[int, Field(title="A", description="B")]})],
+            Table[TypedDict("Row", {"a": Annotated[int, Param(title="A", description="B")]})],
+        ),
+        (
+            Table[TypedDict("Row", {"a": Annotated[date, Field(title="A", ge=date(2026, 1, 1))]})],
+            Table[TypedDict("Row", {"a": Annotated[date, Param(title="A", ge=date(2026, 1, 1))]})],
+        ),
+    ],
+    ids=[
+        "alone",
+        "required",
+        "optional",
+        "on-a-member",
+        "in-a-series",
+        "on-a-series",
+        "in-a-list",
+        "in-a-dict",
+        "a-column",
+        "with-texts",
+        "of-a-text",
+        "a-step",
+        "texts-on-a-column",
+        "a-bound-on-a-column",
+    ],
+)
+def test_pydantics_field_in_a_hint_is_read_as_the_param_with_the_same_arguments(
+    field: Any, param: Any
+) -> None:
+    """On an input and on an output, at any depth, so an editor is shown the same for both."""
+
+    def described(hint: Any) -> list[Any]:
+        definition = node("count")(_returning_its_input(hint))
+        returned = node("count")(_returning(hint))
+        return [*definition.describe().inputs.values(), *returned.describe().outputs.values()]
+
+    assert described(field) == described(param)
+
+
+def test_a_limit_of_a_field_is_checked_on_each_value() -> None:
+    @node("repeat")
+    def repeat(text: str, times: Annotated[int, Field(gt=0, le=3)] = 1) -> str:
+        return text * times
+
+    graph = Graph.compile(make_graph(repeat, inputs={"times": "repeat.times"}), registry_of(repeat))
+
+    assert graph.run_sync({"text": "a", "times": 3}).outputs == {"result": "aaa"}
+    with pytest.raises(InvalidCallError) as refused:
+        graph.run_sync({"text": "a", "times": 4})
+    assert [problem.type for problem in refused.value.problems] == ["invalid_input"]
+
+
+def test_of_a_field_and_a_param_on_one_hint_the_last_wins_argument_by_argument() -> None:
+    def titled(
+        count: Annotated[int, Field(title="A", ge=1), Param(title="B", constant_only=True)] = 1,
+    ) -> str:
+        return ""
+
+    def untitled(count: Annotated[Annotated[int, Param(title="A", ge=1)], Field(ge=0)] = 1) -> str:
+        return ""
+
+    (one,), (other,) = (node("x")(each).describe().inputs.values() for each in (titled, untitled))
+
+    assert (one.title, one.constant_only, one.json_schema["minimum"]) == ("B", True, 1)
+    assert (other.title, other.json_schema["minimum"]) == ("A", 0)
+
+
+@pytest.mark.parametrize(
+    ("hint", "refused"),
+    [
+        (Annotated[float, Field(allow_inf_nan=False)], math.inf),
+        (Annotated[Decimal, Field(max_digits=3, decimal_places=1)], "1.25"),
+        (Annotated[Decimal, Field(max_digits=2, ge=1)], "125"),
+    ],
+    ids=["finite", "digits", "beside-a-limit"],
+)
+def test_what_else_a_field_checks_is_pydantics_as_other_metadata_is(
+    hint: Any, refused: Any
+) -> None:
+    @node("give")
+    def give(value: Any) -> Any:
+        return refused
+
+    take = node("take")(_returning_its_input(hint))
+    graph = Graph.compile(
+        make_graph(give, take, edges=[("give.result", "take.value")], constants={"give.value": 0}),
+        registry_of(give, take),
+    )
+
+    assert graph.run_sync().cause.type == "invalid_edge_value"
+
+
+def test_a_field_that_tells_a_union_apart_is_read_as_the_discriminator() -> None:
+    pet = node("pet")(
+        _returning_its_input(Annotated[_Tabby | _Siamese, Field(discriminator="kind")])
+    )
+    assert _run(pet, value={"kind": "siamese"}).outputs == {"result": "kind='siamese'"}
+
+
+class _NamedRow(TypedDict):
+    times: Annotated[int, Field(alias="n")]
+
+
+@pytest.mark.parametrize(
+    ("hint", "arguments"),
+    [
+        (Annotated[int, Field(alias="n", ge=0)], ["alias"]),
+        (Annotated[int, Field(validation_alias="n")], ["validation_alias"]),
+        (Annotated[int, Field(exclude=True, frozen=True)], ["exclude", "frozen"]),
+        (Annotated[int, Field(default=3)], ["default"]),
+        (Annotated[int | None, Field(default=None)], ["default"]),
+        (Annotated[list[int], Field(default_factory=list)], ["default_factory"]),
+        (
+            Annotated[int, Field(examples=[1], json_schema_extra={"a": 1})],
+            ["examples", "json_schema_extra"],
+        ),
+        (list[Annotated[int, Field(repr=False)]], ["repr"]),
+        (Table[_NamedRow], ["alias"]),
+        (_NamedRow, ["alias"]),
+    ],
+)
+def test_an_argument_of_a_field_that_is_for_a_models_field_is_refused_by_name(
+    hint: Any, arguments: list[str]
+) -> None:
+    for function in (_returning_its_input(hint), _returning(hint)):
+        with pytest.raises(NodeDeclarationError) as raised:
+            node("count")(function)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.ctx) == (
+            "field_argument_not_supported",
+            {"arguments": arguments},
+        )
+        assert f"Field is given {', '.join(arguments)}," in problem.msg
+
+
+@host_type("degrees", title="Degrees")
+class _Degrees(float):
+    pass
+
+
+def _in_a_row(hint: Any) -> Any:
+    return TypedDict("Row", {"part": hint})  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("held", [lambda h: h, _in_a_row, lambda h: Table[_in_a_row(h)]])
+@pytest.mark.parametrize(
+    ("hint", "check"),
+    [
+        (Annotated[int, Field(max_digits=2)], "max_digits"),
+        (Annotated[float, Field(decimal_places=2)], "decimal_places"),
+        (Annotated[str, Field(allow_inf_nan=False)], "allow_inf_nan"),
+        (Annotated[int, Field(max_digits=2, pattern="^1")], "max_digits"),
+        (Annotated[str, AllowInfNan(False)], "allow_inf_nan"),
+        (Annotated[str, Ge(0)], "ge"),
+    ],
+)
+def test_a_check_of_pydantics_that_doesnt_fit_its_type_is_refused_where_the_node_is_declared(
+    hint: Any, check: str, held: Any
+) -> None:
+    """Pydantic builds these, and then refuses every value or checks nothing."""
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(held(hint)))
+    (problem,) = raised.value.problems
+    assert problem.type == "param_limit_not_supported"
+    assert check in problem.ctx["unknown_limits"]
 
 
 @pytest.mark.parametrize(
     "hint",
     [
-        Annotated[int, _LIMIT],
-        Annotated[int, _LIMIT] | None,
-        Annotated[int, Field(title="Times")],
-        Annotated[Annotated[int, _LIMIT], Param(title="Times")],
-        Series[Annotated[int, _LIMIT]],
-        list[Annotated[int, _LIMIT]],
-        dict[str, Annotated[int, _LIMIT]],
+        Annotated[int | str, Field(union_mode="left_to_right")],
+        Annotated[list[int], Field(fail_fast=True)],
+        Annotated[Decimal, Field(max_digits=3)],
+        Annotated[float, AfterValidator(abs), AllowInfNan(False)],
+        Annotated[_Degrees, AllowInfNan(False)],
+        Annotated[int, Strict()],
+        Annotated[int, Field(strict=True)] | None,
+        list[JsonValue],
     ],
-    ids=["alone", "optional", "a-title", "inside-a-param", "in-a-series", "in-a-list", "in-a-dict"],
 )
-def test_a_pydantic_field_in_a_hint_is_refused_showing_the_param_to_write(hint: Any) -> None:
-    with pytest.raises(
-        NodeDeclarationError,
-        match=r"value: the hint uses pydantic's Field\(\.\.\.\).*Annotated\[int, Param\(ge=0\)\]",
-    ) as raised:
-        node("count", title="Count", description="For a test.")(_returning_its_input(hint))
-    assert raised.value.problems[0].type == "pydantic_field_in_hint"
+def test_a_check_of_pydantics_that_fits_its_type_is_taken(hint: Any) -> None:
+    node("count")(_returning_its_input(hint))
+    node("count")(_returning_its_input(_in_a_row(hint)))
 
 
+_LIMITS_OF_A_NUMBER = [{"strict": True}, *({k: 1} for k in ("gt", "ge", "lt", "le", "multiple_of"))]
+
+
+@pytest.mark.parametrize("held", [lambda h: h, _in_a_row, lambda h: list[h], lambda h: h | None])
 @pytest.mark.parametrize(
-    "returned",
-    [Annotated[int, _LIMIT], Table[_LimitedRow]],
-    ids=["an-output", "a-column-of-a-table"],
+    ("made", "arguments"),
+    [
+        (made, one)
+        for made, arguments in [
+            (conint, _LIMITS_OF_A_NUMBER),
+            (confloat, [*_LIMITS_OF_A_NUMBER, {"allow_inf_nan": False}]),
+            (
+                condecimal,
+                [
+                    *_LIMITS_OF_A_NUMBER,
+                    {"max_digits": 5},
+                    {"decimal_places": 2},
+                    {"max_digits": 5, "decimal_places": 2},
+                    {"allow_inf_nan": False},
+                ],
+            ),
+            (
+                constr,
+                [
+                    {"strict": True},
+                    {"strip_whitespace": True},
+                    {"to_upper": True},
+                    {"to_lower": True},
+                    {"min_length": 1},
+                    {"max_length": 5},
+                    {"pattern": "^a"},
+                ],
+            ),
+            (conbytes, [{"strict": True}, {"min_length": 1}, {"max_length": 5}]),
+            (functools.partial(conlist, int), [{"min_length": 1}, {"max_length": 5}]),
+            (
+                condate,
+                [{"strict": True}, *({k: date(2026, 1, 1)} for k in ("gt", "ge", "lt", "le"))],
+            ),
+        ]
+        for one in [{}, *arguments]
+    ],
 )
-def test_a_pydantic_field_in_an_output_is_refused(returned: Any) -> None:
+def test_a_constrained_type_of_pydantics_is_taken_with_any_of_its_arguments(
+    made: Any, arguments: dict[str, Any], held: Any
+) -> None:
+    """``condecimal(gt=0)`` keeps ``max_digits=None`` in its hint, which is no limit."""
+    node("count")(_returning_its_input(held(made(**arguments))))
+
+
+class _Cat(BaseModel, frozen=True):
+    kind: Literal["cat"]
+
+
+class _Kitten(BaseModel, frozen=True):
+    kind: Literal["cat"]
+
+
+class _Dog(BaseModel, frozen=True):
+    kind: Literal["dog"]
+
+
+@pytest.mark.parametrize("held", [lambda h: h, lambda h: list[h], _in_a_row])
+@pytest.mark.parametrize(
+    ("hint", "reason"),
+    [
+        (Annotated[_Cat | _Dog, Field(discriminator="kin")], "'kin'"),
+        (Annotated[_Cat | _Kitten, Field(discriminator="kind")], "mapped to multiple choices"),
+        (Annotated[_Cat | int, Discriminator("kind")], "'int' is not a valid discriminated union"),
+        (Annotated[str, Field(discriminator="kind")], "'str' is not a valid discriminated union"),
+        (Annotated[int, FailFast()], "'fail_fast'"),
+        (Annotated[int, Field(union_mode="smart")], "'union_mode'"),
+        (Annotated[int, Field(allow_inf_nan=True)], "'allow_inf_nan'"),
+        (Annotated[float, PlainValidator(float), Strict()], "'strict'"),
+    ],
+)
+def test_what_pydantic_refuses_to_build_is_refused_with_its_reason(
+    hint: Any, reason: str, held: Any
+) -> None:
     with pytest.raises(NodeDeclarationError) as raised:
-        node("count", title="Count", description="For a test.")(_returning(returned))
-    assert raised.value.problems[0].type == "pydantic_field_in_hint"
+        node("count")(_returning_its_input(held(hint)))
+    (problem,) = raised.value.problems
+    assert problem.type == "type_not_supported"
+    assert reason in problem.msg
+    assert "errors.pydantic.dev" not in problem.msg
+
+
+@pytest.mark.parametrize("held", [lambda h: h, lambda h: list[h], _in_a_row])
+@pytest.mark.parametrize(
+    ("hint", "argument"),
+    [
+        (Annotated[int, Field(strict=False)], "strict=False"),
+        (Annotated[int, Strict(False)], "strict=False"),
+        (Annotated[str, StringConstraints(strict=False)], "strict=False"),
+        (Annotated[str, Field(coerce_numbers_to_str=True)], "coerce_numbers_to_str=True"),
+        (Annotated[int, Field(coerce_numbers_to_str=True)], "coerce_numbers_to_str=True"),
+    ],
+)
+def test_a_hint_that_asks_for_a_value_to_be_converted_is_refused(
+    hint: Any, argument: str, held: Any
+) -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(held(hint)))
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx) == ("lax_reading_in_hint", {"argument": argument})
+
+
+def test_a_wrong_argument_of_a_field_names_the_field() -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("count")(_returning_its_input(Annotated[int, Field(title=" ", ge="a")]))
+    (problem,) = raised.value.problems
+    assert (problem.type, problem.ctx["declared_with"]) == ("invalid_declaration_argument", "Field")
+
+
+@pytest.mark.parametrize("written", [Field(gt=0), Field(default=3, gt=0), Param(gt=0)], ids=repr)
+def test_a_field_or_a_param_written_as_the_default_is_refused_and_says_to_write_it_in_the_hint(
+    written: Any,
+) -> None:
+    """The function is called directly in a test, and would get the ``Field`` itself for the input left out."""
+
+    def on_an_input(n: int = written) -> int:
+        return n
+
+    @dataclass
+    class Counted:
+        n: int = written
+
+    def on_an_output() -> Counted:
+        return Counted()
+
+    for function in (on_an_input, on_an_output):
+        with pytest.raises(NodeDeclarationError) as raised:
+            node("count")(function)
+        (problem,) = raised.value.problems
+        assert (problem.type, problem.loc) == ("default_not_a_value", ("count", "n"))
+        assert "n: Annotated[int, Field(gt=0)] = 3" in problem.msg
 
 
 @host_type("tabby", title="Tabby")
@@ -363,11 +692,7 @@ class _Siamese(BaseModel, frozen=True):
 @pytest.mark.parametrize(
     ("kind", "hint"),
     [
-        ("pydantic_field_in_hint", Annotated[int, Field(ge=0)]),
-        (
-            "pydantic_discriminator_in_hint",
-            Annotated[_Tabby | _Siamese, Field(discriminator="kind")],
-        ),
+        ("field_argument_not_supported", Annotated[int, Field(alias="n")]),
         ("timezone_in_hint", Annotated[datetime.datetime, Timezone(None)]),
         ("unit_in_hint", Annotated[float, Unit("m")]),
         ("predicate_alias_in_hint", Annotated[str, LowerCase]),
@@ -375,7 +700,6 @@ class _Siamese(BaseModel, frozen=True):
     ],
     ids=[
         "a-pydantic-field",
-        "a-pydantic-discriminator",
         "a-timezone",
         "a-unit",
         "a-predicate-alias",
@@ -437,36 +761,6 @@ def test_choices_a_converting_check_moves_off_are_refused_when_the_node_is_decla
     with pytest.raises(NodeDeclarationError) as raised:
         node("count", title="Count", description="For a test.")(_returning_its_input(hint))
     assert raised.value.problems[0].type == "choices_invalid_changed_by_a_check"
-
-
-def test_a_pydantic_field_that_tells_a_union_apart_is_refused_showing_the_discriminator_to_write() -> (
-    None
-):
-    from pydantic import Discriminator, Field
-
-    @host_type("cat", title="Cat")
-    class Cat(BaseModel, frozen=True):
-        kind: Literal["cat"] = "cat"
-
-    @host_type("dog", title="Dog")
-    class Dog(BaseModel, frozen=True):
-        kind: Literal["dog"] = "dog"
-
-    with pytest.raises(
-        NodeDeclarationError,
-        match=r"value: the hint uses pydantic's Field\(discriminator=\.\.\.\).*Annotated\[Cat \| Dog, Discriminator\(\"kind\"\)\]",
-    ) as raised:
-        node("pet", title="Pet", description="For a test.")(
-            _returning_its_input(Annotated[Cat | Dog, Field(discriminator="kind")])
-        )
-    assert raised.value.problems[0].type == "pydantic_discriminator_in_hint" and "Param" not in str(
-        raised.value
-    )
-
-    pet = node("pet", title="Pet", description="For a test.")(
-        _returning_its_input(Annotated[Cat | Dog, Discriminator("kind")])
-    )
-    assert _run(pet, value={"kind": "dog"}).outputs == {"result": "kind='dog'"}
 
 
 @host_type("tern", title="Tern")
@@ -695,7 +989,7 @@ def test_a_union_whose_members_json_tells_apart_reads_back_as_each_values_own_cl
         return value
 
     graph = Graph.compile(make_graph(bird), registry_of(bird))
-    run = graph.run({})
+    run = graph.run_sync({})
 
     read_back = Run.from_json(run.to_json(), graph).outputs["result"]
     assert type(read_back) is type(value) and read_back == value
@@ -873,11 +1167,11 @@ def test_a_models_class_variables_are_not_its_fields() -> None:
             registry_of(address, shout),
         )
 
-    assert compiled("city").run().outputs == {"result": "AARHUS"}
+    assert compiled("city").run_sync().outputs == {"result": "AARHUS"}
     for wrong in ("town", "type_id"):
         graph = compiled(wrong)
         assert [problem.type for problem in graph.problems] == ["unknown_output_field"]
-        (described,) = graph.describe().nodes["a"].outputs
+        (described,) = graph.describe().nodes["a"].outputs.values()
         assert list(described.json_schema["properties"]) == ["city"]
 
 
@@ -911,9 +1205,9 @@ def test_a_host_type_names_the_other_classes_it_takes() -> None:
         "result": 293.15
     }
     registry = registry_of(outside, absolute, warm)
-    assert {described.id: described.accepted_as for described in registry.describe().types}[
-        "celsius"
-    ] == ["celsius", "kelvin"]
+    assert {
+        described.id: described.accepted_as for described in registry.describe().types.values()
+    }["celsius"] == ["celsius", "kelvin"]
 
 
 @pytest.mark.parametrize(
@@ -936,7 +1230,7 @@ def test_a_widget_written_in_param_is_shown_to_a_host() -> None:
     def note(text: Annotated[str, Param(widget=Textarea())]) -> str:
         return text
 
-    assert note.describe().inputs[0].widget["type"] == "textarea"
+    assert note.describe().inputs["text"].widget["type"] == "textarea"
 
 
 def _returning(hint: Any) -> Any:
@@ -986,12 +1280,12 @@ def test_a_function_in_a_hint_is_told_apart_by_where_it_is_written() -> None:
         return local
 
     calls: list[str] = []
-    first = _shout_checked_by(local, calls).run({"text": "a"})
-    _shout_checked_by(local, calls).with_inputs({"text": "a"}, previous=first).resume()
+    first = _shout_checked_by(local, calls).run_sync({"text": "a"})
+    Run(_shout_checked_by(local, calls), {"text": "a"}, previous=first).resume_sync()
     assert calls == ["a"]
-    _shout_checked_by(another_of_the_same_name(), calls).with_inputs(
-        {"text": "a"}, previous=first
-    ).resume()
+    Run(
+        _shout_checked_by(another_of_the_same_name(), calls), {"text": "a"}, previous=first
+    ).resume_sync()
     assert calls == ["a", "a"]
 
 
@@ -1027,9 +1321,9 @@ def shout(
 
 graph = Graph.compile(make_graph(shout), registry)
 if sys.argv[2] == "0":
-    open(sys.argv[1], "w").write(graph.run({"text": " a "}).to_json())
+    open(sys.argv[1], "w").write(graph.run_sync({"text": " a "}).to_json())
 else:
-    again = Run.from_json(open(sys.argv[1]).read(), graph).again({"text": " a "})
+    again = Run.from_json(open(sys.argv[1]).read(), graph).again_sync({"text": " a "})
     print(again.outputs, "calls:", len(calls))
 """
 
@@ -1127,7 +1421,7 @@ def test_a_row_is_named_by_its_fields_and_a_row_inside_itself_is_marked_there(
     def takes(value: row) -> str:  # type: ignore[valid-type]
         return ""
 
-    assert _declared("takes", takes).describe().inputs[0].type == named
+    assert _declared("takes", takes).describe().inputs["value"].type == named
 
 
 def test_a_generic_typed_dict_is_a_row_on_an_input_an_output_a_series_and_a_table() -> None:
@@ -1157,15 +1451,15 @@ def test_a_generic_typed_dict_is_a_row_on_an_input_an_output_a_series_and_a_tabl
             ("in-a-table", in_a_table),
         ]
     }
-    assert described["on-input"].inputs[0].type == "{name: str, value: int}"
-    assert described["on-input"].inputs[0].json_schema["properties"]["value"] == {
+    assert described["on-input"].inputs["pair"].type == "{name: str, value: int}"
+    assert described["on-input"].inputs["pair"].json_schema["properties"]["value"] == {
         "title": "Value",
         "type": "integer",
     }
-    assert described["on-output"].outputs[0].type == "{name: str, value: int}"
-    assert described["in-a-series"].outputs[0].type == "{name: str, value: int}"
-    assert described["in-a-series"].outputs[0].is_series
-    assert described["in-a-table"].outputs[0].type == "Table[name: str, value: int]"
+    assert described["on-output"].outputs["result"].type == "{name: str, value: int}"
+    assert described["in-a-series"].outputs["result"].type == "{name: str, value: int}"
+    assert described["in-a-series"].outputs["result"].is_series
+    assert described["in-a-table"].outputs["result"].type == "Table[name: str, value: int]"
 
 
 def test_an_edge_reads_a_field_of_a_generic_typed_dict_by_its_filled_in_type() -> None:
@@ -1184,7 +1478,7 @@ def test_an_edge_reads_a_field_of_a_generic_typed_dict_by_its_filled_in_type() -
         make_graph(make, double, edges=[("make.result.value", "double.n")]), registry
     )
     assert graph.problems == []
-    assert graph.run({}).results["double"]["result"] == 4
+    assert graph.run_sync({}).results["double"]["result"] == 4
     unknown = Graph.compile(
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
@@ -1205,7 +1499,7 @@ def test_a_generic_typed_dict_left_unfilled_reads_its_open_field_as_any() -> Non
     def in_a_table() -> Table[_Pair]:  # type: ignore[type-arg]
         return pl.DataFrame({"name": ["ida"], "value": [1]})
 
-    assert _declared("unfilled-table", in_a_table).describe().outputs[0].type == (
+    assert _declared("unfilled-table", in_a_table).describe().outputs["result"].type == (
         "Table[name: str, value: Any]"
     )
     graph = Graph.compile(
@@ -1213,7 +1507,7 @@ def test_a_generic_typed_dict_left_unfilled_reads_its_open_field_as_any() -> Non
         registry_of(make, shout),
     )
     assert graph.problems == []
-    assert graph.run({}).results["shout"]["result"] == "X"
+    assert graph.run_sync({}).results["shout"]["result"] == "X"
 
 
 @pytest.mark.parametrize(
@@ -1242,11 +1536,11 @@ def test_every_reader_of_a_rows_fields_finds_the_same_fields(row: Any) -> None:
     def double(n: int) -> int:
         return n * 2
 
-    assert set(_declared("take", take).describe().inputs[0].json_schema["properties"]) == {
+    assert set(_declared("take", take).describe().inputs["pair"].json_schema["properties"]) == {
         "name",
         "value",
     }
-    assert _declared("as-a-table", as_a_table).describe().outputs[0].type == (
+    assert _declared("as-a-table", as_a_table).describe().outputs["result"].type == (
         "Table[name: str, value: int]"
     )
     graph = Graph.compile(
@@ -1254,7 +1548,7 @@ def test_every_reader_of_a_rows_fields_finds_the_same_fields(row: Any) -> None:
         registry_of(make, double),
     )
     assert graph.problems == []
-    assert graph.run({}).results["double"]["result"] == [2, 4]
+    assert graph.run_sync({}).results["double"]["result"] == [2, 4]
 
 
 @pytest.mark.parametrize("row", [_PartialPair, _SomePair], ids=["total-false", "not-required"])
@@ -1287,7 +1581,7 @@ def test_a_row_that_may_leave_a_field_out_is_read_alike_by_an_edge_and_refused_a
         make_graph(make, take, edges=[("make.result", "take.pair")]), registry_of(make, take)
     )
     assert whole.problems == []
-    assert whole.run({}).results["take"]["result"] == 3
+    assert whole.run_sync({}).results["take"]["result"] == 3
     picked = Graph.compile(
         make_graph(give, double, edges=[("give.result.value", "double.n")]),
         registry_of(give, double),
@@ -1322,7 +1616,7 @@ def test_a_row_without_a_field_its_input_may_do_without_fits_it(row: Any) -> Non
         make_graph(make, take, edges=[("make.result", "take.pair")]), registry_of(make, take)
     )
     assert graph.problems == []
-    assert graph.run({}).results["take"]["result"] == 0
+    assert graph.run_sync({}).results["take"]["result"] == 0
     # the other way round, a row that may leave out a field the input requires doesn't fit it
 
     @node("give", title="Give", description="For a test.")
@@ -1375,7 +1669,7 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         make_graph(make, double, edges=[("make.result.value", "double.n")]), registry
     )
     assert taken.problems == []
-    assert taken.run({}).results["double"]["result"] == 4
+    assert taken.run_sync({}).results["double"]["result"] == 4
     refused = Graph.compile(
         make_graph(make, shout, edges=[("make.result.value", "shout.text")]), registry
     )
@@ -1384,7 +1678,7 @@ def test_an_edge_reads_a_field_of_a_generic_pydantic_model_by_its_filled_in_type
         make_graph(make, double, edges=[("make.result.size", "double.n")]), registry
     )
     assert unknown.problems[0].type == "unknown_output_field"
-    (described,) = unknown.describe().nodes["make"].outputs
+    (described,) = unknown.describe().nodes["make"].outputs.values()
     assert list(described.json_schema["properties"]) == ["value"]
 
 
@@ -1448,7 +1742,7 @@ def test_a_tuple_fits_another_item_by_item_and_only_with_as_many_items(
         assert [problem.type for problem in graph.problems] == seen
         return
     assert graph.problems == []
-    run = graph.run({}).resume()
+    run = graph.run_sync({}).resume_sync()
     if isinstance(seen, int):
         assert run.results["use"]["result"] == seen
     else:
@@ -1466,7 +1760,7 @@ def test_a_node_declared_to_return_a_bare_typing_tuple_returns_any_tuple() -> No
         return (1, 2)
 
     made = _declared("pair", pair)
-    run = Graph.compile(make_graph(made), registry_of(made)).run({})
+    run = Graph.compile(make_graph(made), registry_of(made)).run_sync({})
     assert run.status == "complete"
     assert run.results["pair"]["result"] == (1, 2)
 
@@ -1490,7 +1784,7 @@ def test_a_field_of_a_bare_typing_dict_wires_as_one_of_a_dict() -> None:
         registry_of(made, user),
     )
     assert graph.problems == []
-    assert graph.run({}).results["greet"]["result"] == "Hi Ida"
+    assert graph.run_sync({}).results["greet"]["result"] == "Hi Ida"
 
 
 _A_NODE_WITH_A_SERIES_OF_A_LITERAL = """
@@ -1517,9 +1811,9 @@ def count(sizes: Series[Literal["m", "s"]]) -> int:
 
 graph = Graph.compile(make_graph(count), registry)
 if sys.argv[2] == "alone":
-    open(sys.argv[1], "w").write(graph.run({"sizes": ["m", "s"]}).to_json())
+    open(sys.argv[1], "w").write(graph.run_sync({"sizes": ["m", "s"]}).to_json())
 else:
-    again = Run.from_json(open(sys.argv[1]).read(), graph).again({"sizes": ["m", "s"]})
+    again = Run.from_json(open(sys.argv[1]).read(), graph).again_sync({"sizes": ["m", "s"]})
     print(again.outputs, "calls:", len(calls))
 """
 
@@ -1547,3 +1841,99 @@ def test_a_run_saved_in_one_process_is_reused_in_another_whatever_order_a_litera
         )
         assert child.returncode == 0, child.stderr
         assert child.stdout == printed
+
+
+def _no_m(value: str) -> str:
+    if value == "m":
+        raise ValueError("no m")
+    return value
+
+
+class _Size(Enum):
+    SMALL = "s"
+    MEDIUM = "m"
+
+
+_Letters = Annotated[
+    str,
+    Param(title="Size", choices=[Choice("s", "Small"), "m"], widget=Textarea(), constant_only=True),
+]
+type _NamedLetters = _Letters
+type _MaybeLetters = _Letters | None
+type _NamedLetter = Literal["s", "m"]
+type _Nested = _Nested | Annotated[int, Param(title="Depth")]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [_NamedLetters, _NamedLetters | None, _MaybeLetters, Annotated[_NamedLetters, Param()]],
+)
+def test_a_param_in_a_type_alias_is_the_ports_as_one_written_in_the_hint_is(hint: Any) -> None:
+    (named,) = node("pick")(_returning_its_input(hint)).describe().inputs.values()
+    (written,) = node("pick")(_returning_its_input(_Letters)).describe().inputs.values()
+
+    for part in ("title", "choices", "widget", "constant_only"):
+        assert getattr(named, part) == getattr(written, part)
+    assert named.choices is not None
+    assert named.type in ("_NamedLetters", "_MaybeLetters")  # the alias is still the type's name
+
+
+def test_a_type_alias_of_a_literal_has_its_values_as_choices() -> None:
+    (described,) = node("pick")(_returning_its_input(_NamedLetter)).describe().inputs.values()
+    assert described.choices == (Choice("s", "s"), Choice("m", "m"))
+
+
+type _OneOrText = Annotated[int, Param(choices=[1, 2])] | str
+type _TitledOneOrText = Annotated[_OneOrText, Param(title="Pick")]
+type _NotM = Annotated[_NamedLetter, AfterValidator(_no_m)]
+type _Lowered = Annotated[_NamedLetters, AfterValidator(str.lower)]
+type _SizeEnum = _Size
+
+
+@pytest.mark.parametrize("hint", [_OneOrText, _TitledOneOrText, _NamedLetter | int])
+def test_choices_on_one_member_of_an_alias_are_no_choices_of_the_port(hint: Any) -> None:
+    """A port shows as its choices every value it takes, and the other member takes more."""
+    definition = node("pick")(_returning_its_input(hint))
+
+    assert definition.describe().inputs["value"].choices is None
+    for value in (1, "s"):
+        assert (
+            Graph.compile(make_graph(definition), registry_of(definition))
+            .run_sync({"value": value})
+            .status
+            == "complete"
+        )
+
+
+@pytest.mark.parametrize("hint", [_SizeEnum, _SizeEnum | None])
+def test_a_type_alias_of_an_enum_has_its_members_as_choices(hint: Any) -> None:
+    (described,) = node("pick")(_returning_its_input(hint)).describe().inputs.values()
+    assert described.choices == (Choice("s", "s"), Choice("m", "m"))
+
+
+def test_choices_inside_an_alias_under_a_check_are_the_ports() -> None:
+    (described,) = node("pick")(_returning_its_input(_Lowered)).describe().inputs.values()
+    assert described.choices == (Choice("s", "Small"), Choice("m", "m"))
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        Annotated[_NamedLetters, Param(min_length=2)],
+        Annotated[_NamedLetter, AfterValidator(_no_m)],
+        _NotM,
+        # as written out
+        Annotated[Literal["s", "m"], AfterValidator(_no_m)],
+    ],
+)
+def test_choices_of_an_alias_that_the_port_refuses_are_refused_where_it_is_declared(
+    hint: Any,
+) -> None:
+    with pytest.raises(NodeDeclarationError) as raised:
+        node("pick")(_returning_its_input(hint))
+    assert raised.value.problems[0].type == "choices_invalid"
+
+
+def test_a_type_alias_that_is_a_member_of_itself_ends() -> None:
+    (described,) = node("dig")(_returning_its_input(_Nested)).describe().inputs.values()
+    assert (described.title, described.type) == ("Depth", "_Nested")

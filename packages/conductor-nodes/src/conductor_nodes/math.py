@@ -20,7 +20,7 @@ def division_by_zero() -> str:
     """``math-divide`` or ``math-modulo`` was given 0 as the number to divide by.
 
     To fix it, give a second number other than 0, or send a 0 another way first with ``logic-compare`` and
-    ``control-decide``.
+    ``control-if``.
     """
     return "Cannot divide by 0. Give a second number other than 0."
 
@@ -51,7 +51,10 @@ def add(a: float, b: float) -> Annotated[float, Param(title="Sum")]:
     description="Takes the second number away from the first.",
     policy=Policy(costs_nothing=True),
 )
-def subtract(a: float, b: float) -> Annotated[float, Param(title="Difference")]:
+def subtract(
+    a: Annotated[float, Param(description="The number to take away from.")],
+    b: Annotated[float, Param(description="The number to take away.")],
+) -> Annotated[float, Param(title="Difference")]:
     """Returns ``a - b``."""
     return a - b
 
@@ -73,7 +76,10 @@ def multiply(a: float, b: float) -> Annotated[float, Param(title="Product")]:
     description="Divides the first number by the second. Dividing by zero is an error.",
     policy=Policy(costs_nothing=True),
 )
-def divide(a: float, b: float) -> Annotated[float, Param(title="Quotient")]:
+def divide(
+    a: Annotated[float, Param(description="The number to divide.")],
+    b: Annotated[float, Param(description="The number to divide by. It can't be 0.")],
+) -> Annotated[float, Param(title="Quotient")]:
     """Returns ``a / b``.
 
     Raises:
@@ -90,7 +96,10 @@ def divide(a: float, b: float) -> Annotated[float, Param(title="Quotient")]:
     description="Gives what is left over when the first number is divided by the second. Dividing by zero is an error.",
     policy=Policy(costs_nothing=True),
 )
-def modulo(a: float, b: float) -> Annotated[float, Param(title="Remainder")]:
+def modulo(
+    a: Annotated[float, Param(description="The number to divide.")],
+    b: Annotated[float, Param(description="The number to divide by. It can't be 0.")],
+) -> Annotated[float, Param(title="Remainder")]:
     """Returns ``a % b``, what is left over when ``a`` is divided by ``b``.
 
     Raises:
@@ -108,7 +117,15 @@ def modulo(a: float, b: float) -> Annotated[float, Param(title="Remainder")]:
     policy=Policy(costs_nothing=True),
 )
 def round_to(
-    value: float, decimals: Annotated[int, Param(ge=0, le=10)] = 0
+    value: Annotated[float, Param(description="The number to round.")],
+    decimals: Annotated[
+        int,
+        Param(
+            ge=0,
+            le=10,
+            description="How many digits to keep after the decimal point, from 0 to 10. 0 gives a whole number.",
+        ),
+    ] = 0,
 ) -> Annotated[float, Param(title="Rounded")]:
     """Rounds ``value`` to ``decimals`` decimals, with a half rounded away from zero.
 
@@ -130,7 +147,11 @@ def round_to(
     description="Finds the smallest of the numbers. With no numbers it is an error.",
     policy=Policy(costs_nothing=True),
 )
-def smallest(values: Series[float]) -> Annotated[float, Param(title="Min")]:
+def smallest(
+    values: Annotated[
+        Series[float], Param(description="The numbers to choose from. There must be at least one.")
+    ],
+) -> Annotated[float, Param(title="Min")]:
     """Returns the smallest of the numbers.
 
     Raises:
@@ -147,7 +168,11 @@ def smallest(values: Series[float]) -> Annotated[float, Param(title="Min")]:
     description="Finds the largest of the numbers. With no numbers it is an error.",
     policy=Policy(costs_nothing=True),
 )
-def largest(values: Series[float]) -> Annotated[float, Param(title="Max")]:
+def largest(
+    values: Annotated[
+        Series[float], Param(description="The numbers to choose from. There must be at least one.")
+    ],
+) -> Annotated[float, Param(title="Max")]:
     """Returns the largest of the numbers.
 
     Raises:

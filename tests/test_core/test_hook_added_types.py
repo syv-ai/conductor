@@ -68,19 +68,19 @@ def _compiled(source: tuple[str, str], target: str, names: list[str], **constant
 
 
 def _output_types(graph) -> dict[str, str | None]:
-    return {output.name: output.type for output in graph.describe().nodes["p"].outputs}
+    return {output.name: output.type for output in graph.describe().nodes["p"].outputs.values()}
 
 
 def test_added_receives_the_type_arriving_on_each_added_input_and_any_where_nothing_is_wired():
     graph = _compiled(("n", "result"), "count", ["count", "note"], note="x")
     assert graph.problems == [] and _output_types(graph) == {"count": "int", "note": "Any"}
-    assert graph.run().results["p"] == {"count": 3, "note": "x"}
+    assert graph.run_sync().results["p"] == {"count": 3, "note": "x"}
 
 
 def test_added_receives_the_item_type_of_a_series_read_one_item_at_a_time():
     graph = _compiled(("w", "result"), "word", ["word"])
     assert graph.problems == [] and _output_types(graph) == {"word": "str"}
-    assert graph.run().results["p"]["word"] == ["a", "b"]
+    assert graph.run_sync().results["p"]["word"] == ["a", "b"]
 
 
 def _values_as_text(**added: str) -> dict[str, Any]:
@@ -207,5 +207,5 @@ def test_an_input_with_edges_from_several_branches_receives_the_union_of_their_t
     }
     graph = Graph.compile(record, registry_of(size, pass_))
     assert graph.problems == [] and _output_types(graph) == {"result": "int | str"}
-    assert graph.run({"n": 3}).outputs == {"result": 3}
-    assert graph.run({"n": 30}).outputs == {"result": "30"}
+    assert graph.run_sync({"n": 3}).outputs == {"result": 3}
+    assert graph.run_sync({"n": 30}).outputs == {"result": "30"}

@@ -9,7 +9,8 @@ validator. Every package may use them, so this one imports nothing from conducto
   a waiting call.
 - ``core_schema.py``: which parts of a pydantic core schema are the schemas inside it, its ``definitions``, and the
   one walk over every part of it.
-- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote.
+- ``json_schema.py``: ``JsonSchemaOfParts``, pydantic's JSON schema generator, made to take a schema a host wrote,
+  and ``part_of``, which makes a part of a schema a schema of its own.
 - ``pydantic_private.py``: the few things conductor relies on in pydantic that pydantic doesn't document.
 - ``typing_private.py``: type hints built with their arguments in the order given, which ``typing``'s own cache
   doesn't keep.
@@ -50,16 +51,21 @@ from .json import (
     without_root,
     writable_text,
 )
-from .json_schema import JsonSchemaOfParts, with_keys, without_aliases
+from .json_schema import JsonSchemaOfParts, part_of, with_keys
 from .model import ConductorModel
 from .place import (
     FIELD_SEPARATOR,
+    NOT_A_FIELD,
+    NOT_A_NAME,
     SEPARATORS,
+    GraphInputEntry,
     ItemIndexes,
     Loc,
     Name,
     NodePath,
+    SeriesPlace,
     Source,
+    SubgraphSource,
     is_field,
     is_name,
     parse_loc,
@@ -69,10 +75,16 @@ from .place import (
     write_waiting_id,
 )
 from .pydantic_private import (
+    checks_named_by,
     checks_only_a_limit,
+    class_without_a_schema,
+    field_checks,
+    fields_of_model,
     guessed_limit,
     limit_pydantic_compares,
     pydantic_error_keys,
+    refused_by_pydantic,
+    schema_as_read,
     validated_field_by_field,
     with_described_classes,
     without_guessed_key,
@@ -85,6 +97,8 @@ __all__ = [
     "AliasAskedAgain",
     "JSON_LEAVES",
     "FIELD_SEPARATOR",
+    "NOT_A_FIELD",
+    "NOT_A_NAME",
     "HOSTS_OWN_CLASSES",
     "JSON_CONFIG",
     "JSON_CORE_CONFIG",
@@ -98,7 +112,10 @@ __all__ = [
     "Loc",
     "Name",
     "NodePath",
+    "GraphInputEntry",
+    "SeriesPlace",
     "Source",
+    "SubgraphSource",
     "Validator",
     "WRITE_BY_NAME",
     "annotated",
@@ -106,6 +123,8 @@ __all__ = [
     "checks_only_a_limit",
     "enum_members",
     "fields_of",
+    "checks_named_by",
+    "field_checks",
     "finite_json_text",
     "forget_built_hints",
     "guessed_limit",
@@ -121,6 +140,7 @@ __all__ = [
     "parse_loc",
     "parse_node_path",
     "parse_waiting_id",
+    "part_of",
     "parts_of",
     "place_text",
     "writable_text",
@@ -138,8 +158,11 @@ __all__ = [
     "with_definitions",
     "with_schemas_in",
     "pydantic_error_keys",
+    "class_without_a_schema",
+    "fields_of_model",
+    "refused_by_pydantic",
+    "schema_as_read",
     "with_described_classes",
     "with_keys",
-    "without_aliases",
     "without_guessed_key",
 ]

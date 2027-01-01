@@ -11,6 +11,7 @@ import functools
 import typing
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime
+from enum import Enum
 from ipaddress import (
     IPv4Address,
     IPv4Interface,
@@ -53,7 +54,13 @@ from pydantic import (
 )
 from typing_extensions import Format, ReadOnly
 
-from conductor._internal.base import annotated, forget_built_hints, union_of, with_arguments
+from conductor._internal.base import (
+    annotated,
+    fields_of_model,
+    forget_built_hints,
+    union_of,
+    with_arguments,
+)
 from conductor._internal.problem import NodeDeclarationError, declaration_problems
 
 #: The qualifiers a ``TypedDict``'s field may be written in. They say whether a value may leave the field out, or
@@ -126,6 +133,19 @@ def declares_fields(cls: Any) -> bool:
     )
 
 
+def says_its_values(cls: type) -> bool:
+    """Whether ``cls`` says itself what its values are: a pydantic model or a dataclass with a field, or an enum.
+
+    A model with no fields, such as ``pydantic.BaseModel`` itself, says nothing: any subclass is one of its values, and
+    is written as ``{}``.
+    """
+    if issubclass(cls, BaseModel):
+        return bool(cls.model_fields)
+    return issubclass(cls, Enum) or (
+        dataclasses.is_dataclass(cls) and bool(dataclasses.fields(cls))
+    )
+
+
 def is_typed_dict(hint: Any) -> bool:
     """Says whether ``hint`` is a ``TypedDict``, a generic one with its arguments given too, like ``Row[int]``."""
     return typing_extensions.is_typeddict(get_origin(hint) or hint)
@@ -165,18 +185,24 @@ def unreadable_type(type_name: str, error: Exception) -> NodeDeclarationError:
     """Returns the refusal of a type with a part written as text that can't be read.
 
     Python reads such a text as code, so it may raise anything: a ``NameError`` for a name that isn't defined, or a
-    ``TypeError`` for ``"a_node | None"``, where ``a_node`` is no type.
+    ``TypeError`` for ``"a_node | None"``, where ``a_node`` is no type. The first is
+    ``type_not_supported_name_not_defined``, and any other ``type_not_supported``.
 
     Args:
         type_name: The type, as the refusal names it.
         error: What reading the text raised. Its own text may quote anything, so only its class is said.
     """
     if isinstance(error, NameError) and error.name:
-        reason = f"it names '{error.name}', which isn't defined there"
-    else:
-        reason = f"a part of it is written as text, and reading that raised {type(error).__name__}"
+        return NodeDeclarationError(
+            declaration_problems.type_not_supported_name_not_defined(
+                type=type_name, name=error.name
+            )
+        )
     return NodeDeclarationError(
-        declaration_problems.type_not_supported(type=type_name, reason=reason)
+        declaration_problems.type_not_supported(
+            type=type_name,
+            reason=f"a part of it is written as text, and reading that raised {type(error).__name__}",
+        )
     )
 
 
@@ -246,8 +272,8 @@ def field_hints(hint: Any) -> dict[str, Any]:
     bound, or ``Any``.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
-            read, such as one that names nothing.
+        NodeDeclarationError: ``type_not_supported_name_not_defined`` for a field written as text that names
+            nothing, and ``type_not_supported`` for one Python can't read otherwise.
     """
     origin, arguments = get_origin(hint) or hint, get_args(hint)
     if not declares_fields(origin):
@@ -255,17 +281,16 @@ def field_hints(hint: Any) -> dict[str, Any]:
     # a field written as text is built here, in the order it is written
     forget_built_hints()
     if issubclass(origin, BaseModel):
-        # pydantic finds a field written as text when the model is first used, so it is asked to do that now, in
-        # the namespaces of the model's own module and of where it was defined, never this function's
+        names = field_names(origin)
         try:
-            origin.model_rebuild(_parent_namespace_depth=0)
+            declared = fields_of_model(origin)
         except (NameError, TypeError, AttributeError) as error:
             raise unreadable_type(origin.__qualname__, error) from None
         # pydantic keeps a field's Annotated metadata apart from its type, and its discriminator apart from both,
         # so they are put back together
         fields = {}
-        for name in field_names(origin):
-            field = origin.model_fields[name]
+        for name in names:
+            field = declared[name]
             metadata = list(field.metadata)
             if isinstance(field.discriminator, str):
                 metadata.append(Discriminator(field.discriminator))
@@ -327,8 +352,8 @@ def type_fields(hint: object) -> dict[str, object]:
     every value has it.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a field written as text that Python can't
-            read, such as one that names nothing.
+        NodeDeclarationError: ``type_not_supported_name_not_defined`` for a field written as text that names
+            nothing, and ``type_not_supported`` for one Python can't read otherwise.
     """
     return {name: field for name, (field, _) in types_and_left_out(field_hints(hint)).items()}
 
@@ -421,7 +446,7 @@ def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]
     """Yields ``hint`` and every hint inside it, as its author wrote them.
 
     It walks a union's members, a generic's arguments, ``Annotated``'s type, what a ``type X = ...`` alias stands
-    for, a type variable's bound, which a variable no edge fills in becomes, and a ``TypedDict``'s fields, a generic
+    for, a type variable's bound, which a variable nothing fills in becomes, and a ``TypedDict``'s fields, a generic
     one's too. A host's own model or dataclass is its own, so its fields
     are not walked. ``list[Table[Row]] | None`` yields itself, ``list[Table[Row]]``, ``Table[Row]``, ``Row``, each of
     ``Row``'s field hints and ``None``.
@@ -432,8 +457,8 @@ def hint_parts(hint: Any, walked: frozenset[int] = frozenset()) -> Iterator[Any]
             itself ends.
 
     Raises:
-        NodeDeclarationError: ``type_not_supported`` for a ``TypedDict`` field written as text that names nothing
-            Python can find.
+        NodeDeclarationError: As ``field_hints`` does, for a ``TypedDict`` field written as text that Python can't
+            read.
     """
     yield hint
     parts: list[Any] = list(get_args(hint))

@@ -20,7 +20,7 @@ A registry also knows every value type its nodes use, each by its id. Types belo
 process, so two registries may each have their own ``text`` type. ``registry.describe()`` shows an editor every node
 and every type.
 
-A host can give the nodes titles of its own, as in another language: ``registry.with_titles`` returns a new registry
+A host can give the nodes titles of its own, as in another language: ``registry.reword`` returns a new registry
 whose nodes are copies with those titles, so everything that reads them shows them. It can title the nodes' types and
 categories too, which ``registry.describe()`` shows.
 
@@ -39,7 +39,7 @@ from typing import Any, Concatenate, Generic, overload
 from pydantic import JsonValue
 
 from conductor._internal.context import C
-from conductor._internal.graph import Graph
+from conductor._internal.graph import Graph, InstanceValidator
 from conductor._internal.node import (
     DeclarationValidator,
     EventValidator,
@@ -52,18 +52,22 @@ from conductor._internal.node import (
     graph_as_code,
     input_ports,
     node,
+    output_ports,
     retitled,
     subgraph,
     with_defaults,
 )
 from conductor._internal.problem import LOGGER, NodeDeclarationError, declaration_problems
-from conductor._internal.record import GraphRecord
+from conductor._internal.record import GivenRecord, GraphRecord
 from conductor._internal.types import Type
 from conductor._internal.utils import comma_separated, plural, qualified_name
 
 from .describe import RegistryDescription, TypeDescription
 from .upgrade import upgraded
-from .validator import TitlesValidator
+from .validator import REGISTRY_ARGUMENTS, TitlesValidator
+
+_NODE_ID = InstanceValidator(str, named="str", function="registry.upgrade", argument="node_id")
+_TO = InstanceValidator(int, named="int", function="registry.upgrade", argument="to")
 
 
 def _takes_the_arguments_of[**P, R](
@@ -77,12 +81,13 @@ def _takes_the_arguments_of[**P, R](
     return typed
 
 
-class NodeRegistry(Generic[C]):
+class NodeRegistry(Mapping[str, NodeDefinition], Generic[C]):
     """The nodes a host offers, by id, and the types they use.
 
-    Look a node up with ``"upper" in registry`` or ``registry["upper"]``. Looping over a registry gives the nodes in
-    the order they were added. It isn't a ``Mapping``, so there is no ``get`` that would quietly answer a misspelled
-    id with ``None``.
+    A registry is a mapping from id to node, in the order the nodes were added: ``registry["upper"]``,
+    ``"upper" in registry``, ``for id, node in registry.items()``. As with any mapping, a loop over it gives the ids,
+    ``==`` compares the ids and their nodes and nothing else, an empty one is false, and it can't be hashed.
+    ``registry["uper"]`` raises a ``KeyError`` that lists the ids, and ``registry.get("uper")`` gives ``None``.
 
     Every node that comes in, by ``add``, ``replace``, ``@registry.node`` or a subregistry, gets the registry's
     defaults. The registry's tags come first, then the node's own. A node's own ``category`` and ``extra`` keys win.
@@ -146,12 +151,18 @@ class NodeRegistry(Generic[C]):
                 stream checks each one against it. With none, a stream drops what a node emits.
 
         Raises:
-            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra`` or
-                ``context_type`` isn't of the type the signature says, as ``@node`` holds its own.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``category``, ``tags``, ``extra``,
+                ``types`` or ``context_type`` isn't of the type the signature says, as ``@node`` holds its own.
                 ``type_not_supported`` if pydantic can't check ``event_type``. ``duplicate_type_id`` if two of ``types`` have one id.
         """
-        read = DeclarationValidator("NodeRegistry")(
-            {"category": category, "tags": tags, "extra": extra, "context_type": context_type}
+        read = DeclarationValidator("NodeRegistry", REGISTRY_ARGUMENTS)(
+            {
+                "category": category,
+                "tags": tags,
+                "extra": extra,
+                "types": types,
+                "context_type": context_type,
+            }
         )
         self._context_type = context_type
         #: Checks what the nodes emit. Built here, so a type conductor can't check fails where the registry is
@@ -160,7 +171,7 @@ class NodeRegistry(Generic[C]):
         self._category = category
         self._tags = tuple(read["tags"])
         self._extra = dict(read["extra"])
-        #: The host's titles for the types and for the nodes' categories, each by id (``with_titles``). Only for a
+        #: The host's titles for the types and for the nodes' categories, each by id (``reword``). Only for a
         #: type or category that is here: ``_set_contents`` drops the rest. Never changed in place, so a copy may
         #: share them.
         self._type_titles: dict[str, str] = {}
@@ -175,7 +186,7 @@ class NodeRegistry(Generic[C]):
         #: Each subgraph's own graph, by id, compiled against this registry. Cleared whenever the nodes change.
         self._subgraph_graphs: dict[str, Graph[C]] = {}
         # adds no nodes, and checks that no two named types have one id
-        self._put({}, tuple(types))
+        self._put({}, tuple(read["types"]))
 
     def __repr__(self) -> str:
         """Shows how many nodes there are, then each node's own repr, one per line."""
@@ -183,9 +194,6 @@ class NodeRegistry(Generic[C]):
             return "<NodeRegistry of 0 nodes>"
         lines = "".join(f"    {definition!r}\n" for definition in self._nodes.values())
         return f"<NodeRegistry of {plural(len(self._nodes), 'node')}:\n{lines}>"
-
-    def __contains__(self, node_id: object) -> bool:
-        return node_id in self._nodes
 
     def __getitem__(self, node_id: str) -> NodeDefinition:
         """Returns the node with the id ``node_id``.
@@ -200,9 +208,9 @@ class NodeRegistry(Generic[C]):
     def __len__(self) -> int:
         return len(self._nodes)
 
-    def __iter__(self) -> Iterator[NodeDefinition]:
-        """Loops over the nodes, in the order they were added."""
-        return iter(self._nodes.values())
+    def __iter__(self) -> Iterator[str]:
+        """Loops over the ids, in the order their nodes were added."""
+        return iter(self._nodes)
 
     # -- the nodes ---------------------------------------------------------------
 
@@ -215,7 +223,12 @@ class NodeRegistry(Generic[C]):
 
         The decorated name is bound to the node as this registry has it, with the registry's defaults applied.
         """
-        return self._adding(node(*args, **kwargs))
+        declare = node(*args, **kwargs)
+
+        def add(function: Callable[..., Any]) -> NodeDefinition:
+            return self._add_one(declare(function))
+
+        return add
 
     @_takes_the_arguments_of(subgraph)
     def subgraph(self, *args: Any, **kwargs: Any) -> Any:
@@ -223,33 +236,26 @@ class NodeRegistry(Generic[C]):
 
         ::
 
-            enrich = registry.subgraph("enrich", title="Enrich", description="Adds the company's details.")(record)
+            enrich = registry.subgraph("enrich", record, description="Adds the company's details.")
 
         An id that is already here raises, as with ``registry.node``. What it returns is the node as this registry
         has it, with the registry's defaults applied.
         """
-        return self._adding(subgraph(*args, **kwargs))
+        return self._add_one(subgraph(*args, **kwargs))
 
-    def _adding[T](self, declare: Callable[[T], NodeDefinition]) -> Callable[[T], NodeDefinition]:
-        """Returns ``declare``, which makes a node, with each node it makes added here.
-
-        What the returned function gives back is the node as this registry has it, with the registry's defaults
-        applied.
-        """
-
-        def add(target: T) -> NodeDefinition:
-            definition = declare(target)
-            self.add(definition)
-            return self._nodes[definition.id]
-
-        return add
+    def _add_one(self, definition: NodeDefinition) -> NodeDefinition:
+        """Adds ``definition``, and returns it as this registry has it, with the registry's defaults applied."""
+        self.add(definition)
+        return self._nodes[definition.id]
 
     def add(self, *definitions: NodeDefinition) -> None:
         """Adds nodes, each under its id.
 
         Raises:
             NodeDeclarationError: ``duplicate_node_id`` if an id is already here. It names where both were declared.
+                ``invalid_declaration_argument`` if one isn't a node, such as a function with no ``@node``.
         """
+        DeclarationValidator("registry.add", REGISTRY_ARGUMENTS)({"definitions": definitions})
         self._put(self._added(definitions))
 
     def replace(self, definition: NodeDefinition) -> None:
@@ -257,7 +263,9 @@ class NodeRegistry(Generic[C]):
 
         Raises:
             KeyError: There is no node with that id.
+            NodeDeclarationError: ``invalid_declaration_argument`` if ``definition`` isn't a node.
         """
+        DeclarationValidator("registry.replace", REGISTRY_ARGUMENTS)({"definition": definition})
         if definition.id not in self._nodes:
             raise self._not_here(definition.id)
         nodes = {
@@ -291,15 +299,18 @@ class NodeRegistry(Generic[C]):
         nodes does. Its nodes are checked against this registry's class when a graph is compiled. The same goes for
         ``event_type``.
 
-        The titles ``with_titles`` gave it come along: its nodes keep theirs, and those of its types and categories
+        The titles ``reword`` gave it come along: its nodes keep theirs, and those of its types and categories
         are added. Where both registries title one type or category, this registry's title wins, as its defaults do.
-        A registry made from this one by ``with_titles`` puts its titles on top.
+        A registry made from this one by ``reword`` puts its titles on top.
 
         Raises:
             NodeDeclarationError: ``subregistry`` names another context class, or names one while this registry
                 names none. Name it here too. ``event_type_differs`` if it names an ``event_type`` this registry
-                doesn't name.
+                doesn't name. ``invalid_declaration_argument`` if it isn't a ``NodeRegistry``.
         """
+        DeclarationValidator("registry.add_subregistry", REGISTRY_ARGUMENTS)(
+            {"subregistry": subregistry}
+        )
         if subregistry._context_type not in (None, self._context_type):
             if self._context_type is None:
                 raise NodeDeclarationError(
@@ -319,11 +330,11 @@ class NodeRegistry(Generic[C]):
         # named here already is the same type
         held = self._named_types.values()
         named = tuple(dtype for dtype in subregistry._named_types.values() if dtype not in held)
-        self._put(self._added(subregistry), named)
+        self._put(self._added(subregistry.values()), named)
         self._type_titles = {**subregistry._type_titles, **self._type_titles}
         self._category_titles = {**subregistry._category_titles, **self._category_titles}
 
-    def with_titles(
+    def reword(
         self,
         *,
         nodes: Mapping[str, NodeTitles] = MappingProxyType({}),
@@ -335,7 +346,7 @@ class NodeRegistry(Generic[C]):
         A host titles nodes by id, rather than declaring each node again: its title and description, and its inputs,
         outputs and choices::
 
-            danish = registry.with_titles(nodes={
+            danish = registry.reword(nodes={
                 "text-uppercase": {
                     "title": "Store bogstaver",
                     "description": "Skriver teksten med store bogstaver.",
@@ -344,9 +355,13 @@ class NodeRegistry(Generic[C]):
                 },
             })
 
+        A port one of the node's hooks gives is titled by name too. A title the hook gives it itself wins, since it may
+        be the graph author's. Such a port exists only once a graph is compiled, so a misspelt name isn't refused
+        among the inputs of a node whose hook adds inputs, or among the outputs of one whose hook gives them.
+
         A type and a category are titled by id too, as ``types={"str": "Tekst"}`` and
         ``categories={"logic": "Logik"}``. ``describe().types`` and ``describe().categories`` show those titles. A type
-        left out keeps conductor's title or its ``@host_type``'s, and a category left out shows its id.
+        left out keeps its own title, and a category left out shows its id.
 
         This registry is left as it is, so one registry can serve several languages, and a module's registry is never
         retitled for the whole process. The new one has the same defaults, named types, ``context_type`` and
@@ -366,18 +381,18 @@ class NodeRegistry(Generic[C]):
 
         Args:
             nodes: A ``NodeTitles`` for each node, by its id. Under it go the node's title and description, and its
-                ports by name under ``inputs`` and ``outputs``, each with a title, a description and its choices'
-                titles by choice id (``PortTitles``).
-            types: A title for each type, by the type's id: conductor's own, such as ``"str"``, or one the host
-                declared with ``@host_type``.
+                ports by name under ``inputs`` and ``outputs``, each with a title, a description and its choices by
+                id (``PortTitles``), each of those with a title and a description too (``ChoiceTitles``).
+            types: A title for each type, by the type's id: conductor's own, such as ``"str"``, or one of a
+                host's class.
             categories: A title for each category, by the category's id.
 
         Raises:
             NodeDeclarationError: ``invalid_declaration_argument`` if ``nodes`` isn't of the shape ``NodeTitles``
                 says, ``types`` or ``categories`` isn't a mapping of text to text, or a title is blank
-                (``blank_text``). A key that names no node here, no port the node declares, no one choice of that
-                port, no type in ``types`` of this registry or no category of a node here is ``not_in_registry`` in
-                its ``ctx.errors``. A port of a subgraph is its graph's, so it is titled in the subgraph's graph
+                (``blank_text``). A key that names no node here, no port the node declares or a hook of it may give, no
+                one choice of a port it declares, no type in ``types`` of this registry or no category of a node here
+                is ``not_in_registry`` in its ``ctx.errors``. A port of a subgraph is its graph's, so it is titled in the subgraph's graph
                 record or by the nodes behind it.
         """
         given = TitlesValidator(self._nodes, self.types, self._categories())(
@@ -400,7 +415,7 @@ class NodeRegistry(Generic[C]):
         """Returns a new registry with only the nodes ``predicate`` keeps.
 
         It has the same defaults, named types, ``context_type`` and ``event_type`` as this one, and what is in it
-        keeps its titles (``with_titles``).
+        keeps its titles (``reword``).
         """
         kept = copy.copy(self)
         nodes = {
@@ -503,25 +518,27 @@ class NodeRegistry(Generic[C]):
 
         Each type lists the types that take a value of it, its own type included. That list is worked out from
         subclassing and each type's ``accepts``, so nobody keeps a table of it by hand. A type's title is the one
-        ``with_titles`` gives it, or else conductor's own or its ``@host_type``'s.
+        ``reword`` gives it, or else its own.
 
-        The category of each node it lists is listed with its title: the one ``with_titles`` gives it, or else its
+        The category of each node it lists is listed with its title: the one ``reword`` gives it, or else its
         id. So a subgraph left out adds no category, and an editor never draws an empty group.
         """
         types = self.types.items()
-        nodes = [
-            described
-            for definition in self._nodes.values()
+        nodes = {
+            node_id: described
+            for node_id, definition in self._nodes.items()
             if (described := self._described(definition)) is not None
-        ]
+        }
         return RegistryDescription(
             nodes=nodes,
             categories={
                 category: self._category_titles.get(category, category)
-                for category in _distinct_categories(described.category for described in nodes)
+                for category in _distinct_categories(
+                    described.category for described in nodes.values()
+                )
             },
-            types=[
-                TypeDescription(
+            types={
+                type_id_: TypeDescription(
                     id=type_id_,
                     title=self._type_titles.get(type_id_, Type(held).title),
                     accepted_as=[
@@ -531,7 +548,7 @@ class NodeRegistry(Generic[C]):
                     ],
                 )
                 for type_id_, held in types
-            ],
+            },
         )
 
     def _described(self, definition: NodeDefinition) -> NodeDescription | None:
@@ -539,7 +556,7 @@ class NodeRegistry(Generic[C]):
 
         A subgraph offers its own graph's inputs and outputs, and asks when a node inside it asks. Those depend on
         this registry's nodes, so its graph is compiled here once, and kept until the nodes change. When that graph
-        has problems, one warning on the ``conductor`` logger names the subgraph, the codes of its problems and the
+        has problems, one warning on the ``conductor`` logger names the subgraph, the types of its problems and the
         line that lists them, so a host that never runs ``check_registry`` still hears why the subgraph is missing.
         """
         match definition:
@@ -563,8 +580,8 @@ class NodeRegistry(Generic[C]):
             return None
         return description_of(
             definition,
-            inputs=list(graph.inputs.values()),
-            outputs=list(graph.outputs.values()),
+            inputs=dict(graph.inputs),
+            outputs=dict(graph.outputs),
             asks=graph.asks,
             takes_added_inputs=False,
             computes_outputs=False,
@@ -572,13 +589,26 @@ class NodeRegistry(Generic[C]):
 
     # -- graphs ------------------------------------------------------------------
 
-    def upgrade(
-        self, record: GraphRecord | str | bytes, node_id: str, *, to: int | None = None
-    ) -> GraphRecord:
-        """Returns ``record`` with the node ``node_id`` moved to a newer version.
+    @overload
+    def upgrade(self, record: GivenRecord) -> GraphRecord: ...
 
-        The node moves from the version it was saved at to ``to``, or to the newest if ``to`` is ``None``. Each newer
-        version's ``Upgrade`` runs in turn. A step works like this:
+    @overload
+    def upgrade(
+        self, record: GivenRecord, node_id: str, *, to: int | None = None
+    ) -> GraphRecord: ...
+
+    def upgrade(
+        self, record: GivenRecord, node_id: str | None = None, *, to: int | None = None
+    ) -> GraphRecord:
+        """Returns ``record`` with every node moved to its newest version, or with the one node ``node_id`` moved.
+
+        ::
+
+            newest = registry.upgrade(record)
+            step = registry.upgrade(record, "greet", to=2)
+
+        A node moves from the version it was saved at to the newest, or the one node to ``to``. Each newer version's
+        ``Upgrade`` runs in turn. A step works like this:
 
         - Each renamed input takes along what it got: its constant, its graph input or the edges into it.
         - The ``rewrite``, if there is one, gets the node's constants as one dict. Every key it returns becomes a
@@ -596,21 +626,33 @@ class NodeRegistry(Generic[C]):
           if it has no default, and it runs on its default if it has one. Drops apply before renames, by old
           names, so a rename may land on a dropped name.
 
-        A node already at ``to`` gives back a copy of the record, unchanged. The record returned isn't compiled. Compile it to
-        show the author what the newer version makes of it. Compiling never upgrades on its own.
+        With no node id, each node is moved after those it reads, so the order of the record's keys never matters.
+
+        A node already at that version stays as it is. A subgraph is a node like any other: it moves to the newest
+        version of the subgraph, and the nodes inside belong to that version. The record returned is a new one, and it
+        isn't compiled. Compile it to show the author what the newer version makes of it. Compiling never upgrades on its own.
 
         Args:
             record: The graph record to upgrade.
-            node_id: The id of the node in the record to move.
-            to: The version to move it to, or ``None`` for the newest.
+            node_id: The id of the one node in the record to move, or ``None`` for every node.
+            to: The version to move that node to, or ``None`` for the newest.
 
         Raises:
-            InvalidCallError: The record has no node ``node_id``, this registry doesn't have its node, or it can't
+            TypeError: ``to`` is given with no ``node_id``, since a version is that of one node.
+            InvalidCallError: The problems of every node that can't be moved, and then none is. ``node_id`` or ``to`` is of another
+                type (``invalid_argument``), the record has no node
+                ``node_id``, this registry doesn't have a node or the version it is saved at, or a node can't
                 move to ``to``. Also ``cannot_move_to_version_rewrite_failed`` or ``cannot_move_to_version_raised`` if a rewrite raises,
                 ``cannot_move_to_version_rewrite_returned_invalid`` if it returns no dict of input names,
                 ``invalid_value`` if it returns a value that can't be written as JSON, and
                 ``invalid_record_from_upgrade`` if it gives a value to an input that edges lead into.
         """
+        if to is not None and node_id is None:
+            raise TypeError("registry.upgrade takes to= only with the id of the node to move")
+        if node_id is not None:
+            _NODE_ID(node_id)
+        if to is not None:
+            _TO(to)
         return upgraded(self._nodes, record, node_id, to=to)
 
 
@@ -709,7 +751,7 @@ def _types_declared_by(definitions: Iterable[NodeDefinition]) -> list[type]:
         for step in definition.versions.values():
             match step:
                 case FunctionDefinition():
-                    ports = (*input_ports(step).values(), *step.outputs.values())
+                    ports = (*input_ports(step).values(), *output_ports(step).values())
                 case SubgraphDefinition():  # a subgraph declares no classes of its own
                     continue
             found.extend(cls for port in ports for cls in port.whole.classes)

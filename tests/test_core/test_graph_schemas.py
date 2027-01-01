@@ -1,7 +1,7 @@
 """Tests for ``graph.schemas``: one JSON schema of a graph's inputs, and one of its outputs.
 
 A host gives one to a model as a tool's parameters, or serves it over HTTP. So each is read here as such a reader
-does, by a JSON Schema validator, and held against what ``graph.with_inputs`` takes and ``run.outputs_to_json`` writes.
+does, by a JSON Schema validator, and held against what ``Run`` takes and ``run.outputs_to_json`` writes.
 """
 
 import json
@@ -16,6 +16,7 @@ from conductor import (
     InvalidCallError,
     NodeRegistry,
     Param,
+    Run,
     Series,
     Table,
     host_type,
@@ -106,7 +107,7 @@ GIVEN = {
     ],
     ids=str,
 )
-def test_inputs_schema_takes_what_with_inputs_takes(changed):
+def test_inputs_schema_takes_what_a_run_takes(changed):
     def visit(
         owner: _Person,
         people: list[_Person],
@@ -120,7 +121,7 @@ def test_inputs_schema_takes_what_with_inputs_takes(changed):
     graph = _graph_of(visit, inputs={"guests": "visit.guests", "times": "visit.times"})
     given = {**GIVEN, **changed}
     try:
-        graph.with_inputs(given)
+        Run(graph, given)
         taken = True
     except InvalidCallError:
         taken = False
@@ -238,7 +239,7 @@ def test_outputs_schema_takes_what_a_complete_run_writes():
             "groups": "groups.result",
         },
     )
-    run = graph.run({"count": 3})
+    run = graph.run_sync({"count": 3})
     written = json.loads(run.outputs_to_json())
     assert written["items"] == [None, [1, 0], [2, 0]]
     assert written["odd"] == [None, [1, None], [None, None]]
@@ -257,6 +258,47 @@ def test_outputs_schema_takes_what_a_complete_run_writes():
         "rows": [],
     }.items():
         assert not _takes(schema, {**written, name: wrong}), name
+
+
+def test_the_schema_of_a_port_is_of_its_whole_value_and_the_same_wherever_it_is_read():
+    """A port's own ``default`` passes its own schema, and so does what a run gives."""
+
+    def lines(text: str) -> Series[str]:
+        return text.split("/")
+
+    def words(line: str, drop: Series[Literal["a", "b"]] = ["a"]) -> Series[str]:  # noqa: B006
+        return [word for word in line.split() if word not in drop]
+
+    def size(word: str) -> int | None:
+        return len(word) if word != "b" else None
+
+    graph = _graph_of(
+        *(lines, words, size),
+        edges=[("lines.result", "words.line"), ("words.result", "size.word")],
+        inputs={"drop": "words.drop"},
+        outputs={"lines": "lines.result", "words": "words.result", "sizes": "size.result"},
+    )
+    drop = graph.inputs["drop"]
+    assert (drop.type, drop.default) == ("str", ["a"])
+    assert drop.json_schema == {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+    assert _takes(drop.json_schema, drop.default)
+    assert not _takes(drop.json_schema, "a")
+
+    written = json.loads(graph.run_sync({"text": "a b cc/b"}).outputs_to_json())
+    assert written["sizes"] == [[None, 2], [None]]
+    for name, port in graph.outputs.items():
+        assert _takes(port.json_schema, written[name])
+        assert not _takes(port.json_schema, [None]), name
+    for ports, whole in (
+        (graph.inputs, graph.schemas.inputs_schema()),
+        (graph.outputs, graph.schemas.outputs_schema()),
+    ):
+        beside = {"title", "description", "default"}
+        for name, port in ports.items():
+            said = whole["properties"][name]
+            assert {key: said[key] for key in said if key not in beside} == port.json_schema
+    (declared,) = graph.describe().nodes["lines"].outputs.values()
+    assert declared.json_schema == graph.outputs["lines"].json_schema
 
 
 def test_a_graph_with_problems_has_the_schemas_of_the_ports_it_has():

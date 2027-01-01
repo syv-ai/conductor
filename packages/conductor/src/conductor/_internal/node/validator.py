@@ -2,7 +2,7 @@
 on each call, its hooks when a graph is compiled, and its upgrades.
 
 ``DeclarationValidator`` checks the arguments of ``@node``, ``subgraph`` and ``NodeRegistry`` when the node or the
-registry is declared. ``tags="abc"`` is refused, since ``tags`` is a list or tuple of text, and so is a date in
+registry is declared, and of the registry's methods. ``tags="abc"`` is refused, since ``tags`` is a list or tuple of text, and so is a date in
 ``extra``, which is JSON a host is shown.
 
 ``ReturnValidator`` checks what a node's function returns, and turns it into the node's outputs by name. Say
@@ -33,12 +33,13 @@ JSON.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 
 from annotated_types import Ge
 from pydantic import (
     AfterValidator,
+    BeforeValidator,
     ConfigDict,
     InstanceOf,
     JsonValue,
@@ -69,6 +70,7 @@ from conductor._internal.port import (
     outputs_schema,
 )
 from conductor._internal.problem import (
+    ConstantMessage,
     InvalidCallError,
     NodeDeclarationError,
     argument_errors,
@@ -84,8 +86,7 @@ from conductor._internal.problem import (
 from conductor._internal.record import WrittenValuesValidator
 from conductor._internal.types import NotBlank, Type, written_as_json
 
-from .describe import NodeTitles
-from .policy import Deprecation, Policy
+from .policy import Policy
 from .type import (
     FunctionDefinition,
     HookName,
@@ -100,7 +101,8 @@ class ReturnValidator(Validator[Any, dict[str, Any]]):
     """A validator for what a node's function returns.
 
     It checks the returned value against the node's outputs, and returns the outputs by name. A node that returns
-    ``SKIPPED`` gets ``SKIPPED`` on every output.
+    ``SKIPPED`` gets ``SKIPPED`` on every output. A coroutine is refused whatever the outputs' types take, ``Any`` too: it is
+    a value nobody awaited, never an output.
 
     One is built for each node of a compiled graph, on the node's first call.
 
@@ -141,6 +143,14 @@ class ReturnValidator(Validator[Any, dict[str, Any]]):
         Raises:
             InvalidCallError: See the class.
         """
+        if isinstance(returned, Coroutine):
+            raise _refused_shape(
+                conductor_error(
+                    "not_awaited",
+                    "the node returned a coroutine, and nothing awaited it. Write the node as an async def that awaits it",
+                    {},
+                )
+            )
         if returned is SKIPPED:
             return dict.fromkeys(self._outputs, SKIPPED)
         try:
@@ -196,10 +206,8 @@ def _first_fault(
         return _refused_shape(skipped, str(skipped["loc"][0]))
     first = next((fault for fault in faults if not fault["loc"] or about_a_name(fault)), faults[0])
     if not first["loc"]:
-        ctx = first.get("ctx", {})
-        return _refused_shape(
-            first, ctx["given"][1] if first["type"] == "several_branches_given" else None
-        )
+        several = first["type"] == "several_branches_given"
+        return _refused_shape(first, shape_error(first)["ctx"]["given"][1] if several else None)
     name = str(first["loc"][0])
     if reason := about_a_name(first):
         # a key that is no output may be built from data, so it is named only as a key, as a key that isn't text is
@@ -235,11 +243,11 @@ class HookValidator(Validator[Any, dict[str, Port]]):
 
     Raises (when called):
         InvalidCallError: ``compute_hook_returned_invalid`` problems, each with one error in ``ctx.errors``. There is
-            one at each name that isn't a valid name (``not_a_name``). If the hook returned no mapping, there is one
-            at the node (``dict_type``). If ``@node`` would refuse a port, its error's ``type`` is the declaration's
-            code, like ``default_invalid``, and its message names the port but quotes none of the declaration's
-            text, which can quote the default. If the hook gives a name the node declares itself, there is one at
-            the node (``added_input_exists``).
+            one for each name that isn't a valid name (``not_a_name``). If the hook returned no mapping, there is one
+            (``dict_type``). If ``@node`` would refuse a port, its error's ``type`` is that of the
+            declaration's problem, like ``default_invalid``, and its message names the port but quotes none of the declaration's
+            text, which can quote the default. If the hook gives a name the node declares itself, there is one
+            (``added_input_exists``).
     """
 
     def __init__(self, node_id: str, hook: HookName, taken: frozenset[str]) -> None:
@@ -281,7 +289,6 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             raise InvalidCallError(
                 compile_problems.compute_hook_returned_invalid(
                     self._node_id,
-                    str(fault["loc"][0]),
                     reason=f"its {self._hook} hook returned a name a port can't have ({fault['msg']})",
                     errors=[shape_error(fault)],
                 )
@@ -293,7 +300,7 @@ class HookValidator(Validator[Any, dict[str, Port]]):
             try:
                 ports[name] = self._read_port(name, hint)(default)
             # @node would refuse the port, so the hook failed. The declaration's message can quote the default the
-            # hook gave, so the problem keeps only its code.
+            # hook gave, so the problem keeps only its type.
             except NodeDeclarationError as error:
                 refused = shape_error(
                     in_conductors_words(
@@ -396,8 +403,8 @@ class RewriteValidator(Validator[Any, dict[str, JsonValue]]):
 _REWRITTEN_VALUES = TypeAdapter(dict[str, Any])
 
 
-def _a_definition(given: Any) -> NodeDefinition:
-    """Takes a node definition, as ``replaces=`` names the version it replaces.
+def node_definition(given: Any) -> NodeDefinition:
+    """Takes a node, wherever a developer gives one: to a registry, to ``make_graph`` or as ``replaces=``.
 
     Raises:
         PydanticCustomError: ``not_a_node``, for anything else.
@@ -405,8 +412,52 @@ def _a_definition(given: Any) -> NodeDefinition:
     if isinstance(given, (FunctionDefinition, SubgraphDefinition)):
         return given
     raise conductor_error(
-        "not_a_node", "replaces= names the earlier version, a node made by @node or subgraph()"
+        "not_a_node",
+        "a node is what @node(...) or subgraph(...) makes, and this "
+        f"{type(given).__name__} isn't one",
     )
+
+
+def _given_id(given: Any) -> Any:
+    """Returns the id ``@node`` is given, to be checked as a name.
+
+    Raises:
+        PydanticCustomError: Pydantic's ``string_type`` if it is the function, as in ``@registry.node`` with no call.
+    """
+    if callable(given):
+        raise in_conductors_words(
+            "string_type",
+            """this is the function; write the node's id first, as in @registry.node("greet")""",
+        )
+    return given
+
+
+def _a_function(given: Any) -> Callable[..., Any]:
+    """Takes what ``@node`` is put above, which has a name, as every function and method has.
+
+    A callable object, such as a node that is made already or a ``functools.partial``, has none.
+
+    Raises:
+        PydanticCustomError: Pydantic's ``is_instance_of``, for anything else.
+    """
+    if callable(given) and hasattr(given, "__name__"):
+        return given
+    raise in_conductors_words(
+        "is_instance_of",
+        f"this {type(given).__name__} isn't a function or a method",
+        {"class": "function"},
+    )
+
+
+def _a_notice(given: Any) -> Any:
+    """Takes the text of ``deprecated=``, which ``NotBlank`` then checks.
+
+    Raises:
+        PydanticCustomError: Pydantic's ``string_type`` for anything else, such as ``True``, saying what to write.
+    """
+    if isinstance(given, str):
+        return given
+    raise in_conductors_words("string_type", ConstantMessage.NOT_WHAT_TO_USE_INSTEAD)
 
 
 def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
@@ -419,42 +470,44 @@ def _finite(extra: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     return extra
 
 
+#: A host's own JSON about a node: a mapping keyed by text, whose numbers are finite.
+Extra = Annotated[Mapping[StrictStr, JsonValue], AfterValidator(_finite)]
+
+
 @with_config(ConfigDict(strict=True))
 class DeclarationArguments(TypedDict, total=False):
-    """The arguments ``@node``, ``subgraph`` and ``NodeRegistry`` take, by name, as their signatures declare them.
+    """The arguments ``@node`` and ``subgraph`` take, by name, as their signatures declare them.
 
-    Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``, a registry only
-    ``category``, ``tags``, ``extra`` and ``context_type``, and ``registry.with_titles`` only ``nodes``, ``types`` and ``categories``.
-    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is, and
-    the title and description are text a person reads, so they aren't blank.
+    Each caller gives only the arguments it has: ``subgraph`` has no ``policy``, hooks or ``asks``. ``function`` is what
+    the decorator ``@node(...)`` is put above.
+    Each argument's default is in its caller's signature. The id is a name, as a node's id in a graph record is. The
+    title and description are text a person reads, so one that is given isn't blank.
     """
 
-    id: Name
-    title: NotBlank
-    description: NotBlank
+    id: Annotated[Name, BeforeValidator(_given_id)]
+    title: NotBlank | None
+    description: NotBlank | None
     version: Annotated[int, Ge(1)] | None
     category: StrictStr
     tags: Sequence[StrictStr]
-    extra: Annotated[Mapping[StrictStr, JsonValue], AfterValidator(_finite)]
+    extra: Extra
     docs: StrictStr | None
     policy: InstanceOf[Policy]
-    deprecation: InstanceOf[Deprecation] | None
+    deprecated: Annotated[NotBlank, BeforeValidator(_a_notice)] | None
     compute_added_inputs: Callable[..., Any] | None
     compute_outputs: Callable[..., Any] | None
-    replaces: Annotated[NodeDefinition, PlainValidator(_a_definition)] | None
+    replaces: Annotated[NodeDefinition, PlainValidator(node_definition)] | None
     upgrade: Upgrade | None
     asks: bool
-    context_type: type | None
-    nodes: Mapping[StrictStr, NodeTitles]
-    types: Mapping[StrictStr, NotBlank]
-    categories: Mapping[StrictStr, NotBlank]
+    function: Annotated[Any, PlainValidator(_a_function)]
 
 
-_DECLARATION_ARGUMENTS = TypeAdapter(DeclarationArguments)
+#: Checks the arguments of ``@node`` and ``subgraph``.
+DECLARATION_ARGUMENTS = TypeAdapter(DeclarationArguments)
 
 
-class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
-    """The validator for the arguments a node's developer gives ``@node``, ``subgraph`` or ``NodeRegistry``.
+class DeclarationValidator[A](Validator[Mapping[str, Any], A]):
+    """The validator for the arguments a developer gives ``@node``, ``subgraph``, ``NodeRegistry`` or one of its methods.
 
     Each argument is held to its annotation, strictly, so ``tags="abc"``, ``version=True``, ``policy={}`` and
     ``extra={"when": date.today()}`` are refused where the node is declared, never later. ``extra`` is JSON a host is
@@ -469,23 +522,24 @@ class DeclarationValidator(Validator[Mapping[str, Any], DeclarationArguments]):
             for a registry. Its text names the node's version, unless the version itself is unknown.
     """
 
-    def __init__(self, declared_with: str) -> None:
+    def __init__(self, declared_with: str, arguments: TypeAdapter[A]) -> None:
         """Builds the validator for one way of declaring.
 
         Args:
-            declared_with: ``"@node"``, ``"subgraph"``, ``"NodeRegistry"`` or ``"registry.with_titles"``. The message
-                starts with it.
+            declared_with: What takes the arguments, such as ``"@node"`` or ``"registry.add"``. The message starts with
+                it.
+            arguments: Checks the arguments, by name, each by its annotation.
         """
-        self._declared_with = declared_with
+        self._declared_with, self._arguments = declared_with, arguments
 
-    def __call__(self, arguments: Mapping[str, Any]) -> DeclarationArguments:
+    def __call__(self, arguments: Mapping[str, Any]) -> A:
         """Checks ``arguments`` and returns them.
 
         Raises:
             NodeDeclarationError: See the class.
         """
         try:
-            return _DECLARATION_ARGUMENTS.validate_python(dict(arguments))
+            return self._arguments.validate_python(dict(arguments))
         except ValidationError as error:
             faults = [
                 {**fault, "loc": [argument, *fault["loc"]]}

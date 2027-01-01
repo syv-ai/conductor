@@ -6,7 +6,7 @@ itself which questions' first queued reply is a decline (``declined_first``).
 
 from __future__ import annotations
 
-from conductor import Graph
+from conductor import Graph, Run
 from conductor_providers.state import RunState
 
 from tests.test_providers.in_memory import asking
@@ -15,7 +15,7 @@ from tests.test_providers.in_memory import asking
 def test_declined_first_names_each_question_whose_first_queued_reply_is_a_decline() -> None:
     registry, graph, _, inputs, _ = asking()
     state = (
-        RunState.new(Graph.compile(graph, registry).with_inputs(inputs).progress)
+        RunState.new(Run(Graph.compile(graph, registry), inputs).progress)
         .with_queued({"a": True}, declines={"a": None, "b": None})
         .with_queued({"b": False, "c": True})
     )

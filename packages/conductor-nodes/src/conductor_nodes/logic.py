@@ -1,6 +1,6 @@
 """Nodes that answer yes or no: ``logic-compare``, ``logic-all``, ``logic-any`` and ``logic-not``.
 
-Wire the answer into ``control-decide.when`` to send a value one way or the other. ``logic-compare`` is the one
+Wire the answer into a case of ``control-if`` to send a value one way or the other. ``logic-compare`` is the one
 comparison: equal, greater, contains, matches a pattern, empty and the rest, picked by its ``relation``.
 ``logic-all`` and ``logic-any`` join several answers into one.
 """
@@ -209,7 +209,12 @@ def _check_operands(relation: str, value: object, other: object) -> None:
     policy=Policy(costs_nothing=True),
 )
 def compare[T](
-    value: T | None,
+    value: Annotated[
+        T | None,
+        Param(
+            description="The value to test. When it is missing the answer is no, unless you ask whether it is empty."
+        ),
+    ],
     relation: Annotated[
         str,
         Param(
@@ -217,10 +222,18 @@ def compare[T](
             choices=[
                 Choice(relation_id, relation.title) for relation_id, relation in _RELATIONS.items()
             ],
+            description="What to ask about the value. To ask which is greater or less, give two numbers, two texts or two dates. To ask what a text contains, starts with, ends with or matches, give two texts.",
         ),
     ],
-    other: T | None = None,
-    ignore_case: bool = False,
+    other: Annotated[
+        T | None,
+        Param(
+            description="What to compare the value with. For 'Matches pattern' it is the pattern. 'Is empty' and 'Is not empty' don't use it, and for the rest the answer is no when it is missing."
+        ),
+    ] = None,
+    ignore_case: Annotated[
+        bool, Param(description="Whether capital and small letters count as the same.")
+    ] = False,
 ) -> Annotated[bool, Param(title="Holds")]:
     """Whether ``value`` stands in ``relation`` to ``other``, such as ``3`` ``greater`` ``2``.
 
@@ -239,7 +252,7 @@ def compare[T](
 
     A missing value makes every relation false, ``not_equals`` included, but ``is_empty`` and ``is_not_empty``.
     That holds for a ``None`` on either side, and for an ``other`` left out. So a value that is missing sends a
-    ``control-decide`` down ``if_false``. To ask whether a value is missing, use ``is_empty``. A value from a branch
+    ``control-if`` down its ``else``. To ask whether a value is missing, use ``is_empty``. A value from a branch
     not taken still skips the node, as it skips any node.
 
     A table or a polars ``Series`` is a single value only to ``is_empty`` and ``is_not_empty``.
@@ -262,13 +275,24 @@ def compare[T](
     return chosen.test(value, other, ignore_case)
 
 
-def _yes_or_no_inputs(count: int) -> dict[str, type]:
+def _yes_or_no_inputs(count: int) -> dict[str, Any]:
     """Gives ``logic-all`` and ``logic-any`` one yes-or-no input for each of ``count``: ``value_1``, ``value_2``, ..."""
-    return {f"value_{number}": bool for number in range(1, count + 1)}
+    value = Annotated[
+        bool,
+        Param(description="One of the yes-or-no values. When it is missing, there is no answer."),
+    ]
+    return {f"value_{number}": value for number in range(1, count + 1)}
 
 
 #: How many yes-or-no values ``logic-all`` and ``logic-any`` join: a constant written in the graph.
-_Count = Annotated[int, Param(title="How many", ge=1)]
+_Count = Annotated[
+    int,
+    Param(
+        title="How many",
+        ge=1,
+        description="How many yes-or-no values there are. Each one adds an input, and each input needs a value.",
+    ),
+]
 
 
 @registry.node(
@@ -282,8 +306,8 @@ def all_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Al
     """Whether every one of ``value_1`` to ``value_<count>`` is true: "this and that".
 
     ``count`` says how many inputs the node has, so it is a constant written in the graph. Each input must be wired
-    or given. A value missing on one of them, ``None`` or a branch not taken, means the node isn't called, so neither
-    way of a ``control-decide`` after it is taken.
+    or given. When one of them is ``None`` the node isn't called and gives ``None``, whatever the others are, and a
+    ``control-if`` after it doesn't count that as yes. A branch not taken on one of them skips the node.
     """
     return all(values.values())
 
@@ -298,7 +322,8 @@ def all_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Al
 def any_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="Any yes")]:
     """Whether at least one of ``value_1`` to ``value_<count>`` is true: "this or that".
 
-    ``count`` says how many inputs the node has, as for ``logic-all``, and a missing value means the same here.
+    ``count`` says how many inputs the node has, as for ``logic-all``, and a ``None`` on one of them means the same
+    here, also when another is yes.
     """
     return any(values.values())
 
@@ -309,6 +334,14 @@ def any_of(count: _Count = 2, **values: bool) -> Annotated[bool, Param(title="An
     description="Turns yes into no and no into yes.",
     policy=Policy(costs_nothing=True),
 )
-def negate(value: bool) -> Annotated[bool, Param(title="Negated")]:
-    """Turns yes into no and no into yes."""
+def negate(
+    value: Annotated[
+        bool,
+        Param(description="The yes or no to turn around. When it is missing, there is no answer."),
+    ],
+) -> Annotated[bool, Param(title="Negated")]:
+    """Turns yes into no and no into yes.
+
+    ``None`` isn't no, so it isn't turned into yes: the node isn't called and gives ``None``.
+    """
     return not value

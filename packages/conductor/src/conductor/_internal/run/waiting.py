@@ -1,7 +1,7 @@
-"""``Waiting``, a call that is waiting for a person to answer, as a host is shown it, and ``Question``, what it shows.
+"""``Waiting``, a call that is waiting for a person to answer, as a host is shown it.
 
 When a node raises ``Ask``, its call stops and waits. The host lists those calls with ``run.waiting``, shows each
-one to a person, and sends the answer back with ``run.with_answers(id, value)``. This module builds what the host is
+one to a person, and sends the answer back with ``run.answer(id, value)``. This module builds what the host is
 shown. ``base/place.py`` writes the ``id`` that ties an answer to its call, and ``WaitingIdValidator`` reads it.
 
 Say ``approve(line: str) -> bool`` raises ``Ask("approve b?")`` for the second line. ``run.waiting`` then lists::
@@ -15,7 +15,7 @@ So a host can draw a question with the same code that draws an input.
 
 from __future__ import annotations
 
-from typing import assert_never
+from typing import Any, assert_never
 
 from conductor._internal.ask import as_asked
 from conductor._internal.base import ConductorModel, ItemIndexes, json_hash, write_waiting_id
@@ -27,14 +27,13 @@ from .outcome import NoneInput, NotReady, Skipped, Unanswered
 from .outcomes import RunOutcomes
 
 
-class Question(ConductorModel):
-    """A call of a node that asked a person, as the person is shown it: where it is, what it asks, and its inputs.
+class AskingCall(ConductorModel):
+    """What a call that asked a person is shown as: which call it is, what it asks, and its inputs.
+
+    ``Waiting`` is one a person can still answer, and ``Asked`` one they replied to.
 
     A node with one output asks one question, and is answered with a plain value. A node with several outputs asks
     one question per output, and is answered with a mapping by question name.
-
-    ``Waiting`` is a ``Question`` a person can still answer, with the id an answer is sent to. In ``run.asked`` a
-    ``Question`` has no id: the call was answered or declined already, so the record is never an answer's target.
 
     Attributes:
         loc: Which call it is, written the way a ``Problem``'s ``loc`` is: ``("approve", 1)``. It is the node
@@ -45,9 +44,11 @@ class Question(ConductorModel):
             can tell which kind of question it is from this alone, whatever the node's id in the graph.
         version: The version of that definition, as ``GraphNodeDescription`` gives it.
         prompt: The text the node's ``Ask`` gave.
-        questions: One question per output of the node, since the answer fills the outputs. Each is the
-            ``PortDescription`` that ``describe()`` gives the output, with the ``choices`` and ``default`` the
-            ``Ask`` set. Its ``required`` and ``default`` say what happens if the answer leaves it out.
+        questions: One question per output of the node, since the answer fills the outputs. They are in the order of the
+            form, which is that of the outputs. They are a list, since a host stores them, and a store may give the
+            keys of an object back in another order. Each is the ``PortDescription`` that ``describe()`` gives the
+            output, with the ``choices`` and ``default`` the ``Ask`` set, and has the output's ``name``. Its
+            ``required`` and ``default`` say what happens if the answer leaves it out.
         inputs: The values the call was given, as JSON.
     """
 
@@ -59,12 +60,14 @@ class Question(ConductorModel):
     inputs: dict[str, object]
 
 
-class Waiting(Question):
-    """A call of a node that is waiting for a person to answer, as a host shows it: a ``Question`` with the id to
-    answer it by.
+class Waiting(AskingCall):
+    """A call of a node that is waiting for a person to answer, as a host shows it.
+
+    It says which call it is (``loc``, ``node``, ``version``), what the person is shown (``prompt``, ``questions``,
+    ``inputs``), and the ``id`` to answer it by.
 
     Attributes:
-        id: What ``run.with_answers`` takes, such as ``"approve@1~3fa2c0d1"``. It is the node's id, then ``@`` and the
+        id: What ``run.answer`` takes, such as ``"approve@1~3fa2c0d1"``. It is the node's id, then ``@`` and the
             index of each item the call is for, then ``~`` and a fingerprint of the call. That is a hash of the
             fingerprint reuse matches calls by, taken when the call was made, and of the node's code fingerprint now
             (``BlueprintFunctionNode.code_fingerprint`` says what that covers). So it covers the node's code, the
@@ -78,36 +81,45 @@ class Waiting(Question):
     id: str
 
 
-def question_of(
+def asking_call[Shown: AskingCall](
+    shown_as: type[Shown],
     node: BlueprintFunctionNode,
     item_indexes: ItemIndexes,
     asked: Unanswered,
     outcomes: RunOutcomes,
     *,
-    record: bool = False,
-) -> Question:
-    """Builds the ``Question`` a person is shown for one call that asked.
+    record: bool,
+    **own: Any,
+) -> Shown:
+    """Builds the ``Waiting`` or the ``Asked`` of one call that asked.
 
     Args:
+        shown_as: Which of the two to build.
         node: The node that asks.
         item_indexes: Which call of the node asked.
         asked: What the call's ``Ask`` said.
         outcomes: The run's outcomes, to find what the call was given.
-        record: Keep the choices and defaults exactly as asked, for ``run.asked``, though the output's type refuses
-            some of them now. Without it, the question is a form to answer, with only what the type takes.
+        record: Keep the choices, suggestions and defaults exactly as asked, for ``run.asked``, though the output's type refuses
+            some of them now. Without it, the questions are a form to answer, with only what the type takes.
+        own: The fields only ``shown_as`` has.
     """
-    definition = node.compiled_node.definition
-    return Question(
-        loc=outcome_loc(node, item_indexes),
+    definition, loc = node.compiled_node.definition, outcome_loc(node, item_indexes)
+    return shown_as(
+        loc=loc,
         node=definition.id,
         version=definition.version,
         prompt=asked.prompt,
         questions=list(
             as_asked(
-                node.compiled_node.outputs, asked.choices, asked.defaults, record=record
+                node.compiled_node.outputs,
+                asked.choices,
+                asked.defaults,
+                asked.suggestions,
+                record=record,
             ).values()
         ),
-        inputs=jsonable(_arguments(node, item_indexes, outcomes)),
+        inputs=jsonable(_arguments(node, item_indexes, outcomes), loc),
+        **own,
     )
 
 
@@ -117,19 +129,11 @@ def waiting_of(
     waiting: Unanswered,
     outcomes: RunOutcomes,
 ) -> Waiting:
-    """Builds the ``Waiting`` a host is shown for one waiting call: its ``Question``, and the id to answer it by.
-
-    Args:
-        node: The node that asks.
-        item_indexes: Which call of the node waits.
-        waiting: The call's outcome, with what the ``Ask`` said.
-        outcomes: The run's outcomes, to find what the call was given.
-    """
-    question = question_of(node, item_indexes, waiting, outcomes)
-    return Waiting(
-        id=write_waiting_id(question.loc, question_fingerprint(node, waiting)),
-        **{name: getattr(question, name) for name in Question.model_fields},
+    """Builds the ``Waiting`` a host is shown for one waiting call, with the id to answer it by."""
+    waiting_id = write_waiting_id(
+        outcome_loc(node, item_indexes), question_fingerprint(node, waiting)
     )
+    return asking_call(Waiting, node, item_indexes, waiting, outcomes, record=False, id=waiting_id)
 
 
 def question_fingerprint(node: BlueprintFunctionNode, waiting: Unanswered) -> str | None:
@@ -157,7 +161,7 @@ def _arguments(
     upstream outcomes, which is safe because those outcomes don't change while the call waits.
 
     Raises:
-        RuntimeError: The call comes out as skipped, has a ``None`` input or is not ready, so it has no arguments. That's a bug:
+        RuntimeError: The call comes out as skipped, left out or not ready, so it has no arguments. That's a bug:
             the call did ask, and the outcomes it was given haven't changed since.
     """
     match outcomes.arguments_for(node, item_indexes):
