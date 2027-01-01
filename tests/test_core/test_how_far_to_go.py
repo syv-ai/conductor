@@ -179,8 +179,8 @@ def test_a_wrong_up_to_is_refused_at_the_call(function: str) -> None:
     assert _refused(lambda: go(up_to="mail")) == [("invalid_argument", ("up_to",), named)]
     assert _refused(lambda: go(up_to=[5])) == [("invalid_argument", ("up_to",), named)]
     assert _refused(lambda: go(up_to=["mail", "b", "a"])) == [
-        ("node_not_in_graph", ("up_to", "b"), None),
-        ("node_not_in_graph", ("up_to", "a"), None),
+        ("node_not_in_graph", ("up_to", 1), None),
+        ("node_not_in_graph", ("up_to", 2), None),
     ]
     assert _called() == []
 
@@ -433,7 +433,7 @@ def test_a_subgraph_named_means_all_of_it_and_one_that_is_read_only_what_is_need
     assert sorted(_called()) == ["fetch", "mail"]
     ready = graph.with_inputs({"text": "x"})
     assert _refused(lambda: ready.resume_sync(up_to=["both/mail"])) == [
-        ("node_not_in_graph", ("up_to", "both/mail"), None)
+        ("node_not_in_graph", ("up_to", 0), None)
     ]
 
 
@@ -753,7 +753,7 @@ def test_forget_without_a_previous_run_only_checks_the_ids() -> None:
     for forget, code, loc in (
         ("fetch", "invalid_argument", ("forget",)),
         (None, "invalid_argument", ("forget",)),
-        (["nope"], "node_not_in_graph", ("forget", "nope")),
+        (["nope"], "node_not_in_graph", ("forget", 0)),
     ):
         function = "graph.with_inputs" if code == "invalid_argument" else None
         assert _refused(lambda forget=forget: graph.with_inputs(INPUTS, forget=forget)) == [

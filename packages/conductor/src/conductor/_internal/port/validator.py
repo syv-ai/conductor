@@ -178,7 +178,7 @@ class BoundDefaultValidator(Validator[Port, Port]):
 
     Raises (when called):
         InvalidCallError: The type refuses the default, ``None`` included. It carries one ``invalid_value_bound_default``
-            problem on the node and an input, or ``output_default_bound_invalid`` on an output.
+            problem at the node's input, or ``output_default_bound_invalid`` at the node, for an output.
     """
 
     def __init__(self, node_id: str, bound: Mapping[TypeVar, Any]) -> None:
@@ -206,14 +206,16 @@ class BoundDefaultValidator(Validator[Port, Port]):
         try:
             return dataclasses.replace(port, hint=hint, default=_read_default(whole, port.default))
         except ValidationError as error:
-            kind = (
-                compile_problems.output_default_bound_invalid
-                if port.is_output
-                else compile_problems.invalid_value_bound_default
-            )
-            raise InvalidCallError(
-                [kind(self._node_id, port.name, type=whole.id, **whole.refusal(error))]
-            ) from None
+            refusal = whole.refusal(error)
+            if port.is_output:
+                problem = compile_problems.output_default_bound_invalid(
+                    self._node_id, output=port.name, type=whole.id, **refusal
+                )
+            else:
+                problem = compile_problems.invalid_value_bound_default(
+                    self._node_id, port.name, type=whole.id, **refusal
+                )
+            raise InvalidCallError([problem]) from None
 
 
 def _read_default(whole: Type, default: Any) -> Any:

@@ -23,13 +23,22 @@ import asyncio
 import contextlib
 from asyncio import Event as AsyncioEvent
 from asyncio import Lock
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from threading import Event
 from typing import Any
 
-from conductor import Graph, InvalidCallError, NodeRegistry, Problem, Run, RunError, RunProgress
+from conductor import (
+    Graph,
+    GraphRecord,
+    InvalidCallError,
+    NodeRegistry,
+    Problem,
+    Run,
+    RunError,
+    RunProgress,
+)
 from conductor.events import NodeFailed, RunCheckpoint, RunEnd
 
 from conductor_providers.log import RUN_ID, log
@@ -95,11 +104,19 @@ class ResumeSettings:
         An answer to a run is read by it (``graph.answers_as_json``), and ``loaded`` reads the row's run on it.
 
         Raises:
-            InvalidCallError: The row's graph isn't a graph record, or doesn't compile on that registry.
+            InvalidCallError: The row's graph isn't a graph record, or doesn't compile on that registry. Each problem's
+                ``loc`` is ``"run_id"``, the argument that names the run, and then the place in the graph.
         """
-        return Graph.compile(stored.graph, self.nodes_for(metadata))
+        return compiled_in("run_id", stored.graph, self.nodes_for(metadata))
 
-    def loaded(self, stored: StoredRun, metadata: Any, graph: Graph[Any] | None = None) -> Run[Any]:
+    def loaded(
+        self,
+        stored: StoredRun,
+        metadata: Any,
+        *,
+        graph: Graph[Any] | None = None,
+        argument: str = "run_id",
+    ) -> Run[Any]:
         """The run ``stored`` keeps, loaded on the registry for ``metadata``. Call it on a thread.
 
         A resume call, an answer and a decline load a row on its own metadata. ``again`` and ``create`` with
@@ -109,11 +126,16 @@ class ResumeSettings:
             stored: The row.
             metadata: The metadata whose registry the row's graph is compiled on.
             graph: The row's graph, when the caller has compiled it already (``graph``), so it isn't compiled twice.
+            argument: The argument of the worker's call that names the run: ``previous`` of a ``create``.
 
         Raises:
-            InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read.
+            InvalidCallError: The row's graph doesn't compile on that registry, or its saved run can't be read. Each
+                problem's ``loc`` is ``argument``, and then the place in the run it names.
         """
-        run = Run.from_json(stored.run, self.graph(stored, metadata) if graph is None else graph)
+        if graph is None:
+            graph = compiled_in(argument, stored.graph, self.nodes_for(metadata))
+        with _refused_in(argument):
+            run = Run.from_json(stored.run, graph)
         # a cancel leaves the row's run as it stopped, and only the row's state says that it was cancelled, and why
         state = RunState.model_validate_json(stored.state)
         if state.status != "cancelled":
@@ -145,6 +167,41 @@ class ResumeSettings:
             )
         async with entered as context:
             yield context
+
+
+@contextlib.contextmanager
+def _refused_in(argument: str) -> Iterator[None]:
+    """Puts ``argument`` in front of the ``loc`` of each problem raised inside.
+
+    A ``loc`` starts with the argument a call was given. So a fault in a run is at the argument that names the run, and
+    then at its place in that run.
+    """
+    try:
+        yield
+    except InvalidCallError as refused:
+        problems = refused.problems
+    else:
+        return
+    raise InvalidCallError(
+        problem.model_copy(update={"loc": (argument, *problem.loc)}) for problem in problems
+    )
+
+
+def compiled_in(
+    argument: str,
+    graph: GraphRecord | str | bytes | Mapping[str, object],
+    nodes: NodeRegistry[Any],
+) -> Graph[Any]:
+    """The graph ``graph`` compiled on ``nodes``, for a call that was given it, or the run it is of, in ``argument``.
+
+    Raises:
+        InvalidCallError: It isn't a graph record, or has problems, each at ``(argument, *its place in the record)``.
+    """
+    with _refused_in(argument):
+        compiled = Graph.compile(graph, nodes)
+        if compiled.problems:
+            raise InvalidCallError(compiled.problems)
+        return compiled
 
 
 class _HandBack(Event):
@@ -359,8 +416,8 @@ class HeldRun:
         told_of_stop = False
         try:
             nodes = await self._from_host(settings.nodes_for, row.metadata)
-            graph = await asyncio.to_thread(Graph.compile, row.stored.graph, nodes)
-            run = await asyncio.to_thread(settings.loaded, row.stored, row.metadata, graph)
+            graph = await asyncio.to_thread(compiled_in, "run_id", row.stored.graph, nodes)
+            run = await asyncio.to_thread(settings.loaded, row.stored, row.metadata, graph=graph)
             last = run
             hand_back = _HandBack(self._stop, settings.handing_back)
             async with (
@@ -630,7 +687,7 @@ class HeldRun:
                 the lock, rather than the row as this worker last read or wrote it (``GuardedStore.change``).
 
         Raises:
-            InvalidCallError: The row is gone from the store (``no_such_run``), as ``GuardedStore.change`` says.
+            InvalidCallError: The row is gone from the store (``unknown_run``), as ``GuardedStore.change`` says.
         """
 
         async def one_try(row: RunRow[Any]) -> RunRow[Any] | None:

@@ -213,7 +213,7 @@ class TypeRefusal(TypedDict):
     """Why a type refused a value, without quoting the value.
 
     ``Type.refusal`` returns one. Every kind of problem about a value a type refused takes these keys as its own, so a
-    validator passes the refusal whole: ``invalid_input("inputs", name, name=name, **refusal)``.
+    validator passes the refusal whole: ``invalid_input("inputs", name, graph_input=name, **refusal)``.
 
     Attributes:
         reason: The first error's message.
