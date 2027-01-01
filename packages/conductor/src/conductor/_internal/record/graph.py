@@ -14,6 +14,7 @@ from conductor._internal.base import ConductorModel, Name, Source
 from conductor._internal.problem import conductor_error
 from conductor._internal.types import NotBlank
 
+from .declared_type import DeclaredColumns, DeclaredType, check_declared, hint_of
 from .node import (
     CARRIED,
     JSON_ONLY,
@@ -71,11 +72,40 @@ class GraphInputRecord(_GraphPortRecord):
     Without one, the caller must give it, whatever the defaults of the inputs it feeds. It may also carry a
     ``title``, a ``description`` and the host's ``display``, as in ``{"default": "a", "title": "Mark"}``.
 
+    With a ``type``, the graph input is an output of that type, whatever it feeds: ``{"type": "int"}``, or
+    ``{"type": "Table", "columns": [{"name": "region", "type": "str"}]}``. Without one, its type is that of the inputs
+    it feeds. A type isn't a label: it is in the graph's ``fingerprint``.
+
     Attributes:
         default: The value the graph input has when the caller gives none.
+        type: The type a caller's value must have, written as in a node's Python signature: ``bool``, ``int``,
+            ``float``, ``str``, ``bytes``, ``date``, ``datetime``, ``time``, ``timedelta``, ``Decimal``, ``Any`` or
+            ``Table``, ``list[...]`` or ``Series[...]`` of one, and ``| None`` after one that may be ``None``. ``None``
+            for a graph input that has the type of the inputs it feeds.
+        columns: The columns of the ``Table`` that ``type`` names, in order. ``None`` for a table of any columns.
     """
 
     default: Annotated[JsonValue, CARRIED] | MISSING = MISSING
+    type: DeclaredType | None = Field(default=None, exclude_if=lambda written: written is None)
+    columns: DeclaredColumns | None = Field(
+        default=None, exclude_if=lambda columns: columns is None
+    )
+
+    @model_validator(mode="after")
+    def _a_type_a_node_could_declare(self) -> Self:
+        """Refuses columns with no table to have them, and a type ``@node`` would refuse.
+
+        Raises:
+            PydanticCustomError: ``columns_without_a_table``, or the code ``@node`` refuses the type with.
+        """
+        if self.columns is not None and "Table" not in (self.type or ""):
+            raise conductor_error(
+                "columns_without_a_table",
+                "columns are those of a Table, and the graph input's type names none",
+            )
+        if self.type is not None:
+            check_declared(declared_hint(self))
+        return self
 
 
 class GraphOutputRecord(_GraphPortRecord):
@@ -143,15 +173,20 @@ class GraphRecord(ConductorModel):
 
     @property
     def inputs_offered(self) -> dict[str, GraphInputRecord]:
-        """The graph inputs a caller gives values for: each one the record declares that a node switched on takes.
+        """The graph inputs a caller gives values for: each one that declares its type or that a node switched on takes.
 
-        A graph input that only nodes switched off take isn't offered, since no call reads it. Used as a subgraph,
-        these are the subgraph node's inputs.
+        One without a type that only nodes switched off take isn't offered, since no call reads it. One with a type is
+        what a caller was told to give, whatever the nodes do with it. Used as a subgraph, these are the subgraph
+        node's inputs.
         """
         taken = graph_inputs_taken(
             node_record for node_record in self.nodes.values() if not node_record.off
         )
-        return {name: declared for name, declared in self.inputs.items() if name in taken}
+        return {
+            name: declared
+            for name, declared in self.inputs.items()
+            if declared.type is not None or name in taken
+        }
 
     @property
     def outputs_offered(self) -> dict[str, GraphOutputRecord]:
@@ -182,6 +217,16 @@ class GraphRecord(ConductorModel):
         A node names its subgraph by id and version, so the subgraph's own record isn't covered. Nor is the nodes' code.
         """
         return self.model_validate(self.model_dump(exclude=LABELS))
+
+
+def declared_hint(declared: GraphInputRecord) -> Any:
+    """Returns the type hint of a graph input that declares its type."""
+    assert declared.type is not None, "only a graph input with a type has a hint"
+    columns = declared.columns
+    return hint_of(
+        declared.type,
+        None if columns is None else tuple((column.name, column.type) for column in columns),
+    )
 
 
 def graph_inputs_taken(node_records: Iterable[NodeRecord]) -> frozenset[str]:

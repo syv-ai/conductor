@@ -572,7 +572,7 @@ print(Graph.compile(make_graph(check), registry).run({"value": "late", "ok": Fal
 
 Here no edge reaches `value`, so nothing says what `T` is, and the caller's value is taken as it is.
 
-One graph input may feed several nodes. It then has the narrowest type of their inputs, and `T` becomes that type:
+One graph input may feed several nodes. It then has the type of the input that takes the least, and `T` becomes that type:
 
 ```python
 @registry.node("double", title="Double", description="Doubles a number.")
@@ -584,7 +584,7 @@ both = Graph.compile(make_graph(double, keep, edges=[], inputs={"number": ["doub
 print(both.inputs["number"].type, both.outputs["kept"].type)  # int int
 ```
 
-Every input gets the caller's value as it is. So two inputs where neither takes all the other's values, such as an `int` and a `str`, can't share a graph input. That is the problem [`graph_input_used_two_ways`](problems.md#graph_input_used_two_ways). The rules are in `python -m conductor.about a-node-for-any-type`.
+Each input reads the value by its own type, as it does on an edge. So an `int` and a `float` can share a graph input: it is an `int`, and the `float` gets `2.0` for `2`. An `int` and a `str` can't, since neither takes all the other's values. That is the problem [`graph_input_used_two_ways`](problems.md#graph_input_used_two_ways). The rules are in `python -m conductor.about a-node-for-any-type`.
 
 ### The name of a column
 
@@ -609,7 +609,7 @@ print(wrong.problems[0].msg)   # The graph record gives 'by' a value that isn't 
 
 A `Table[Contact]` arrived, so `R` is `Contact`, and `Column[R]` is `Literal["name", "email"]`. From then on it is that `Literal` and nothing more: an editor gets the columns as choices, and a graph input that gives the name takes only those. Your function gets a plain `str`. For several columns, write `list[Column[R]]`.
 
-Conductor can only check a name against columns it knows. A bare `Table` names none, and neither does one collected from rows. A table that a graph input gives has the columns that one of the inputs it feeds names, as a `Table[Contact]` input does, and none where no input names any. There `Column[R]` is plain text, and a wrong name fails when your function uses it. To have it checked, name the columns in the return type of the node that makes the table.
+Conductor can only check a name against columns it knows. A bare `Table` names none, and neither does one collected from rows. A table that a graph input gives has the [columns its record declares](OVERVIEW.md#the-type-of-a-graph-input), or else those that one of the inputs it feeds names, as a `Table[Contact]` input does. Where nothing names the columns, `Column[R]` is plain text, and a wrong name fails when your function uses it. To have it checked, name the columns in the return type of the node that makes the table, or on the graph input.
 
 `Column[R]` takes a title from `Param`, but no limits and no `choices`, since its values are its choices already.
 

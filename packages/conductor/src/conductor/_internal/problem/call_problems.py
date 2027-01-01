@@ -430,11 +430,12 @@ def invalid_input(
 def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, length: int) -> str:
     """A call gives a list to a graph input that doesn't take a list.
 
-    A graph only loops over a list when a node returns it as a ``Series``. So a list given to an input of one value is
-    refused.
+    A graph only loops over a ``Series``: one a node returns, or a graph input of that type. So a list given to an input
+    of one value is refused.
 
-    To fix it, give the list to a node that returns it as a ``Series``, or give one value. A ``Series`` graph input
-    takes a list, and refuses a single value.
+    To fix it, give one value, or make the graph input a ``Series``, which takes a list and refuses a single value: say
+    so in the graph record, as in ``{"text": {"type": "Series[str]"}}``. Or give the list to a node that returns it as a
+    ``Series``.
 
     Args:
         loc: ``"inputs"`` and the input's name.
@@ -446,8 +447,8 @@ def invalid_input_list_for_one_value(*loc: str | int, name: str, expected: str, 
         refused(lambda: Graph.compile(make_graph(upper), registry).run({"text": ["a", "b"]}))
     """
     return (
-        f"'{name}' takes one {expected}, but it was given a list of {length}. A graph only loops over a list that a node returns "
-        "as a Series. Give the list to such a node, or give one value."
+        f"'{name}' takes one {expected}, but it was given a list of {length}. A graph only loops over a "
+        "Series. Give one value, or say in the graph record that the graph input is a Series."
     )
 
 

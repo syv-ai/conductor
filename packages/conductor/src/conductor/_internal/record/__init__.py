@@ -20,7 +20,8 @@ each line and joins them again::
 The record declares the graph's inputs and outputs. Each node names the node it uses, and says what each of its
 inputs gets: a constant, a graph input the caller gives, or the output of another node through an edge.
 ``GraphRecord``, ``GraphInputRecord`` and ``GraphOutputRecord`` (``graph.py``) are the whole record, one graph input
-and one graph output. ``NodeRecord`` and ``InputEntry`` (``node.py``) are one node and one input, and an entry is a
+and one graph output. A graph input may declare its type, with a table's columns as ``ColumnRecord``s
+(``declared_type.py``). ``NodeRecord`` and ``InputEntry`` (``node.py``) are one node and one input, and an entry is a
 ``ConstantEntry``, a ``GraphInputEntry`` or a ``SourcesEntry``.
 
 A record only says what is written down. It doesn't know what the nodes are. ``validator.py`` checks that a record
@@ -29,11 +30,13 @@ that an entry names a graph input the record declares, is checked later, when ``
 full rules are in the reference: ``python -m conductor.about the-graph-record``.
 """
 
+from .declared_type import ColumnRecord
 from .graph import (
     LABELS,
     GraphInputRecord,
     GraphOutputRecord,
     GraphRecord,
+    declared_hint,
     graph_inputs_taken,
     sources_read,
 )
@@ -42,6 +45,7 @@ from .validator import RecordValidator, WrittenValuesValidator, read_json, refus
 
 __all__ = [
     "LABELS",
+    "ColumnRecord",
     "ConstantEntry",
     "GraphInputEntry",
     "GraphInputRecord",
@@ -52,6 +56,7 @@ __all__ = [
     "RecordValidator",
     "SourcesEntry",
     "WrittenValuesValidator",
+    "declared_hint",
     "graph_inputs_taken",
     "read_json",
     "refused_record",
