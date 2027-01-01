@@ -4,8 +4,10 @@ It has the type of one of the inputs it feeds: the one whose every value each of
 value by its own type, by the rules of an edge from an output of that type.
 """
 
+import sys
 from collections.abc import Sequence
 from datetime import date, datetime
+from enum import Enum
 from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
@@ -24,11 +26,13 @@ from conductor import (
     Series,
     Table,
     Upgrade,
+    host_type,
     make_graph,
     node,
     subgraph,
 )
-from pydantic import AwareDatetime, ConfigDict, with_config
+from pydantic import AwareDatetime, BaseModel, ConfigDict, with_config
+from pytest import MonkeyPatch
 
 from tests.test_core.nodes import registry_of
 
@@ -812,6 +816,10 @@ def sort[R](value: Table[R], by: Column[R]) -> Table[R]:
         ("Any", "Any", False),
         ("Decimal | None", "Decimal", False),
         ("Table", "Table", False),
+        ("list", "list", False),
+        ("dict", "dict", False),
+        ("UUID", "UUID", False),
+        ("HttpUrl", "HttpUrl", False),
     ],
 )
 def test_a_declared_type_is_the_graph_inputs_and_binds_a_type_variable(
@@ -865,15 +873,19 @@ def test_columns_are_those_of_the_table_wherever_it_stands(declared: str) -> Non
 @pytest.mark.parametrize(
     ("declared", "at", "error"),
     [
-        ({"type": "integer"}, ("type",), "not_a_type"),
         ({"type": ""}, ("type",), "not_a_type"),
         ({"type": "int | str"}, ("type",), "not_a_type"),
-        ({"type": "list"}, ("type",), "not_a_type"),
+        ({"type": "list[]"}, ("type",), "not_a_type"),
+        ({"type": "box[int"}, ("type",), "not_a_type"),
+        ({"type": "box[int]]"}, ("type",), "not_a_type"),
+        ({"type": "2"}, ("type",), "not_a_type"),
         ({"type": "int]"}, ("type",), "not_a_type"),
         ({"type": "list[" * 5000}, ("type",), "not_a_type"),
-        ({"type": "Series[Series[int]]"}, (), "nested_series"),
         ({"type": "int", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
         ({"columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"type": "Tables", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"type": "box[Table]", "columns": _REGION_AND_AMOUNT}, (), "columns_without_a_table"),
+        ({"type": "box[\ud800]"}, ("type",), "no_json_form"),
         ({"type": "Table", "columns": []}, ("columns",), "too_short"),
         (
             {"type": "Table", "columns": _REGION_AND_AMOUNT[:1] * 2},
@@ -881,18 +893,13 @@ def test_columns_are_those_of_the_table_wherever_it_stands(declared: str) -> Non
             "repeated_column",
         ),
         (
-            {"type": "Table", "columns": [{"name": "a", "type": "text"}]},
+            {"type": "Table", "columns": [{"name": "a", "type": "int | str"}]},
             ("columns", 0, "type"),
             "not_a_type",
         ),
-        (
-            {"type": "Table", "columns": [{"name": "a", "type": "Series[int]"}]},
-            (),
-            "table_cell_not_kept",
-        ),
     ],
 )
-def test_a_type_that_cannot_be_read_is_a_problem_of_the_record(
+def test_a_type_not_written_as_one_is_a_problem_of_the_record(
     declared: dict[str, Any], at: tuple[str | int, ...], error: str
 ) -> None:
     with pytest.raises(InvalidCallError) as refused:
@@ -903,13 +910,239 @@ def test_a_type_that_cannot_be_read_is_a_problem_of_the_record(
     assert [fault["type"] for fault in problem.ctx["errors"]] == [error]
 
 
-def test_a_text_that_is_no_type_is_answered_with_the_names_there_are() -> None:
-    with pytest.raises(InvalidCallError) as refused:
-        _declared({"type": "integer"}, same)
+@host_type("document", title="Document")
+class Document(BaseModel):
+    model_config = ConfigDict(frozen=True)
 
-    [fault] = refused.value.problems[0].ctx["errors"]
-    assert fault["ctx"]["text"] == "integer"
-    assert {"int", "Decimal", "Table"} <= set(fault["ctx"]["names"].split(", "))
+    text: str
+
+
+@host_type("status.v2-draft", title="Status")
+class Status(Enum):
+    OPEN = "open"
+    DONE = "done"
+
+
+@node("read", title="Read", description="For a test.")
+def read(value: Document) -> str:
+    return value.text
+
+
+def test_the_graph_says_whether_a_caller_gives_one_of_a_hosts_type_or_a_series() -> None:
+    one, several = (
+        _declared({"type": "document"}, read),
+        _declared({"type": "Series[document]"}, read),
+    )
+
+    assert (one.problems, several.problems) == ([], [])
+    assert (one.inputs["x"].type, one.inputs["x"].is_series) == ("document", False)
+    assert (several.inputs["x"].type, several.inputs["x"].is_series) == ("document", True)
+    assert one.run({"x": {"text": "a"}}).outputs == {"read": "a"}
+    run = several.run({"x": [{"text": "a"}, Document(text="b")]})
+    assert run.outputs == {"read": ["a", "b"]}
+    assert Run.from_json(run.to_json(), several).outputs == run.outputs
+
+
+@host_type("pair", title="Pair")
+class Pair[A, B](BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    a: A
+    b: B
+
+
+_Spaced = TypedDict("_Spaced", {"a name": int})
+_Joined = TypedDict("_Joined", {"aname": int})
+_Wide = TypedDict("_Wide", {f"f{n}": list[int] for n in range(25)})  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("of", "a", "wrong"),
+    [
+        (Pair[int, str], 1, "one"),
+        (Pair[int | None, str], None, "one"),
+        (Pair[list[Pair[int, str]], str], [{"a": 1, "b": "x"}], 1),
+        (Pair[_Spaced, str], {"a name": 1}, 1),
+        (Pair[_Wide, str], {f"f{n}": [n] for n in range(25)}, 1),
+    ],
+)
+def test_a_generic_models_id_is_declared_as_the_registry_lists_it(
+    of: type, a: object, wrong: object
+) -> None:
+    registry = NodeRegistry(types=[of])
+    registry.add(same)
+    [type_id] = registry.types
+    graph = _of_type(f"Series[{type_id}]", registry)
+
+    assert (graph.problems, graph.inputs["x"].type) == ([], type_id)
+    value = {"a": a, "b": "x"}
+    assert graph.run({"x": [value]}).outputs == {"same": [of(**value)]}
+    with pytest.raises(InvalidCallError):
+        graph.run({"x": [value | {"a": wrong}]})
+
+
+def test_two_ids_that_differ_by_a_space_are_two_types() -> None:
+    registry = NodeRegistry(types=[Pair[_Spaced, str], Pair[_Joined, str]])
+    registry.add(same)
+
+    for type_id in registry.types:
+        assert _of_type(type_id, registry).inputs["x"].type == type_id
+
+
+def _of_type(type_id: str, registry: NodeRegistry) -> Graph:
+    return Graph.compile(
+        {
+            "inputs": {"x": {"type": type_id}},
+            "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
+            "outputs": {"same": {"node": "same", "output": "result"}},
+        },
+        registry,
+    )
+
+
+def test_a_column_may_be_of_a_hosts_type() -> None:
+    columns = [{"name": "status", "type": "status.v2-draft"}, {"name": "of", "type": "document"}]
+    registry = NodeRegistry(types=[Status])
+    registry.add(read, same)
+    graph = Graph.compile(
+        {
+            "inputs": {"x": {"type": "Table", "columns": columns}},
+            "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
+            "outputs": {"same": {"node": "same", "output": "result"}},
+        },
+        registry,
+    )
+
+    assert graph.problems == []
+    assert graph.inputs["x"].type == "Table[status: status.v2-draft, of: document]"
+    run = graph.run({"x": [{"status": "open", "of": {"text": "a"}}]})
+    assert run.outputs["same"].rows() == [("open", {"text": "a"})]
+    with pytest.raises(InvalidCallError):
+        graph.run({"x": [{"status": "shut", "of": {"text": "a"}}]})
+
+
+@pytest.mark.parametrize(
+    ("declared", "unknown"),
+    [
+        ({"type": "itn"}, ["itn"]),
+        ({"type": "Series[document]"}, ["document"]),
+        ({"type": "dict[str,int]"}, ["dict[str,int]"]),
+        (
+            {
+                "type": "Table",
+                "columns": [{"name": name, "type": f"list[{name}]"} for name in ("a", "int", "b")],
+            },
+            ["a", "b"],
+        ),
+    ],
+)
+def test_an_id_that_names_no_type_is_a_problem_of_the_graph(
+    declared: dict[str, Any], unknown: list[str]
+) -> None:
+    graph = _declared(declared, same)
+
+    assert [(problem.type, problem.loc, problem.ctx) for problem in graph.problems] == [
+        ("unknown_type", (), {"graph_input": "x", "type": type_id}) for type_id in unknown
+    ]
+    assert graph.inputs == {}
+
+
+@pytest.mark.parametrize(
+    ("declared", "error"),
+    [
+        ({"type": "Series[Series[int]]"}, "nested_series"),
+        ({"type": "set"}, "type_not_supported_set"),
+        (
+            {"type": "Table", "columns": [{"name": "a", "type": "Series[int]"}]},
+            "table_cell_not_kept",
+        ),
+    ],
+)
+def test_a_type_no_node_could_declare_is_a_problem_of_the_graph(
+    declared: dict[str, Any], error: str
+) -> None:
+    [problem] = _declared(declared, same).problems
+
+    assert (problem.type, problem.loc) == ("graph_input_type_invalid", ())
+    assert (problem.ctx["graph_input"], problem.ctx["type"]) == ("x", declared["type"])
+    assert [fault["type"] for fault in problem.ctx["errors"]] == [error]
+
+
+def test_a_type_whose_package_is_not_installed_is_a_problem_of_the_graph(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "email_validator", None)
+
+    [problem] = _declared({"type": "list[NameEmail]"}, same).problems
+
+    assert problem.type == "graph_input_type_invalid"
+    assert problem.ctx["errors"][0]["type"] == "type_not_supported"
+    assert "email-validator" in problem.ctx["reason"]
+
+
+def test_a_graph_whose_type_is_unknown_runs_up_to_the_nodes_that_do_not_take_it() -> None:
+    graph = Graph.compile(
+        {
+            "inputs": {"x": {"type": "itn"}, "y": {}},
+            "nodes": {
+                "n": {"node": "whole", "inputs": {"value": {"graph_input": "x"}}},
+                "m": {"node": "whole", "inputs": {"value": {"graph_input": "x"}}},
+                "other": {"node": "whole", "inputs": {"value": {"graph_input": "y"}}},
+            },
+        },
+        registry_of(whole),
+    )
+
+    assert [problem.type for problem in graph.problems] == ["unknown_type"]
+    assert graph.run({"y": 1}, up_to=["other"]).results["other"] == {"result": 1}
+    for stopped in ("n", "m"):
+        with pytest.raises(InvalidCallError) as refused:
+            graph.run({"y": 1}, up_to=[stopped])
+        assert [problem.type for problem in refused.value.problems] == ["unknown_type"]
+
+
+def test_a_subgraph_finds_its_types_in_the_registry_the_graph_is_compiled_with() -> None:
+    inner = subgraph("inner", title="Inner", description="For a test.")(
+        {
+            "inputs": {"x": {"type": "Series[document]"}},
+            "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
+            "outputs": {"same": {"node": "same", "output": "result"}},
+        }
+    )
+    record = make_graph(inner)
+    without = registry_of(same, inner)
+    registry = NodeRegistry(types=[Document])
+    registry.add_subregistry(without)
+
+    assert [problem.type for problem in Graph.compile(record, without).problems] == [
+        "subgraph_has_problems"
+    ]
+    graph = Graph.compile(record, registry)
+    assert graph.problems == []
+    assert graph.run({"x": [{"text": "a"}]}).outputs == {"same": [Document(text="a")]}
+
+
+def test_one_id_is_another_class_in_another_registry() -> None:
+    @host_type("document", title="Document")
+    class Other(BaseModel):
+        model_config = ConfigDict(frozen=True)
+
+        page: int
+
+    record = {
+        "inputs": {"x": {"type": "Table", "columns": [{"name": "of", "type": "document"}]}},
+        "nodes": {"same": {"node": "same", "inputs": {"value": {"graph_input": "x"}}}},
+        "outputs": {"same": {"node": "same", "output": "result"}},
+    }
+    graphs = []
+    for document in (Document, Other):
+        registry = NodeRegistry(types=[document])
+        registry.add(same)
+        graphs.append(Graph.compile(record, registry))
+
+    assert graphs[0].fingerprint == graphs[1].fingerprint
+    assert graphs[0].run({"x": [{"of": {"text": "a"}}]}).status == "complete"
+    assert graphs[1].run({"x": [{"of": {"page": 1}}]}).status == "complete"
 
 
 def test_a_declared_type_is_in_the_fingerprint_however_it_is_spaced() -> None:
