@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
+## [5.1.0]
+
 - **Nodes are tools of a Pydantic AI agent, with the new package `syv-conductor-ai` (additive).** It is built on Pydantic AI. `Agent(model, toolsets=[NodeToolset(registry, ["price", "refund"])])` gives the model a tool for each node and subgraph you name. A wrong argument goes back to the model, a complete one gives it `{"outputs": {...}, "failed_calls": []}`, which the tool's `return_schema` describes, a failed run tells it why, and a node that raises `Ask` pauses the agent with the saved run in its `DeferredToolRequests`. `tool_result(run)` makes of the answered run what the agent goes on with. Under the `CodeMode` of pydantic-ai-harness, such a node stays a tool outside the model's code, so that its question is asked. It needs `pydantic-ai-slim>=2.85,<3`. `syv-conductor[ai]` installs it, and `syv-conductor[all]` now does too. The guide is `docs/agents.md`, and `docs/agent-chat.md` is a whole chat over HTTP.
 - **`graph.schemas.inputs_schema()` and `outputs_schema()` say what a choice means (additive).** Where a choice has a title or a description, a `description` has a line for it, `pg: Postgres - One server, SQL`. An input's or output's own choices are in its own `description`, those of a `Series`' items too, in the registry's words. Those of a model's field, a list's item or a table's column are in the `description` there. So a model given the schema reads what a person is shown. A port's own `json_schema` is as it was.
 - **A run that only waits takes next to no processor time (fix).** An awaited or streamed run woke 20 times a second while it waited for a call, so 300 of them on a server took about a third of a core, and 1,000 took two and a half. Each now sleeps until it has something to do. One thread, `conductor-flags`, reads the `cancel` and `hand_back` of every such run, and is there only while there are any. A `cancel` is heard as soon as before, within about 50 ms. One whose `is_set` is your own is now read on that thread, so keep it quick: a slow one delays the `cancel` of other runs.
@@ -1500,7 +1502,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.0.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.1.0...HEAD
+[5.1.0]: https://github.com/syv-ai/conductor/compare/v5.0.0...v5.1.0
 [5.0.0]: https://github.com/syv-ai/conductor/compare/v4.7.0...v5.0.0
 [4.7.0]: https://github.com/syv-ai/conductor/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/syv-ai/conductor/compare/v4.6.0...v4.6.1
