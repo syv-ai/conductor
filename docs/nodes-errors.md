@@ -82,7 +82,7 @@ What happens to the slow call depends on how you wrote the node:
 - A `def` node can't be stopped. It goes on in its thread, perhaps at the same time as the next try. So give your client a timeout of its own too.
 
 !!! note
-    Once the next try has started, what the old one [emits](nodes-context.md#saying-how-far-a-node-has-got) is dropped. So don't add up what a call costs from its events alone.
+    Once the next try has started, or the call has failed, what the old one returns or [emits](nodes-context.md#saying-how-far-a-node-has-got) is dropped. So don't add up what a call costs from its events alone.
 
 To set a policy for each deployment, read the setting where you declare the node: `Policy(retries=int(os.environ.get("FETCH_RETRIES", "2")))`. Changing `retries` or [`concurrency`](nodes-series.md#several-calls-at-once) doesn't make a later run call the node again for [results it can reuse](OVERVIEW.md#running-again).
 
@@ -146,7 +146,7 @@ It can happen, and not only because of retries:
 |---|---|
 | The call raises an `ExternalError`, and the node has `retries`. | The same call. Maybe the bank did pay, and only its answer got lost. |
 | The call takes longer than its `attempt_timeout`, and the node has `retries`. | The same call, perhaps while the first one still runs. |
-| The run failed or timed out, and you `resume` it. | A call that failed, or was waiting to be tried again. One that took longer than its `attempt_timeout` may still be running. |
+| The run failed or timed out, and you `resume` it. | A call that failed, or was waiting to be tried again. One that took longer than its `attempt_timeout` may still be running, or may have finished since. |
 | The run goes on from its last save, for example when another [worker](many-workers.md#a-kill) takes it over. The process died, or it lives and couldn't reach its store for too long. | The calls that were going on, and those that finished after the save. If the process still lives, the first ones may still be running. |
 | You start a run from an earlier one, with `run.again` or `previous=`. | A call whose arguments or code changed, one that failed, and one whose result the earlier run had [dropped](OVERVIEW.md#running-again). Also every call of a node that you `forget`, or that has `reuse_when_inputs_match=False`. |
 | You start a run with no `previous=`. | Every call. |

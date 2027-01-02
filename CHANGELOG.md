@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
+- **What a call returns after it has failed is always dropped (fix).** A call past its `attempt_timeout` with no retry to come fails, with a `node_failed`. If its function still returned while the run was ending, the run kept the outcome, so it could end `complete` after that event, by luck. Now the failure stands, also in a run that is cancelled or handed back. The next `resume()` of a failed or timed-out run, the next worker, or `again()` from a cancelled one makes the call again, so a node that pays or sends something needs an idempotency key, as before. An attempt given up whose retry hasn't begun still gives its call the outcome.
+
 ## [5.2.1]
 
 - **OpenAI takes a tool of a `NodeToolset` whose input has no type (fix, `syv-conductor-ai`).** Where every input of such a node was required, the tool could be sent in OpenAI's strict mode, which refuses an input of type `Any`, and the whole request failed. The tool is now sent without strict mode. The arguments are checked by conductor as before.
