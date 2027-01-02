@@ -122,13 +122,13 @@ assert check_registry(registry, examples={"greet": [{"name": "Ida"}]}) == []
 - `context=HostContext(...)` gives the examples the run's context, the same way `graph.run_sync` takes it.
 - `with emitted(registry) as events: read(doc)` (from `conductor.testing`) collects what a node called directly hands to `emit`, checked against the registry's `event_type`. A refusal the node caught is raised again as the block ends, so wrap the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`.
 - A known failure goes in a test of its own, over `registry.filter(...)`, marked `pytest.mark.xfail(strict=True)`. `python -m conductor.about example-run-failed` shows one.
-- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: [Keep a released version as it is](https://github.com/syv-ai/conductor/blob/main/docs/nodes-versions.md#keep-a-released-version-as-it-is).
+- To keep a released version's ports as they are, snapshot what each `(id, version)` declares and compare it in a test: [Keep a released version as it is](https://syv-ai.github.io/conductor/nodes-versions.md#keep-a-released-version-as-it-is).
 
 ## Common mistakes
 
 | Mistake | Fix |
 |---|---|
 | A retry loop inside the node | use `Policy(retries=...)`, and raise `ExternalError` or set `retry_on` |
-| `NodeError(..., type="x")` written out in a package of nodes for others | declare each problem once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every type ([List your problems](https://github.com/syv-ai/conductor/blob/main/docs/nodes-errors.md#list-your-problems)) |
+| `NodeError(..., type="x")` written out in a package of nodes for others | declare each problem once on the package's `ProblemCatalogue`, with keyword-only parameters, and raise from the kind: `raise NodeError.from_problem(kind(...))` (`ExternalError.from_problem` to be retried), so a host can list every type ([List your problems](https://syv-ai.github.io/conductor/nodes-errors.md#list-your-problems)) |
 | Catching `Exception` around an `Ask` | `Ask` is a `BaseException`, so `except Exception` lets it through. Don't catch `BaseException` |
 | `Ask(default=value)` on a node with several outputs | write `default={"output_name": value}`, by output name, as the answer is. An `Ask` that doesn't fit the outputs fails the node as `invalid_ask` |

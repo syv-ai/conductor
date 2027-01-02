@@ -5,7 +5,7 @@ tasks, workers and processes use one file at once. The file is in SQLite's WAL m
 writer, and a writer waits for its turn.
 
 A host that wants columns of its own beside a run's, or writes runs in transactions of its own, writes a store of its
-own: ``docs/runs-in-your-database.md`` shows one.
+own, as https://syv-ai.github.io/conductor/runs-in-your-database/ shows.
 """
 
 from __future__ import annotations

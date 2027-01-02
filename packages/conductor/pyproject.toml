@@ -42,6 +42,7 @@ all = [
 ]
 
 [project.urls]
+Documentation = "https://syv-ai.github.io/conductor/"
 Repository = "https://github.com/syv-ai/conductor"
 Changelog = "https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md"
 

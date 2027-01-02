@@ -323,4 +323,4 @@ if failed.cause is not None:
 
 Each module declares the problems of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` beside its title, `title`.
 
-The documentation, the examples and the changelog are in the repository: https://github.com/syv-ai/conductor
+The documentation is at https://syv-ai.github.io/conductor/, and the code and the changelog are in the repository: https://github.com/syv-ai/conductor
