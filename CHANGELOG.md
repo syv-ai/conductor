@@ -4,6 +4,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
+## [5.2.0]
+
+- **An app can see why a tool's run failed (additive, `syv-conductor-ai`).** The model is told of a failure by its message alone. The `ToolFailed` that a tool of a `NodeToolset` raises now has the `RunError` as its `__cause__`, with the run's own problem in `problems`. So a toolset of yours around it can end the agent's run when a node has a bug, or when a service is down, and let the model go on when a node said no. See "Stop the agent when a tool fails" in the guide.
 - **The docs are a site, https://syv-ai.github.io/conductor/, with new pages.** There is a page to get started with, a page on working with a coding agent, three whole examples (approving invoices over HTTP, a table from a pile of documents, and a support agent that asks before it refunds) and a glossary. Every page is rewritten in plain words, and the guide to writing nodes is now ten pages. Each page is also there as Markdown, listed in the site's `llms.txt`.
 
 ## [5.1.0]
@@ -1504,7 +1507,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.1.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.2.0...HEAD
+[5.2.0]: https://github.com/syv-ai/conductor/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/syv-ai/conductor/compare/v5.0.0...v5.1.0
 [5.0.0]: https://github.com/syv-ai/conductor/compare/v4.7.0...v5.0.0
 [4.7.0]: https://github.com/syv-ai/conductor/compare/v4.6.1...v4.7.0

@@ -187,6 +187,57 @@ A node that fails is different. Conductor makes the retries in the node's `Polic
 !!! tip
     The model can also be told beforehand what a tool returns. Write `toolset.include_return_schemas()`.
 
+### Stop the agent when a tool fails
+
+When a node fails, the model is told, and goes on. Often that's what you want: there was no such order, so it asks for another number.
+
+But what if the node has a bug, or the service it calls is down? Then the model may answer without what it asked for. If you'd rather stop, put a toolset of your own around this one:
+
+```python
+from typing import Any
+
+from conductor import RunError
+from pydantic_ai import RunContext, ToolFailed, ToolsetTool, WrapperToolset
+
+
+class StopsOnFaults(WrapperToolset[Services]):
+    async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: RunContext[Services], tool: ToolsetTool[Services]) -> Any:
+        try:
+            return await super().call_tool(name, tool_args, ctx, tool)
+        except ToolFailed as failed:
+            match failed.__cause__:
+                case RunError(problems=[problem]) as error if problem.type != "node_error":
+                    raise error
+            raise
+```
+
+The `ToolFailed` is what the model would be told. Its `__cause__` is a `RunError`, and it has the [problem](glossary.md#problem) that ended the run. If the node has a bug, its traceback is in the log.
+
+Here a `NodeError` still goes to the model, since that's a node that says no in its own words. Did you give it a `type` of its own? Then that's the problem's type, so list those the model may be told. Anything else ends the agent's run:
+
+```python
+unsure = NodeRegistry(context_type=Services)
+
+
+@unsure.node("stock")
+def stock(item: str) -> int:
+    """Counts what is left of an item."""
+    return {"lamp": 3}[item]
+
+
+keeper = Agent(model, deps_type=Services, toolsets=[StopsOnFaults(NodeToolset(unsure, ["stock"]))])
+try:
+    keeper.run_sync("How many chairs are left?", deps=Services("ida"))
+except RunError as error:
+    print(error.problems[0].type)  # execution_failed
+```
+
+!!! note
+    If the model made several calls at once, a `def` node that had begun still finishes.
+
+!!! warning "With `CodeMode`"
+    Inside [code that the model writes](#let-the-model-write-code), your error is only an exception in that code, and the model goes on. So keep these tools out of it: `StopsOnFaults(...).with_metadata(native_in_code_mode=True)`.
+
 ## Which tools, and when
 
 ### Pick them by the node
@@ -207,7 +258,7 @@ A `NodeToolset` is a Pydantic AI toolset, so everything you can do with those wo
 `filtered` is asked before each request to the model. Here Ida can use every tool, and others only those that read:
 
 ```python
-from pydantic_ai import RunContext, ToolDefinition
+from pydantic_ai import ToolDefinition
 
 
 def allowed(ctx: RunContext[Services], tool: ToolDefinition) -> bool:
@@ -351,8 +402,6 @@ What if...
 One response from the model can have both calls to approve and calls that ask. You answer them together, each by its call's id:
 
 ```python
-from typing import Any
-
 both = Agent(TestModel(), deps_type=Services, toolsets=[NodeToolset(asking, ["approve"]), writers.approval_required()], output_type=[str, DeferredToolRequests])
 stopped = both.run_sync("Refund A1.", deps=Services("ida"))
 requests = stopped.output
