@@ -6,7 +6,6 @@ They check what each node returns, and how it fails when it can't do its job.
 from typing import Any
 
 import conductor_nodes
-import polars as pl
 import pytest
 from conductor import (
     SKIPPED,
@@ -18,7 +17,6 @@ from conductor import (
     PortDescription,
     Run,
     Source,
-    Table,
     make_graph,
     subgraph,
 )
@@ -66,6 +64,8 @@ def _run(node_id: str, **values: Any) -> dict[str, Any]:
         ("json-get", {"value": {" a": 1, "a": 2}, "path": " a"}, 1),
         ("json-get", {"value": {"user": {" name": "Ada"}}, "path": "user. name"}, "Ada"),
         ("json-get", {"value": {"items": [1, 2, 3]}, "path": "items. 1"}, None),
+        ("json-get", {"value": {"paid": False}, "path": "paid"}, False),
+        ("json-get", {"value": "Ada", "path": ""}, "Ada"),
         ("regex-match", {"text": "Hello", "pattern": "hello", "ignore_case": True}, True),
         ("regex-replace", {"text": "a1b2c3", "pattern": r"\d", "replacement": "-"}, "a-b-c-"),
         ("regex-extract", {"text": "b ab", "pattern": r"(a)?b"}, ["", "a"]),
@@ -585,7 +585,7 @@ def test_compare_reads_the_other_value_by_the_type_wired_to_its_value() -> None:
             text.length,
             logic.compare,
             edges=[("text-length.result", "logic-compare.value")],
-            constants={"logic-compare.relation": "equals"},
+            constants={"logic-compare.relation": "equals", "logic-compare.other": 3},
         ),
         conductor_nodes.registry,
     )
@@ -601,36 +601,56 @@ def test_compare_reads_the_other_value_by_the_type_wired_to_its_value() -> None:
     ]
 
 
-def test_is_empty_is_true_for_nothing_found_and_for_a_table_of_no_rows() -> None:
-    registry = NodeRegistry()
-    registry.add_subregistry(conductor_nodes.registry)
+@pytest.mark.parametrize(
+    ("path", "value_type"), [("user", "dict"), ("items", "list"), ("", "dict")]
+)
+def test_get_fails_on_a_list_or_an_object_since_it_gives_one_value(
+    path: str, value_type: str
+) -> None:
+    graph = Graph.compile(
+        make_graph(json_ops.get_path, constants={"json-get.path": path}), conductor_nodes.registry
+    )
 
-    @registry.node("no-rows", title="No rows", description="Gives a table of no rows.")
-    def no_rows() -> Table:
-        return pl.DataFrame({"name": []}, schema={"name": pl.String})
+    run = graph.run_sync({"value": {"user": {"name": "Ida"}, "items": []}})
 
-    found = Graph.compile(
+    assert run.status == "failed" and run.cause is not None
+    assert run.cause.type == "not_one_value"
+    assert (run.cause.ctx["path"], run.cause.ctx["value_type"]) == (path, value_type)
+
+
+def test_what_get_finds_goes_into_a_comparison_and_a_template() -> None:
+    graph = Graph.compile(
         make_graph(
             json_ops.get_path,
             logic.compare,
-            edges=[("json-get.result", "logic-compare.value")],
-            constants={"json-get.path": "user.name", "logic-compare.relation": "is_empty"},
+            text.template,
+            edges=[
+                ("json-get.result", "logic-compare.value"),
+                ("json-get.result", "text-template.amount"),
+            ],
+            constants={
+                "json-get.path": "amount",
+                "logic-compare.relation": "greater",
+                "logic-compare.other": 100,
+                "text-template.template": "{{amount}} kr.",
+            },
+            outputs={"large": "logic-compare.result", "text": "text-template.result"},
         ),
-        registry,
-    )
-    table = Graph.compile(
-        make_graph(
-            no_rows,
-            logic.compare,
-            edges=[("no-rows.result", "logic-compare.value")],
-            constants={"logic-compare.relation": "is_empty"},
-        ),
-        registry,
+        conductor_nodes.registry,
     )
 
-    assert found.run_sync({"value": {"user": {}}}).outputs == {"result": True}
-    assert found.run_sync({"value": {"user": {"name": "Ida"}}}).outputs == {"result": False}
-    assert table.run_sync().outputs == {"result": True}
+    assert graph.problems == []
+    assert graph.run_sync({"value": {"amount": 250}}).outputs == {"large": True, "text": "250 kr."}
+
+
+def test_is_empty_is_true_for_nothing_found_by_get() -> None:
+    graph = Graph.compile(
+        make_graph(json_ops.get_path, logic.is_empty, constants={"json-get.path": "user.name"}),
+        conductor_nodes.registry,
+    )
+
+    assert graph.run_sync({"value": {"user": {}}}).outputs == {"result": True}
+    assert graph.run_sync({"value": {"user": {"name": "Ida"}}}).outputs == {"result": False}
 
 
 def test_a_switch_sends_each_item_down_its_cases_branch_and_the_node_after_them_takes_the_one_taken() -> (

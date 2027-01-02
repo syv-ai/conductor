@@ -74,6 +74,24 @@ def number_unwritable() -> str:
     )
 
 
+@PROBLEMS.problem
+def not_one_value(*, path: str, value_type: str) -> str:
+    """``json-get`` found a list or an object at its path, and it gives one text, number or yes or no.
+
+    It is found when the node runs.
+
+    To fix it, write a path to a value inside the list or the object, such as ``items.0.id``.
+
+    Args:
+        path: The path the node was given.
+        value_type: The class name of what is there, ``list`` or ``dict``.
+    """
+    return (
+        f"The path '{path}' leads to a {value_type}, not to one text, number or yes or no. Write a path to a value "
+        "inside it."
+    )
+
+
 @registry.node(
     "json-parse",
     title="Read JSON",
@@ -186,7 +204,7 @@ def stringify(
 @registry.node(
     "json-get",
     title="Get from JSON",
-    description="Picks one value out of JSON by its path, such as user.name. It gives null when nothing is there.",
+    description="Picks one text, number or yes or no out of JSON by its path, such as user.name. It gives null when nothing is there.",
     policy=Policy(costs_nothing=True),
 )
 def get_path(
@@ -199,17 +217,21 @@ def get_path(
     path: Annotated[
         str,
         Param(
-            description="The names that lead to the value, with a dot between them, such as user.name. A number picks an item of a list: 0 is the first and -1 the last. Left blank, it gives the whole value."
+            description="The names that lead to the value, with a dot between them, such as user.name. A number picks an item of a list: 0 is the first and -1 the last. Left blank, it is the JSON itself."
         ),
     ],
-) -> Annotated[JsonValue, Param(title="Extracted")]:
-    """Picks one value out of a JSON value by a dotted path, such as ``user.name`` or ``items.0.id``.
+) -> Annotated[str | int | float | bool | None, Param(title="Extracted")]:
+    """Picks one text, number or yes or no out of a JSON value by a dotted path, such as ``user.name`` or
+    ``items.0.id``.
 
-    A number picks an item from a list, and ``-1`` is the last one. An empty path gives the whole value. If
+    A number picks an item from a list, and ``-1`` is the last one. An empty path is the JSON value itself. If
     nothing is at the path, the node returns ``None``, which is JSON's null.
 
     Each part between the dots is a key exactly as written, spaces included, so ``" a"`` finds the key ``" a"``.
     A key with a dot in it can't be reached, since the dot always splits the path.
+
+    Raises:
+        NodeError: ``not_one_value`` if a list or an object is at the path.
     """
     current = value
     for segment in path.split(".") if path else ():
@@ -223,4 +245,6 @@ def get_path(
             current = current[int(segment)]
         else:
             return None
+    if isinstance(current, dict | list):
+        raise NodeError.from_problem(not_one_value(path=path, value_type=type(current).__name__))
     return current

@@ -175,6 +175,24 @@ def test_two_braces_are_written_by_a_value_that_is_two_braces() -> None:
     assert _filled("Write {{open}}name}} {{x}}", open="{{", x=1) == "Write {{name}} 1"
 
 
+def test_a_graph_input_can_feed_a_name_and_a_node_that_takes_a_text() -> None:
+    graph = Graph.compile(
+        make_graph(
+            text.uppercase,
+            text.template,
+            edges=[],
+            constants={"text-template.template": "Dear {{name}}"},
+            inputs={"name": ["text-uppercase.text", "text-template.name"]},
+            outputs={"upper": "text-uppercase.result", "letter": "text-template.result"},
+        ),
+        conductor_nodes.registry,
+    )
+
+    assert graph.problems == []
+    assert graph.inputs["name"].type == "str"
+    assert graph.run_sync({"name": "Ida"}).outputs == {"upper": "IDA", "letter": "Dear Ida"}
+
+
 def test_a_name_with_no_value_is_missing_when_the_graph_is_called() -> None:
     with pytest.raises(InvalidCallError) as refused:
         _compiled("{{a}} {{b}}").run_sync({"a": "x"})
@@ -278,6 +296,7 @@ def test_a_subgraph_that_sets_the_template_is_an_agents_tool_and_the_model_gives
     assert "{{name}}" in schema["properties"]["name"]["description"]
     assert schema["properties"]["name"]["anyOf"] == [
         {"type": "string"},
+        {"type": "integer"},
         {"type": "number"},
         {"type": "boolean"},
     ]
