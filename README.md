@@ -135,7 +135,7 @@ print(run.outputs)  # {'result': '2 of 2 approved'}
 
 Only what was left to do ran. Ida's invoice wasn't approved a second time.
 
-[Getting started](https://github.com/syv-ai/conductor/blob/main/docs/getting-started.md) builds both of these one step at a time. It goes on with the graph as JSON, what you see when something is wrong, running again with a change, and a web app.
+[Getting started](https://syv-ai.github.io/conductor/getting-started/) builds both of these one step at a time. It goes on with the graph as JSON, what you see when something is wrong, running again with a change, and a web app.
 
 ## Work with a coding agent
 
@@ -145,30 +145,30 @@ The package brings skills that teach your coding agent to write nodes and graphs
 uvx library-skills --all --yes
 ```
 
-This links the skills of every package you have installed, without asking. Leave out `--all --yes` to choose. Add `--claude` for Claude Code. See [Work with an agent](https://github.com/syv-ai/conductor/blob/main/docs/work-with-an-agent.md) for a prompt to start from.
+This links the skills of every package you have installed, without asking. Leave out `--all --yes` to choose. Add `--claude` for Claude Code. See [Work with an agent](https://syv-ai.github.io/conductor/work-with-an-agent/) for a prompt to start from.
 
 ## Learn more
 
-- [Getting started](https://github.com/syv-ai/conductor/blob/main/docs/getting-started.md): start here.
-- Three whole examples: [approve invoices over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/example-invoices.md), [a table from a pile of documents](https://github.com/syv-ai/conductor/blob/main/docs/example-documents.md), and [a support agent that asks before it refunds](https://github.com/syv-ai/conductor/blob/main/docs/example-support-agent.md).
-- [Writing nodes for others](https://github.com/syv-ai/conductor/blob/main/docs/writing-nodes.md): types, controls, branches, questions, errors and tests.
-- [How it works](https://github.com/syv-ai/conductor/blob/main/docs/OVERVIEW.md): how loops, branches and pauses run, on one page.
-- [A graph inside a graph](https://github.com/syv-ai/conductor/blob/main/docs/subgraphs.md): use a whole graph as one node of another.
-- [Illustrated pages](https://github.com/syv-ai/conductor/blob/main/docs/explainers.md): each part of conductor, with diagrams and examples you can step through.
-- [Glossary](https://github.com/syv-ai/conductor/blob/main/docs/glossary.md): the words in the docs, in short.
+- [Getting started](https://syv-ai.github.io/conductor/getting-started/): start here.
+- Three whole examples: [approve invoices over HTTP](https://syv-ai.github.io/conductor/example-invoices/), [a table from a pile of documents](https://syv-ai.github.io/conductor/example-documents/), and [a support agent that asks before it refunds](https://syv-ai.github.io/conductor/example-support-agent/).
+- [Writing nodes for others](https://syv-ai.github.io/conductor/writing-nodes/): types, controls, branches, questions, errors and tests.
+- [How it works](https://syv-ai.github.io/conductor/OVERVIEW/): how loops, branches and pauses run, on one page.
+- [A graph inside a graph](https://syv-ai.github.io/conductor/subgraphs/): use a whole graph as one node of another.
+- [Illustrated pages](https://syv-ai.github.io/conductor/explainers/): each part of conductor, with diagrams and examples you can step through.
+- [Glossary](https://syv-ai.github.io/conductor/glossary/): the words in the docs, in short.
 
 `python -m conductor.about` prints the full reference for the version you have. `python -m conductor.about problems` lists every kind of problem, with an example and the fix.
 
 Three more packages are released together with this one:
 
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
-- `syv-conductor-providers`: [runs over HTTP](https://github.com/syv-ai/conductor/blob/main/docs/serving-runs.md) with FastAPI, kept in a database and run by [many workers](https://github.com/syv-ai/conductor/blob/main/docs/many-workers.md). The database can be [your own](https://github.com/syv-ai/conductor/blob/main/docs/runs-in-your-database.md).
-- `syv-conductor-ai`: [your nodes as the tools](https://github.com/syv-ai/conductor/blob/main/docs/agents.md) of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent.
+- `syv-conductor-providers`: [runs over HTTP](https://syv-ai.github.io/conductor/serving-runs/) with FastAPI, kept in a database and run by [many workers](https://syv-ai.github.io/conductor/many-workers/). The database can be [your own](https://syv-ai.github.io/conductor/runs-in-your-database/).
+- `syv-conductor-ai`: [your nodes as the tools](https://syv-ai.github.io/conductor/agents/) of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent.
 
 ## Versions
 
 The public API is what `conductor`, `conductor.widgets`, `conductor.events`, `conductor.testing` and `conductor.about` list in `__all__`. It follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and [`CHANGELOG.md`](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) says what changed in each release.
 
-Coming from an older major version? There is a guide for each step: [to 5.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-5.0.md), [to 4.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-4.0.md) and [to 3.0](https://github.com/syv-ai/conductor/blob/main/docs/upgrading-to-3.0.md).
+Coming from an older major version? There is a guide for each step: [to 5.0](https://syv-ai.github.io/conductor/upgrading-to-5.0/), [to 4.0](https://syv-ai.github.io/conductor/upgrading-to-4.0/) and [to 3.0](https://syv-ai.github.io/conductor/upgrading-to-3.0/).
 
 Licensed under Apache-2.0.
