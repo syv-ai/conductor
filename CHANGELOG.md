@@ -5,6 +5,9 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 ## [Unreleased]
 
 - **What a call returns after it has failed is always dropped (fix).** A call past its `attempt_timeout` with no retry to come fails, with a `node_failed`. If its function still returned while the run was ending, the run kept the outcome, so it could end `complete` after that event, by luck. Now the failure stands, also in a run that is cancelled or handed back. The next `resume()`, or the next worker, makes the call again, so a node that pays or sends something needs an idempotency key, as before. An attempt given up whose retry hasn't begun still gives its call the outcome.
+
+## [5.2.1]
+
 - **OpenAI takes a tool of a `NodeToolset` whose input has no type (fix, `syv-conductor-ai`).** Where every input of such a node was required, the tool could be sent in OpenAI's strict mode, which refuses an input of type `Any`, and the whole request failed. The tool is now sent without strict mode. The arguments are checked by conductor as before.
 - **A guide to language models in a graph, and two new sections in the guide to agents.** "A model in your graph" shows a node that asks a model, why to retry on the agent and not in the node's `Policy`, how to count the cost, a node whose model, answer and tools the user picks, and a model that asks a person. "Nodes as an agent's tools" now shows a tool whose run a job makes, after a person has looked its inputs over, and tools that come with a skill.
 - **The guide to 5.0 says which title `words(problem, name=...)` takes.** It is that of the input the sentence names, which isn't always the one in the problem's `loc`. The guide also says to show the place beside an `unknown_output` or an `unknown_source_node`, whose sentence doesn't have it.
@@ -1512,7 +1515,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.2.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.2.1...HEAD
+[5.2.1]: https://github.com/syv-ai/conductor/compare/v5.2.0...v5.2.1
 [5.2.0]: https://github.com/syv-ai/conductor/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/syv-ai/conductor/compare/v5.0.0...v5.1.0
 [5.0.0]: https://github.com/syv-ai/conductor/compare/v4.7.0...v5.0.0
