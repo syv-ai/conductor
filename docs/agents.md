@@ -636,7 +636,7 @@ It's asked each time: when the model reads the inputs, when they are checked, an
 !!! warning "If a graph can change"
     A person may say yes to one version of a graph, and then `find` returns a newer one. To stop that, put the version in the id, such as `12@9` for the graph 12 in its version 9. And return `None` once it has moved on.
 
-    Does the model copy such ids wrong? Then keep the version out of the id, and give it with the yes: `build_results(..., metadata={call.tool_call_id: {"version": 9}})`. In `find` it's in `ctx.tool_call_metadata`, which is `None` in a call nobody has said yes to.
+    Does the model copy such ids wrong? Then keep the version out of the id. Store the version you showed the person, and give that one with the yes, not the newest: `build_results(..., metadata={call.tool_call_id: {"version": 9}})`. In `find` it's in `ctx.tool_call_metadata`, which is `None` in a call nobody has said yes to.
 
 !!! note
     Return only a graph that can run. One with problems ends the agent's run with a `UserError`, since the model can't mend it. If your users' graphs may have some, return `None` for those: `graph if graph.is_runnable else None`.
@@ -733,7 +733,7 @@ The job gets the call's metadata, and not `call.args_as_dict()`. Those are the i
     Write `RunsInAJob(GraphToolset(find)).approval_required(asks_first)`, and not `RunsInAJob(GraphToolset(find).approval_required(asks_first))`. In the second, `RunsInAJob` stops the call before anybody is asked, and the job runs without a yes.
 
 !!! note
-    The job finds the graph itself, and nobody asks `find` there. So let the job check the access again, if that can change in the meantime.
+    The job finds the graph itself, and nobody asks `find` there. So let the job check the access again, if that can change in the meantime. And if you keep the version out of the id, give the job the version in `ctx.tool_call_metadata` too.
 
 ### A person fills in what is missing
 

@@ -30,9 +30,9 @@ class GraphToolset[D](FunctionToolset[D]):
     run it. The model is told the same of both. It is asked anew when the model reads the inputs, when they are checked
     and when the graph runs, so access is checked each time, also after a person has said yes.
 
-    If a graph can change before a person says yes, put the version in the id, such as ``"12@9"``, or give it in the
-    ``metadata`` of the results, which ``find`` reads as ``ctx.tool_call_metadata``. Return ``None`` once the graph has
-    moved on. Then what runs is what the person said yes to.
+    If a graph can change before a person says yes, put the version in the id, such as ``"12@9"``, or give the
+    version the person was shown in the ``metadata`` of the results, which ``find`` reads as ``ctx.tool_call_metadata``.
+    Return ``None`` once the graph has moved on. Then what runs is what the person said yes to.
 
     The model learns the ids from you, in the agent's instructions or from a tool of yours that lists them.
 
