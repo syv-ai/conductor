@@ -2106,9 +2106,9 @@ How the worker gives a run the answers and declines sent to it, through the rout
 
 ## Nodes as an Agent's Tools
 
-The core knows nothing of agents. `syv-conductor-ai` is built on Pydantic AI, and makes nodes of a registry the tools of its agents. [`agents.md`](https://syv-ai.github.io/conductor/agents.md) is its guide, and [`agent-chat.md`](https://syv-ai.github.io/conductor/agent-chat.md) a whole chat over HTTP. It has two names, `conductor_ai.NodeToolset` and `conductor_ai.tool_result`.
+The core knows nothing of agents. `syv-conductor-ai` is built on Pydantic AI, and makes nodes of a registry the tools of its agents. [`agents.md`](https://syv-ai.github.io/conductor/agents.md) is its guide, and [`agent-chat.md`](https://syv-ai.github.io/conductor/agent-chat.md) a whole chat over HTTP. It has three names, `conductor_ai.NodeToolset`, `conductor_ai.GraphToolset` and `conductor_ai.tool_result`.
 
-**The tools.** `conductor_ai.NodeToolset(registry, nodes, *, id=None)` is a `pydantic_ai.FunctionToolset`, with one tool for each function or subgraph whose id is in `nodes`, as the registry has it when the toolset is made. A registry gives its ids, so `conductor_ai.NodeToolset(registry, registry)` offers every node. The model can call each, by itself and with any arguments it takes. The other nodes a subgraph is made of are no tools.
+**The tools of a registry's nodes.** `conductor_ai.NodeToolset(registry, nodes, *, id=None)` is a `pydantic_ai.FunctionToolset`, with one tool for each function or subgraph whose id is in `nodes`, as the registry has it when the toolset is made. A registry gives its ids, so `conductor_ai.NodeToolset(registry, registry)` offers every node. The model can call each, by itself and with any arguments it takes. The other nodes a subgraph is made of are no tools.
 
 - A tool is a graph of that one node, with a graph input for each of its inputs that isn't `constant_only`, and runs as any graph does.
 - Its name is the node's id with `_` for each character that isn't an ASCII letter, a digit, `_` or `-`, with a `_` in front where it would start with a digit or `-`, cut at 64 characters. Each input is named by the same rule. Two of the nodes named, or two inputs of one, that come to one name are a `pydantic_ai.UserError` where the toolset is made. The names inside a value are left as they are.
@@ -2116,10 +2116,18 @@ The core knows nothing of agents. `syv-conductor-ai` is built on Pydantic AI, an
 - Its `metadata` is the node's `id`, `version`, `category`, `tags`, `extra` and `asks`, and `native_in_code_mode`, which is `asks` again. By it the code mode of pydantic-ai-harness leaves a node that may ask out of the code a model writes, so its question stops the agent.
 - A named node whose graph has problems is a `pydantic_ai.UserError` there too, such as one with a `constant_only` input and no default. An id the registry doesn't have is a `KeyError`.
 
-**A call.** The agent's `deps` is the run's `context`, when the registry names a `context_type`. One of another class ends the agent's run as a `pydantic_ai.UserError`.
+**Two tools for any graph.** `conductor_ai.GraphToolset(find, *, id=None)` is a `pydantic_ai.FunctionToolset` with two tools, for a host with many graphs. `async def find(ctx, id)` is the host's, and returns the compiled `Graph`, or `None` when there is none by that id or this caller may not run it.
+
+- `get_graph_inputs(id)` gives the model `graph.schemas.inputs_schema()`. `run_graph(id, inputs)` runs the graph on `inputs`, an object by the graph inputs' own names.
+- `find` is asked when the inputs are read, when they are checked and when the graph runs, also after an approval. For `None` the model is told that there is no such graph, and that counts as one of the agent's retries. An id names what runs, so a host puts the version in it, and returns `None` once the graph has moved on.
+- A graph with problems that `find` returns ends the agent's run as a `pydantic_ai.UserError`.
+- It has no parameter for an approval, for a run made elsewhere or for the tools' names. Those are Pydantic AI's `approval_required`, a `pydantic_ai.WrapperToolset` that raises `pydantic_ai.CallDeferred`, and `renamed`. `approval_required` goes outermost: inside a wrapper that defers the call, nobody is asked.
+- The `metadata` of `run_graph` has `native_in_code_mode` true, since any graph may ask.
+
+**A call,** of a node's tool or of `run_graph`. The agent's `deps` is the run's `context`, when the registry names a `context_type`. One of another class ends the agent's run as a `pydantic_ai.UserError`.
 
 - The arguments are checked as `Run` checks a caller's, before an approval is asked for. A refusal goes back to the model, with each problem's type, `loc` and message and no value, and counts as one of the agent's retries. Arguments that are JSON but no object end the agent's run with a `TypeError`, which Pydantic AI raises before the tool is asked.
-- A run that waits for a person is a `pydantic_ai.CallDeferred`, with `kind="question"`. Its metadata has `graph`, the tool's graph record as JSON, and `run`, the saved run: `Run.from_json(held["run"], Graph.compile(held["graph"], registry))` reads it.
+- A run that waits for a person is a `pydantic_ai.CallDeferred`, with `kind="question"`. Its metadata has `graph`, the record of the graph as JSON, and `run`, the saved run: `Run.from_json(held["run"], Graph.compile(held["graph"], registry))` reads it.
 - Any other run gives the model what `tool_result(run)` returns. Where that is a `pydantic_ai.ToolFailed`, the tool raises it, and its `__cause__` is a `RunError` with the run's `cause` as its one problem. So a `pydantic_ai.WrapperToolset` around the toolset can tell a bug from a node that said no, and raise an error of the host's, which ends the agent's run. In the code mode of pydantic-ai-harness it is an exception in the model's code instead, unless `native_in_code_mode` is true in the tool's metadata.
 - An emitted value that is a `pydantic_ai.CustomEvent` goes into the agent's event stream. Any other is dropped.
 

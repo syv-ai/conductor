@@ -86,7 +86,7 @@ Say you have a [subgraph](subgraphs.md) where a person approves, and then a node
 
 The subgraph still finds its own nodes in the registry. They don't become tools.
 
-So to make a whole graph a tool, add it as a subgraph with `registry.subgraph("refund-order", record)`, and name that.
+So to make a whole graph a tool, add it as a subgraph with `registry.subgraph("refund-order", record)`, and name that. Do you have many graphs? Then give the agent [two tools that run any of them](#let-the-agent-run-your-graphs).
 
 Do you want to offer every node? Write `NodeToolset(registry, registry)`. Then each of them has to be one that [can be a tool](#a-node-that-cant-be-a-tool). Some in `conductor_nodes` can't, such as `control-switch`.
 
@@ -559,6 +559,224 @@ What if...
 !!! note
     The model knows an input by [a name that may have changed a little](#the-names), such as `full_name` for `full name`. A node whose inputs have such names needs them changed back in `call_tool`.
 
+## Let the agent run your graphs
+
+Maybe your app has many graphs, and your users make new ones every day. A tool for each would be a long list for the model to read.
+
+With a `GraphToolset` the agent gets two tools, however many graphs you have. One reads the inputs of a graph, and the other runs it. You write the function that finds a graph:
+
+```python
+from conductor_ai import GraphToolset
+
+graphs = {
+    "7@1": Graph.compile(make_graph(price), registry),
+    "12@9": Graph.compile(make_graph(yearly_report), reports),
+}  # yours: in your database
+may_run = {"ida": {"7@1", "12@9"}, "bo": {"7@1"}}
+
+
+async def find(ctx: RunContext[Services], id: str) -> Graph[Services] | None:
+    return graphs[id] if id in may_run[ctx.deps.user] else None
+
+
+print(list(GraphToolset(find).tools))  # ['get_graph_inputs', 'run_graph']
+```
+
+Let's see what a model gets from them. Here's one that reads the inputs, and then runs the graph:
+
+```python
+def plays(*turns: list[ToolCallPart]) -> FunctionModel:
+    """In place of a real model: makes these calls, a list at a time, and then it's done."""
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        turn = sum(isinstance(message, ModelResponse) for message in messages)
+        return ModelResponse(turns[turn]) if turn < len(turns) else ModelResponse([TextPart("Done.")])
+
+    return FunctionModel(reply)
+
+
+def heard(messages: list[ModelMessage]) -> list[Any]:
+    """Returns what the model was told of its calls."""
+    return [part.content for message in messages for part in message.parts if part.part_kind == "tool-return"]
+
+
+reads = ToolCallPart("get_graph_inputs", {"id": "12@9"})
+runs = ToolCallPart("run_graph", {"id": "12@9", "inputs": {"year": 2025}})
+instructions = """
+You can run these graphs: 7@1 finds what an order cost, and 12@9 writes the report on a year.
+Read the inputs of a graph with get_graph_inputs before you run it.
+"""
+
+assistant = Agent(plays([reads], [runs]), deps_type=Services, instructions=instructions, toolsets=[GraphToolset(find)])
+schema, result = heard(assistant.run_sync("Write the report on 2025.", deps=Services("ida")).all_messages())
+print(schema["properties"]["year"])  # {'minimum': 2000, 'type': 'integer'}
+print(result)  # {'outputs': {'result': 'The report on 2025 in English, for ida'}, 'failed_calls': []}
+```
+
+The first tool gives the JSON schema of the inputs, with their titles, their descriptions and what each choice means. The second checks the inputs, runs the graph, and tells the model [what came of it](#what-the-model-is-told), as with a node. The agent's `deps` is the context here too.
+
+!!! tip
+    The model knows only the ids you give it. Write them in the instructions, or make a tool that searches your graphs.
+
+    And do write that it should read the inputs first. Some models guess them otherwise.
+
+### Who may run what
+
+`find` decides that. Return `None` for a graph that isn't there, and for one this user may not run. The model is told the same of both:
+
+```python
+print(heard(assistant.run_sync("Write the report on 2025.", deps=Services("bo")).all_messages())[0])  # There is no graph '12@9'.
+```
+
+It's asked each time: when the model reads the inputs, when they are checked, and when the graph runs. So if Ida loses her access while a call waits for a yes, the graph doesn't run.
+
+!!! warning "Put the version in the id"
+    An id names what runs. If a graph can change, give it an id such as `12@9`, the graph 12 in its version 9. And return `None` once it has moved on.
+
+    Then the graph that runs is the one the model read the inputs of, and the one a person said yes to.
+
+!!! note
+    Return only a graph that can run. One with problems ends the agent's run with a `UserError`, since the model can't mend it. If your users' graphs may have some, return `None` for those: `graph if graph.is_runnable else None`.
+
+### A yes for some of the graphs
+
+Some graphs should have a person's yes before they run. With `approval_required` you decide it per call, and the call's arguments have the graph's id:
+
+```python
+needs_a_yes = {"12@9"}  # yours: a setting of the graph
+
+
+def asks_first(ctx: RunContext[Services], tool: ToolDefinition, args: dict[str, Any]) -> bool:
+    return tool.name == "run_graph" and args["id"] in needs_a_yes
+
+
+cost = ToolCallPart("run_graph", {"id": "7@1", "inputs": {"order": "A1"}})
+office = Agent(
+    plays([runs, cost]),
+    deps_type=Services,
+    toolsets=[GraphToolset(find).approval_required(asks_first)],
+    output_type=[str, DeferredToolRequests],
+)
+stopped = office.run_sync("Write the report on 2025. And what did A1 cost?", deps=Services("ida"))
+assert isinstance(stopped.output, DeferredToolRequests)
+print([call.args for call in stopped.output.approvals])  # [{'id': '12@9', 'inputs': {'year': 2025}}]
+print(heard(stopped.all_messages()))  # [{'outputs': {'result': 250}, 'failed_calls': []}]
+
+results = stopped.output.build_results(approve_all=True)
+last = office.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+print(heard(last.all_messages())[-1])  # {'outputs': {'result': 'The report on 2025 in English, for ida'}, 'failed_calls': []}
+```
+
+The model called two graphs at once. The one that needs no yes ran right away, and the other waited for it.
+
+The model has no part in this. It calls `run_graph`, and the agent stops. And if an input is wrong, the model hears about it first, so nobody is asked about a call that can't be made.
+
+!!! tip "When the person says no"
+    Answer the call with a `ToolDenied`, and begin its message with what happened: `ToolDenied("Not run, and nothing was written. Ida wants to wait until March.")`. Then the model knows that no report is on its way.
+
+### A graph that a job runs
+
+Does a graph take minutes? Then let [a job make the run](#a-tool-whose-run-is-made-elsewhere). It's less to write than for a node, since the call already says which graph and which inputs:
+
+```python
+class RunsInAJob(WrapperToolset[Services]):
+    async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: RunContext[Services], tool: ToolsetTool[Services]) -> Any:
+        if name == "run_graph":
+            raise CallDeferred
+        return await super().call_tool(name, tool_args, ctx, tool)
+
+
+def graph_job(id: str, inputs: dict[str, Any], user: str) -> Run[Services]:
+    """yours: a task in your queue."""
+    return graphs[id].run_sync(inputs, context=Services(user))
+
+
+office = Agent(
+    plays([runs]),
+    deps_type=Services,
+    toolsets=[RunsInAJob(GraphToolset(find)).approval_required(asks_first)],
+    output_type=[str, DeferredToolRequests],
+)
+stopped = office.run_sync("Write the report on 2025.", deps=Services("ida"))
+assert isinstance(stopped.output, DeferredToolRequests)
+print(len(stopped.output.approvals))  # 1
+
+results = stopped.output.build_results(approve_all=True)
+stopped = office.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+assert isinstance(stopped.output, DeferredToolRequests)
+[call] = stopped.output.calls
+job_run = graph_job(**call.args_as_dict(), user="ida")
+
+results = stopped.output.build_results(calls={call.tool_call_id: tool_result(job_run)})
+last = office.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+print(heard(last.all_messages()))  # [{'outputs': {'result': 'The report on 2025 in English, for ida'}, 'failed_calls': []}]
+```
+
+The agent stopped twice: first for the yes, and then for the job.
+
+!!! warning "`approval_required` goes outermost"
+    Write `RunsInAJob(GraphToolset(find)).approval_required(asks_first)`, and not `RunsInAJob(GraphToolset(find).approval_required(asks_first))`. In the second, `RunsInAJob` stops the call before anybody is asked, and the job runs without a yes.
+
+!!! note
+    The job finds the graph itself, and nobody asks `find` there. So let the job check the access again, if that can change in the meantime.
+
+### A file that only a person gives
+
+Some inputs the model shouldn't fill in, such as which file to read. Put a node that asks in front of that input:
+
+```python
+files = NodeRegistry(context_type=Services)
+
+
+@files.node("choose_file", asks=True)
+def choose_file() -> str:
+    """Has a person choose a file."""
+    raise Ask("Which file?")
+
+
+@files.node("summarize")
+def summarize(file: str, words: int = 50) -> str:
+    """Sums a file up."""
+    return f"{file} in {words} words"
+
+
+graphs["30@2"] = Graph.compile(
+    make_graph(choose_file, summarize, edges=[("choose_file.result", "summarize.file")], inputs={"words": "summarize.words"}),
+    files,
+)
+may_run["ida"].add("30@2")
+
+reader = Agent(
+    plays([ToolCallPart("get_graph_inputs", {"id": "30@2"})], [ToolCallPart("run_graph", {"id": "30@2", "inputs": {"words": 20}})]),
+    deps_type=Services,
+    toolsets=[GraphToolset(find)],
+    output_type=[str, DeferredToolRequests],
+)
+stopped = reader.run_sync("Sum up a file of mine.", deps=Services("ida"))
+print(list(heard(stopped.all_messages())[0]["properties"]))  # ['words']
+
+assert isinstance(stopped.output, DeferredToolRequests)
+[call] = stopped.output.calls
+held = stopped.output.metadata[call.tool_call_id]
+waiting = Run.from_json(held["run"], Graph.compile(held["graph"], files))
+print(waiting.waiting[0].prompt)  # Which file?
+
+summed_up = waiting.answer(waiting.waiting[0], "lease.pdf").resume_sync(context=Services("ida"))
+results = stopped.output.build_results(calls={call.tool_call_id: tool_result(summed_up)})
+last = reader.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+print(heard(last.all_messages())[-1])  # {'outputs': {'result': 'lease.pdf in 20 words'}, 'failed_calls': []}
+```
+
+The file is no input of the graph, so the model never sees it. It fills in the rest, the graph starts, and Ida chooses the file. It's a question like [any other](#a-node-that-asks-a-person).
+
+### Other words for the two tools
+
+Do your users call a graph something else, such as a report? `renamed` changes the names of the tools, and `prepared` can change their descriptions:
+
+```python
+in_their_words = GraphToolset(find).renamed({"get_report_inputs": "get_graph_inputs", "run_report": "run_graph"})
+```
+
 ## What a model and a client may see
 
 Before you go live, think about who reads what.
@@ -654,3 +872,4 @@ Its adapters for a frontend send it on to the client. If you don't want that, wr
 - Use Pydantic AI's own `filtered` and `approval_required` to decide who can do what.
 - When a node asks a person, the agent stops. Answer the run, and give the agent `tool_result(run)`.
 - For a tool that takes long, stop the agent with `CallDeferred`, and make the run in a job.
+- `GraphToolset(find)` lets the agent run your graphs with two tools. `find` says who may run what, and `approval_required` which graphs need a yes.

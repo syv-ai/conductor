@@ -1076,15 +1076,19 @@ print(run.outputs)</pre>
       { head: "conductor", ext: true, mods: [{ id: "conductor" }, { id: "conductor.events" }] },
     ],
   };
-  /* conductor-ai: the package's three files; the columns are the files' imports. */
+  /* conductor-ai: the package's files; the columns are the files' imports. */
   const AGENTS_AT = "packages/conductor-ai/src/conductor_ai/";
   const AGENTS_PAGE = '<a href="agents.html">Nodes as an agent\'s tools</a>';
   const agentMod = (id, what, uses) => ({ id, int: true, where: AGENTS_AT + id + ".py", what, read: AGENTS_PAGE, uses });
   const agents = {
-    source: "A host imports both its names from <code>conductor_ai</code>. Drawn from the files' imports.",
+    source: "A host imports its three names from <code>conductor_ai</code>. Drawn from the files' imports.",
     cols: [
-      { head: "package", mods: [{ id: "conductor_ai", where: AGENTS_AT + "__init__.py", what: "<code>NodeToolset</code> and <code>tool_result</code>.", read: AGENTS_PAGE, uses: ["toolset", "result"] }] },
-      { head: "", mods: [agentMod("toolset", "<code>NodeToolset</code>: a tool for each node you name.", ["names", "result", "conductor", "conductor.events"])] },
+      { head: "package", mods: [{ id: "conductor_ai", where: AGENTS_AT + "__init__.py", what: "<code>NodeToolset</code>, <code>GraphToolset</code> and <code>tool_result</code>.", read: AGENTS_PAGE, uses: ["node_toolset", "graph_toolset", "result"] }] },
+      { head: "", mods: [
+        agentMod("node_toolset", "<code>NodeToolset</code>: a tool for each node you name.", ["call", "names", "result", "conductor"]),
+        agentMod("graph_toolset", "<code>GraphToolset</code>: two tools that run any graph you have.", ["call", "conductor"]),
+      ] },
+      { head: "", mods: [agentMod("call", "What a call of a tool does: it runs a graph, and tells the model what came of it.", ["result", "conductor", "conductor.events"])] },
       { head: "", mods: [
         agentMod("names", "The name a model knows a node or an input by.", []),
         agentMod("result", "<code>tool_result</code>: what a model is told of a run.", ["conductor"]),
@@ -1093,7 +1097,7 @@ print(run.outputs)</pre>
     ],
   };
   const PACKAGES = { core, nodes, providers, agents };
-  const FIRST = { core: "graph", nodes: "conductor_nodes", providers: "worker", agents: "toolset" };
+  const FIRST = { core: "graph", nodes: "conductor_nodes", providers: "worker", agents: "node_toolset" };
 
   const board = $("#board"), strip = $("#strip");
   const LVL = { pub: '<span class="lvl pub">Public</span>', int: '<span class="lvl int">Internal</span>' };

@@ -28,6 +28,6 @@ agent = Agent(model, toolsets=[NodeToolset(registry, ["price"])])
 print(agent.run_sync("What did A1 cost?").output)  # {"price":{"outputs":{"result":250},"failed_calls":[]}}
 ```
 
-It has two names. `NodeToolset` makes a tool of each node and subgraph you name. `tool_result` says what the model is told of a run, which you need for one that waited for a person.
+It has three names. `NodeToolset` makes a tool of each node and subgraph you name. `GraphToolset(find)` gives the agent the graphs your app has in two tools, one that reads the inputs of a graph and one that runs it, and your function `find` says which graph an id is and who may run it. `tool_result` says what the model is told of a run, which you need for one that waited for a person.
 
-The guide is [Nodes as an agent's tools](https://syv-ai.github.io/conductor/agents/): what the model reads, how a call ends, which tools a person approves, and what reaches the model's provider. [A chat with an agent over HTTP](https://syv-ai.github.io/conductor/agent-chat/) is a whole host. [A model in your graph](https://syv-ai.github.io/conductor/model-in-a-graph/) is the other way round: a node that asks a model, and may give it tools.
+The guide is [Nodes as an agent's tools](https://syv-ai.github.io/conductor/agents/): what the model reads, how a call ends, which tools and graphs a person approves, and what reaches the model's provider. [A chat with an agent over HTTP](https://syv-ai.github.io/conductor/agent-chat/) is a whole host. [A model in your graph](https://syv-ai.github.io/conductor/model-in-a-graph/) is the other way round: a node that asks a model, and may give it tools.

@@ -13,8 +13,9 @@ from pydantic_ai import ToolFailed
 def tool_result(run: Run) -> dict[str, JsonValue] | ToolFailed:
     """Makes of a run what the model is told of its tool call.
 
-    A tool of a ``NodeToolset`` gives this by itself. You call it for a run that waited for a person, once the person
-    has answered and the run has gone on. It goes to the agent as the result of the call that waited::
+    The tools of ``NodeToolset`` and ``GraphToolset`` give this by themselves. You call it for a run that waited for a
+    person, once the person has answered and the run has gone on. It goes to the agent as the result of the call that
+    waited::
 
         run = await run.answer(answers).resume(context=services)
         results = requests.build_results(calls={call_id: tool_result(run)})

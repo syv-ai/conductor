@@ -8,38 +8,28 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from contextlib import aclosing
 from dataclasses import replace
 from typing import Any, overload
 
 from conductor import (
     Graph,
-    InvalidCallError,
     NodeDescription,
     NodeRegistry,
     Run,
-    RunError,
     make_graph,
 )
-from conductor.events import NodeEmitted, RunEnd
 from pydantic import JsonValue
 from pydantic_ai import (
-    CallDeferred,
-    CustomEvent,
     FunctionToolset,
     RunContext,
     Tool,
     ToolDefinition,
-    ToolFailed,
     UserError,
 )
 
+from conductor_ai.call import NATIVE_IN_CODE_MODE, run_for_model
 from conductor_ai.names import tool_name
-from conductor_ai.result import result_schema, tool_result
-
-#: The metadata key by which pydantic-ai-harness keeps a tool out of the code a model writes. A question there would be
-#: an error to that code, and the saved run would be lost.
-_NATIVE_IN_CODE_MODE = "native_in_code_mode"
+from conductor_ai.result import result_schema
 
 
 class NodeToolset[D](FunctionToolset[D]):
@@ -104,7 +94,6 @@ class NodeToolset[D](FunctionToolset[D]):
                 would have one name as a model sees them.
             KeyError: The registry has no node of an id.
         """
-        takes_context = registry.context_type is not None
         described = registry.describe().nodes
         tools = {}
         faults = []
@@ -126,7 +115,7 @@ class NodeToolset[D](FunctionToolset[D]):
             names = {tool_name(name): name for name in inputs}
             offered = {known: f"{node_id}.{name}" for known, name in names.items()}
             graph = Graph.compile(make_graph(definition, inputs=offered), registry)
-            tools[node_id] = _tool(described[node_id], graph, names, takes_context=takes_context)
+            tools[node_id] = _tool(described[node_id], graph, names)
         faults += [
             f"{names} are both named {known!r} to a model: offer one of them, or rename one"
             for known, names in _alike(tools).items()
@@ -148,16 +137,13 @@ def _alike(names: Iterable[str]) -> dict[str, str]:
     }
 
 
-def _tool(
-    node: NodeDescription, graph: Graph[Any], names: Mapping[str, str], *, takes_context: bool
-) -> Tool[Any]:
+def _tool(node: NodeDescription, graph: Graph[Any], names: Mapping[str, str]) -> Tool[Any]:
     """Makes the tool of one node.
 
     Args:
         node: The node, as a palette shows it.
         graph: The graph of that node alone.
         names: The node's own name for each input of the graph.
-        takes_context: Whether the registry names a context, so that the agent's ``deps`` is given to a run.
     """
 
     def check(ctx: RunContext[Any], /, **arguments: Any) -> None:
@@ -165,14 +151,7 @@ def _tool(
         Run(graph, arguments)
 
     async def call(ctx: RunContext[Any], /, **arguments: Any) -> dict[str, JsonValue]:
-        run = await _run(graph, arguments, ctx, context=ctx.deps if takes_context else None)
-        if run.status == "waiting":
-            held = {"graph": graph.record.model_dump(mode="json"), "run": run.to_json()}
-            raise CallDeferred(held, kind="question")
-        result = tool_result(run)
-        if isinstance(result, ToolFailed):
-            raise result from (None if run.cause is None else RunError(run.cause))
-        return result
+        return await run_for_model(graph, arguments, ctx)
 
     returns = result_schema(graph)
 
@@ -193,32 +172,10 @@ def _tool(
             **node.model_dump(
                 mode="json", include={"id", "version", "category", "tags", "extra", "asks"}
             ),
-            _NATIVE_IN_CODE_MODE: node.asks,
+            NATIVE_IN_CODE_MODE: node.asks,
         },
         prepare=with_return_schema,
     )
-
-
-async def _run(
-    graph: Graph[Any], arguments: Mapping[str, Any], ctx: RunContext[Any], *, context: Any
-) -> Run[Any]:
-    """Runs the graph, and puts what its nodes emit for the agent in the agent's event stream.
-
-    Raises:
-        UserError: The agent's ``deps`` isn't the context the registry names. The host gave it, so the model can't
-            mend it, and is not asked to.
-    """
-    try:
-        async with aclosing(graph.stream(arguments, context=context)) as events:
-            async for event in events:
-                match event:
-                    case NodeEmitted(event=CustomEvent() as emitted):
-                        await ctx.emit(emitted)
-                    case RunEnd():
-                        return event.run
-    except InvalidCallError as refused:
-        raise UserError(f"The agent's deps can't be the run's context. {refused}") from refused
-    raise AssertionError("the stream of a run ended without its run_end")
 
 
 def _schema_of(graph: Graph[Any], names: Mapping[str, str]) -> dict[str, Any]:
