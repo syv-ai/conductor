@@ -108,9 +108,9 @@ print(letter.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs)
 
 - A name can have spaces and letters such as `å`, so `{{kundens fornavn}}` is fine. It can't have `.`, `/`, `@` or `~`, and it can't be `template`, which the node uses itself. A name that is there twice is one input.
 - A value can be anything, and is written as `str(value)` gives it: a date is `2027-01-02`, a `float` is `250.0`, a list is `['a', 'b']`, and a missing value is `None`. For another form, turn it into a text in a node before this one.
-- A long table is cut, as it is when you print it. Write it out in a node before this one.
+- A long or wide table is cut, and so is a long text in one, as when you print it. Write it out in a node before this one.
 - A pydantic model from a node is written as its fields, `name='Ida' age=30`. Give the class a `__str__` to say how it reads in a text.
-- A value that is a graph input or a constant is written as its JSON data, since the template doesn't say its type: a model is `{'name': 'Ida', 'age': 30}`. Declare the graph input's type to have it as from a node.
+- A constant, or a graph input that only feeds the template, is written as its JSON data, since the template doesn't say its type: a model is `{'name': 'Ida', 'age': 30}`. Declare the graph input's type to have it as from a node.
 - Single braces are left alone, so a template can have JSON in it. So are braces in a value.
 - To write two opening braces in the text, give them as a value: `Write {{open}}name}} {{x}}`, with the constant `{{` for `open` and `1` for `x`, gives `Write {{name}} 1`.
 - There are no conditions and no loops in a template. Use `control-if` for a condition. For a loop, wire a `Series` to a name, and you get one text for each item.

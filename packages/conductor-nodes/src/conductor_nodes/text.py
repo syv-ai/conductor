@@ -285,7 +285,8 @@ def template(
     there twice is one input.
 
     A value of any type is written as ``str(value)`` gives it. So a class of your own says how it reads in a text with
-    its ``__str__``, when the value comes from a node. A graph input with no type, and a constant, is its JSON data.
+    its ``__str__``, when the value comes from a node. A constant, or a graph input that only feeds the template and
+    declares no type, is its JSON data.
 
     There are no conditions and no loops in a template. Use a branch or a ``Series`` in the graph for those. Braces
     in a value are left as they are.
