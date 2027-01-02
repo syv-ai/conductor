@@ -211,7 +211,7 @@ class StopsOnFaults(WrapperToolset[Services]):
             raise
 ```
 
-The `ToolFailed` is what the model would be told. Its `__cause__` is a `RunError`, and it has the [problem](glossary.md#problem) that ended the run. If a node raised, its traceback is in the log.
+The `ToolFailed` is what the model would be told. Its `__cause__` is a `RunError`, and it has the [problem](glossary.md#problem) that ended the run. If the node has a bug, its traceback is in the log.
 
 Here a `NodeError` still goes to the model, since that's a node that says no in its own words. Did you give it a `type` of its own? Then that's the problem's type, so list those the model may be told. Anything else ends the agent's run:
 
