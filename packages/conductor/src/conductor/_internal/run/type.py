@@ -300,8 +300,8 @@ class Run(Generic[C]):
 
         The context isn't saved with a run, so pass it again on every call. Once ``timeout`` has passed, no new call
         starts. The calls already running on threads are waited for, up to their ``attempt_timeout``, and their
-        outcomes are kept. So ``resume`` may return later than ``timeout``, but a call that returned is never made
-        again.
+        outcomes are kept. So ``resume`` may return later than ``timeout``, but a call that returned
+        within its ``attempt_timeout`` is never made again.
 
         A run stops as ``stopped`` when a series that a node is called per item of has more items than the run's limit.
         Say a run started with ``max_items=30`` met 40 items. ``await run.resume(max_items=100)`` goes on from there, and

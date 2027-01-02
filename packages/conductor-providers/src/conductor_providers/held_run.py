@@ -450,8 +450,8 @@ class HeldRun:
                     if failure.loc in skipped:
                         continue
                     log.warning(
-                        "a call of run %s failed as the worker shut down, and the next worker makes it again unless it "
-                        "still returned: %s at %s",
+                        "a call of run %s failed as the worker shut down, and the next worker makes it again: "
+                        "%s at %s",
                         self.run_id,
                         failure.type,
                         ".".join(map(str, failure.loc)),

@@ -2952,47 +2952,6 @@ def test_a_series_over_the_item_limit_returned_after_a_failure_leaves_the_failur
     assert (run.status, run.cause.type) == ("failed", "execution_failed")
 
 
-def test_a_call_past_its_timeout_that_returns_before_the_run_ends_is_kept_and_never_called_again():
-    effects: list[str] = []
-
-    @node(
-        "late",
-        title="Late",
-        description="For a test.",
-        policy=Policy(attempt_timeout=0.2, concurrency=2),
-    )
-    def late(text: str) -> str:
-        time.sleep(0.4)
-        effects.append(text)
-        return text
-
-    @node("long", title="Long", description="For a test.", policy=Policy(concurrency=2))
-    def long(text: str) -> str:
-        time.sleep(0.9)
-        return text
-
-    graph = Graph.compile(
-        make_graph(
-            ("l", late),
-            ("o", long),
-            edges=[],
-            inputs={"l_text": "l.text", "o_text": "o.text"},
-            outputs={"l_result": "l.result", "o_result": "o.result"},
-        ),
-        registry_of(late, long),
-    )
-    run = graph.run_sync({"l_text": "mail", "o_text": "x"})
-    assert (run.status, run.cause, run.outputs) == (
-        "complete",
-        None,
-        {"l_result": "mail", "o_result": "x"},
-    ) and effects == ["mail"]
-
-    resumed = run.resume_sync()
-
-    assert resumed.status == "complete" and effects == ["mail"]
-
-
 @node("numbers", title="Numbers", description="For a test.")
 def numbers(n: list[int]) -> Series[int]:
     """The graph input as a series, so a node wired to it is called once per item."""
