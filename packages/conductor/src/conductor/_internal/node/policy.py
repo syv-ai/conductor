@@ -61,10 +61,11 @@ class Policy:
         attempt_timeout: How many seconds one attempt may take, or ``None`` for no limit. An attempt that runs over
             is given up, and the call is tried again if it has ``retries`` left. A call of an ``async def`` is
             cancelled. Python can't stop a thread, so an attempt of a ``def`` is abandoned, not killed: it runs on until
-            its function returns, and the next attempt may run beside it. A node with side effects guards against that itself. ``concurrency``, when set, counts the
-            abandoned attempt until it returns, so with ``concurrency=1`` no two ever run at once. What it returns
-            is still used if the next attempt hasn't begun. When abandoned attempts hold every place, the run ends
-            ``failed`` once a call has waited this long for one.
+            its function returns, and the next attempt may run beside it. A node with side effects guards against that
+            itself. ``concurrency``, when set, counts the abandoned attempt until it returns, so with
+            ``concurrency=1`` no two ever run at once. What it returns is still used if the next attempt hasn't begun
+            and the call hasn't failed. When abandoned attempts hold every place, the run ends ``failed`` once a
+            call has waited this long for one.
         retry_on: Exception classes of the node's own client to try again, like an ``ExternalError``.
         reuse_when_inputs_match: Whether a run made from a previous one reuses a result when a call gets the same
             inputs as before. It is checked when the new run is made, and again by ``Run.from_json``, which drops

@@ -5,6 +5,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 ## [Unreleased]
 
 - **An agent runs any graph you have, with two tools (additive, `syv-conductor-ai`).** `GraphToolset(find)` gives the model `get_graph_inputs(id)`, the JSON schema of a graph's inputs, and `run_graph(id, inputs)`, which checks them, sends a wrong one back with the schema, runs the graph and tells the model what `tool_result` says. `async def find(ctx, id)` is yours: it returns the compiled graph, or `None` when this user may not run it, and it is asked each time. Pydantic AI's `approval_required` has a person say yes to the graphs that need it. See "Let the agent run your graphs" in the guide.
+- **What a call returns after it has failed is always dropped (fix).** A call past its `attempt_timeout` with no retry to come fails, with a `node_failed`. If its function still returned while the run was ending, the run kept the outcome, so it could end `complete` after that event, by luck. Now the failure stands, also in a run that is cancelled or handed back. The next `resume()` of a failed or timed-out run, the next worker, or `again()` from a cancelled one makes the call again, so a node that pays or sends something needs an idempotency key, as before. An attempt given up whose retry hasn't begun still gives its call the outcome.
 
 ## [5.2.1]
 

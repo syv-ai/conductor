@@ -182,7 +182,7 @@ def test_a_node_inside_a_subgraph_is_named_through_its_subgraph_node():
 
 def test_a_value_emitted_after_its_call_timed_out_is_dropped_and_nothing_follows_the_failure():
     registry = NodeRegistry(event_type=Note)
-    late, emitted_late, run_over = ThreadEvent(), ThreadEvent(), ThreadEvent()
+    late, emitted_late = ThreadEvent(), ThreadEvent()
 
     @registry.node(
         "stuck", title="Stuck", description="For a test.", policy=Policy(attempt_timeout=0.05)
@@ -192,8 +192,6 @@ def test_a_value_emitted_after_its_call_timed_out_is_dropped_and_nothing_follows
         assert late.wait(5), "the test never let the call go on"
         emit(Note(text="after"))
         emitted_late.set()
-        # a run that is ending keeps what a late call returns, so this one returns after it
-        assert run_over.wait(5), "the run never ended"
         return text
 
     def on(event: Any, cancel: AsyncioEvent) -> None:
@@ -202,7 +200,6 @@ def test_a_value_emitted_after_its_call_timed_out_is_dropped_and_nothing_follows
             assert emitted_late.wait(5), "the call never emitted its late value"
 
     events, ended = _streamed(Run(Graph.compile(make_graph(stuck), registry), {"text": "a"}), on)
-    run_over.set()
 
     assert ended.status == "failed" and ended.cause is not None and ended.cause.type == "timeout"
     assert [_line(event) for event in events] == [
