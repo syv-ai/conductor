@@ -36,6 +36,7 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 - `text-concat`, Join two texts: Puts two texts together, with a separator between them if you want one.
 - `text-replace`, Replace: Replaces every place a piece of text appears with another text.
 - `text-split`, Split text: Splits the text wherever the separator appears, so what follows runs once for each part.
+- `text-template`, Fill in a template: Puts values into a text, such as 'Dear {{name}}'. Each name in double braces becomes an input.
 - `text-list`, Text list: A list of texts that you enter. Wire a list of items to 'for each' to get the whole list once for each item.
 - `text-join`, Join: Joins all the parts into one text, with a separator between them.
 - `text-reverse`, Reverse: Writes the text backwards.
@@ -87,6 +88,31 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 - `control-switch`, Switch: Sends the value down the way of the case that matches, or down 'else' when none does.
 - `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
 - `control-default`, Default: Gives the value, or the fallback when the value is missing.
+
+## Filling in a template
+
+`text-template` puts values into a text. Each name in double braces becomes an input of the node:
+
+```python
+letter = Graph.compile(
+    make_graph(
+        conductor_nodes.text.template,
+        constants={"text-template.template": "Dear {{name}}, you owe {{amount}} kr. Yours, {{sender}}"},
+    ),
+    registry,
+)
+print(list(letter.inputs))  # ['name', 'amount', 'sender']
+print(letter.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs)
+# {'result': 'Dear Ida, you owe 250 kr. Yours, Bo'}
+```
+
+- A name can have spaces and letters such as `å`, so `{{kundens fornavn}}` is fine. It can't have `.`, `/`, `@` or `~`, and it can't be `template`, which the node uses itself. A name that is there twice is one input.
+- A value is a text or a number. Turn anything else, such as a date, into a text in a node before this one.
+- Single braces are left alone, so a template can have JSON in it. So are braces in a value.
+- There are no conditions and no loops in a template. Use `control-if` for a condition. For a loop, wire a `Series` to a name, and you get one text for each item.
+- A mistake in the template, such as `{{a.b}}`, `{{}}` or `{{a` with no end, is a problem when the graph is compiled. The problem shows the place.
+
+The template is written in the graph, so a caller can't change it. Put the node in a subgraph, and an agent can have that as a tool: the model gives the values, and never sees the template.
 
 ## Joining texts
 

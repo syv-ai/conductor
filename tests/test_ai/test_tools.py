@@ -282,7 +282,8 @@ def test_the_ready_made_nodes_are_tools_and_a_model_can_call_each() -> None:
     """
     registry = conductor_nodes.registry
     toolset = NodeToolset(
-        registry, [node_id for node_id in registry if node_id != "control-switch"]
+        registry,
+        [node_id for node_id in registry if node_id not in ("control-switch", "text-template")],
     )
     assert set(definitions(toolset)["logic-all"].parameters_json_schema["properties"]) == {
         "value_1",

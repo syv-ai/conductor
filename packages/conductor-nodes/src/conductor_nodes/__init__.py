@@ -17,8 +17,8 @@ Each module is one ``category``: ``control``, ``json``, ``logic``, ``math``, ``r
 ``conductor_nodes.math.registry``.
 
 ``PROBLEMS`` is the catalogue of every kind of problem the nodes fail with, such as ``division_by_zero``. Each
-module declares the kinds its nodes fail with on a ``PROBLEMS`` of its own, beside the nodes. That of ``text`` is
-empty. A host that words problems in its own language joins it with conductor's, and gives its sentences::
+module declares the kinds its nodes fail with on a ``PROBLEMS`` of its own, beside the nodes. A host
+that words problems in its own language joins it with conductor's, and gives its sentences::
 
     problems = ProblemCatalogue.joined(conductor.PROBLEMS, conductor_nodes.PROBLEMS)
     danish = problems.reword({"division_by_zero": "Man kan ikke dele med 0."})

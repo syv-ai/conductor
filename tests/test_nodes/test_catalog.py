@@ -29,6 +29,9 @@ EXAMPLES = {
     "text-concat": [{"a": "a", "b": "b", "separator": "-"}],
     "text-replace": [{"text": "a b", "needle": "b", "replacement": "c"}],
     "text-split": [{"text": "a\nb"}],
+    "text-template": [
+        {"template": "Dear {{name}}, pay {{amount}} kr.", "name": "Ida", "amount": 250}
+    ],
     "text-list": [{"items": ["a", "b"]}],
     "text-join": [{"parts": ["a", "b"]}],
     "text-reverse": [{"text": "ab"}],
@@ -93,6 +96,7 @@ def test_a_host_that_adds_the_nodes_needs_no_example_for_them() -> None:
     ("node_id", "constants", "added"),
     [
         ("control-if", {}, ["then"]),
+        ("text-template", {"template": "Dear {{name}}"}, ["name"]),
         ("logic-all", {"count": 3}, ["value_1", "value_2", "value_3"]),
         (
             "table-collect",

@@ -1,0 +1,166 @@
+"""Tests of ``text-template``: a text with names in double braces, where each name is an input of the node."""
+
+from typing import Any
+
+import conductor_nodes
+import pytest
+from conductor import Graph, InvalidCallError, NodeRegistry, Series, make_graph
+from conductor_ai import NodeToolset
+from conductor_nodes import text
+
+from tests.test_ai.scripted import agent_of, succeeded, told
+
+
+def _compiled(template: str) -> Graph[None]:
+    """Compiles a graph of one ``text-template`` with this template."""
+    return Graph.compile(
+        make_graph(text.template, constants={"text-template.template": template}),
+        conductor_nodes.registry,
+    )
+
+
+def _filled(template: str, **values: Any) -> str:
+    """Returns the text a template gives with those values."""
+    run = _compiled(template).run_sync(values)
+    assert run.status == "complete", run.cause
+    filled = run.outputs["result"]
+    assert isinstance(filled, str)
+    return filled
+
+
+def test_each_name_is_an_input_once_in_the_order_the_template_has_them() -> None:
+    graph = _compiled("Dear {{name}}, you owe {{ amount }} kr. Yours, {{sender}}. PS: {{name}}!")
+
+    assert graph.problems == []
+    assert list(graph.inputs) == ["name", "amount", "sender"]
+    assert graph.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs == {
+        "result": "Dear Ida, you owe 250 kr. Yours, Bo. PS: Ida!"
+    }
+
+
+@pytest.mark.parametrize(
+    "name", ["beløb", "kundens fornavn", "Årets største ønske", "values", "a-b"]
+)
+def test_a_name_is_any_a_graph_input_can_have(name: str) -> None:
+    assert list(_compiled("{{" + name + "}}").inputs) == [name]
+    assert _filled("<{{ " + name + " }}>", **{name: "x"}) == "<x>"
+
+
+@pytest.mark.parametrize(
+    ("template", "filled"),
+    [
+        ("no names", "no names"),
+        ("", ""),
+        ('{"kunde": {"navn": "{{a}}", "antal": {{b}}}}', '{"kunde": {"navn": "A", "antal": B}}'),
+        ("{{{a}}}", "{A}"),
+        ("{{a}}{{b}}", "AB"),
+        ("{a} }} {", "{a} }} {"),
+    ],
+)
+def test_text_around_the_names_is_kept_single_braces_too(template: str, filled: str) -> None:
+    """A prompt often has JSON in it."""
+    names = _compiled(template).inputs
+    assert _filled(template, **{name: name.upper() for name in names}) == filled
+
+
+def test_a_value_is_put_in_as_it_is_and_never_filled_in_itself() -> None:
+    assert _filled(r"{{a}}|{{b}}", a=r"{{b}} \1", b=1.5) == r"{{b}} \1|1.5"
+
+
+def test_a_name_with_no_value_is_missing_when_the_graph_is_called() -> None:
+    with pytest.raises(InvalidCallError) as refused:
+        _compiled("{{a}} {{b}}").run_sync({"a": "x"})
+
+    assert [(p.type, p.loc) for p in refused.value.problems] == [("missing_input", ("inputs", "b"))]
+
+
+_NAME_RULE = (
+    "A name can't be empty, and can't contain any of '.', '/', '@', '~'. Write a name such as 'customer' between "
+    "the braces."
+)
+
+
+@pytest.mark.parametrize(
+    ("template", "error", "message"),
+    [
+        ("Hi {{a.b}}", "template_name_invalid", f"'{{{{a.b}}}}' can't be filled in. {_NAME_RULE}"),
+        ("Hi {{}}", "template_name_invalid", f"'{{{{}}}}' can't be filled in. {_NAME_RULE}"),
+        ("Hi {{ }}", "template_name_invalid", f"'{{{{ }}}}' can't be filled in. {_NAME_RULE}"),
+        (
+            "Hi {{ template }}",
+            "template_name_taken",
+            "'{{ template }}' can't be filled in, since the node uses that name itself. Write another name between "
+            "the braces.",
+        ),
+        *(
+            (
+                template,
+                "template_name_not_closed",
+                f"'{shown}' starts a name that never ends. Write two closing braces after the name.",
+            )
+            for template, shown in [
+                ("Hi {{a", "{{a"),
+                ("Hi {{a}, and {{b}}", "{{a}, and"),
+                ("Hi {{a and {{b}}", "{{a and"),
+                ("Hi {{a\nYours", "{{a"),
+                ("Hi {{" + "a" * 100, "{{" + "a" * 28),
+                ("Hi {{", "{{"),
+            ]
+        ),
+    ],
+)
+def test_what_is_wrong_with_a_template_is_said_when_the_graph_is_compiled(
+    template: str, error: str, message: str
+) -> None:
+    (problem,) = _compiled(template).problems
+
+    assert (problem.type, problem.loc) == ("compute_hook_failed", ("nodes", "text-template"))
+    assert problem.ctx["error"] == error
+    assert problem.msg.endswith(f": {message}")
+
+
+def test_a_loop_wired_to_a_name_gives_one_text_for_each_item() -> None:
+    registry = NodeRegistry()
+    registry.add_subregistry(text.registry)
+
+    @registry.node("guests")
+    def guests() -> Series[str]:
+        return ["Ida", "Bo"]
+
+    graph = Graph.compile(
+        make_graph(
+            guests,
+            text.template,
+            edges=[("guests.result", "text-template.name")],
+            constants={"text-template.template": "Dear {{name}}, come on {{day}}."},
+        ),
+        registry,
+    )
+
+    assert graph.run_sync({"day": "Friday"}).outputs == {
+        "result": ["Dear Ida, come on Friday.", "Dear Bo, come on Friday."]
+    }
+
+
+def test_a_subgraph_that_sets_the_template_is_an_agents_tool_and_the_model_gives_the_values() -> (
+    None
+):
+    registry = NodeRegistry()
+    registry.add_subregistry(text.registry)
+    registry.subgraph(
+        "write-reminder",
+        make_graph(
+            text.template,
+            constants={"text-template.template": "Dear {{name}}, pay {{amount}} kr."},
+        ),
+    )
+    toolset = NodeToolset(registry, ["write-reminder"])
+
+    schema = toolset.tools["write-reminder"].tool_def.parameters_json_schema
+    assert schema["required"] == ["name", "amount"]
+    assert "{{name}}" in schema["properties"]["name"]["description"]
+
+    calls = [("write-reminder", {"name": "Ida", "amount": 250})]
+    assert told(agent_of(toolset, calls).run_sync("Remind Ida")) == [
+        succeeded({"result": "Dear Ida, pay 250 kr."})
+    ]
