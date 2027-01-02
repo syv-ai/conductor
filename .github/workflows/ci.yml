@@ -44,4 +44,4 @@ jobs:
       - name: Install
         run: uv sync --all-groups
       - name: Pytest
-        run: uv run pytest tests/ -q -m "not slow"
+        run: uv run pytest tests/ -q -n auto -m "not slow"

@@ -1097,7 +1097,7 @@ def test_a_key_of_a_dict_given_is_never_in_the_errors_and_a_declared_field_or_an
 
 @host_type("_SlowOutput", title="Slow output")
 class _SlowOutput(str):
-    """An output type whose check waits until the stream has reported that the other node finished."""
+    """An output type whose check of ``"x"`` waits until the stream has reported that the other node finished."""
 
     check_began = Event()
     other_reported = Event()
@@ -1105,8 +1105,9 @@ class _SlowOutput(str):
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
         def check(value: Any) -> Any:
-            cls.check_began.set()
-            assert cls.other_reported.wait(timeout=10)
+            if value == "x":  # compiling has the type check a None too
+                cls.check_began.set()
+                assert cls.other_reported.wait(timeout=10)
             return cls(value)
 
         return core_schema.no_info_plain_validator_function(check)
