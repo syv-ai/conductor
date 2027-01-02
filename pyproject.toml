@@ -81,6 +81,8 @@ dev = [
     "import-linter>=2.1",
     # the build backend of the packages: a test builds the wheel and the sdist with it, offline
     "hatchling>=1.27",
+    # CI runs the suite on every core: pytest -n auto
+    "pytest-xdist>=3.6",
 ]
 docs = [
     "zensical>=0.1.8",

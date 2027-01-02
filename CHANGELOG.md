@@ -5,6 +5,11 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 ## [Unreleased]
 
 - **A node that fills in a template, `text-template` (additive, `syv-conductor-nodes`).** Its template is a text written in the graph, such as `Dear {{name}}, you owe {{amount}} kr.`, and each name in double braces is an input that takes a text or a number. A mistake in the template is a problem when the graph is compiled, as `template_name_invalid`, `template_name_taken` or `template_braces_without_name`. In a subgraph that sets the template, it is a tool whose values a model gives. On its own it can't be a tool, like `control-switch`, so leave it out if you offer a model the ready-made nodes.
+- **A guide to language models in a graph, and two new sections in the guide to agents.** "A model in your graph" shows a node that asks a model, why to retry on the agent and not in the node's `Policy`, how to count the cost, a node whose model, answer and tools the user picks, and a model that asks a person. "Nodes as an agent's tools" now shows a tool whose run a job makes, after a person has looked its inputs over, and tools that come with a skill.
+- **The guide to 5.0 says which title `words(problem, name=...)` takes.** It is that of the input the sentence names, which isn't always the one in the problem's `loc`. The guide also says to show the place beside an `unknown_output` or an `unknown_source_node`, whose sentence doesn't have it.
+
+## [5.2.0]
+
 - **An app can see why a tool's run failed (additive, `syv-conductor-ai`).** The model is told of a failure by its message alone. The `ToolFailed` that a tool of a `NodeToolset` raises now has the `RunError` as its `__cause__`, with the run's own problem in `problems`. So a toolset of yours around it can end the agent's run when a node has a bug, or when a service is down, and let the model go on when a node said no. See "Stop the agent when a tool fails" in the guide.
 - **The docs are a site, https://syv-ai.github.io/conductor/, with new pages.** There is a page to get started with, a page on working with a coding agent, three whole examples (approving invoices over HTTP, a table from a pile of documents, and a support agent that asks before it refunds) and a glossary. Every page is rewritten in plain words, and the guide to writing nodes is now ten pages. Each page is also there as Markdown, listed in the site's `llms.txt`.
 
@@ -1506,7 +1511,8 @@ First publish to PyPI as three workspace packages.
   - `conductor_providers.fastapi` — `conductor_router(...)` factory exposing `/execute`, `/execute-stream`, `/compile`, `/nodes`, `/entities/{kind}` with optional `entity_resolver` and (from `0.1.1`) `extension_resolver` hooks.
 - **Packaging**: PyPI distribution names prefixed with `syv-`; Python imports unchanged (`conductor`, `conductor_nodes`, `conductor_providers`). License: Apache-2.0. Each wheel ships `LICENSE`.
 
-[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.1.0...HEAD
+[Unreleased]: https://github.com/syv-ai/conductor/compare/v5.2.0...HEAD
+[5.2.0]: https://github.com/syv-ai/conductor/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/syv-ai/conductor/compare/v5.0.0...v5.1.0
 [5.0.0]: https://github.com/syv-ai/conductor/compare/v4.7.0...v5.0.0
 [4.7.0]: https://github.com/syv-ai/conductor/compare/v4.6.1...v4.7.0
