@@ -656,7 +656,7 @@ graph = Graph.compile(make_graph(text.split, text.uppercase), registry)
 
 print(len(registry), sorted({d.category for d in registry.values()}))
 print(graph.run_sync({"text": "a\nb"}).outputs)</pre>
-      <pre class="out">10 ['text']
+      <pre class="out">11 ['text']
 {'result': ['A', 'B']}</pre>
     </div>
     <div class="sample">

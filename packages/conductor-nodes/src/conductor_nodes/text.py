@@ -1,14 +1,124 @@
-"""Nodes for text: ``text-uppercase``, ``text-split``, ``text-join``, ``text-list`` and the rest."""
+"""Nodes for text: ``text-uppercase``, ``text-split``, ``text-join``, ``text-template`` and the rest."""
 
+import re
+from abc import ABC
+from enum import Enum, Flag
+from re import Match
 from typing import Annotated, Any
 
-from conductor import Choice, NodeRegistry, Param, Policy, ProblemCatalogue, Series
+from conductor import (
+    Choice,
+    Name,
+    NodeError,
+    NodeRegistry,
+    Param,
+    Policy,
+    ProblemCatalogue,
+    Series,
+    host_type,
+)
 from conductor.widgets import Dropdown, Textarea
+from pydantic import (
+    BaseModel,
+    GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
+    TypeAdapter,
+    ValidationError,
+    WithJsonSchema,
+)
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema, core_schema
 
-registry = NodeRegistry(category="text")
 
-#: The kinds of problem the text nodes fail with: none, since each takes any text.
+@host_type("has-own-__str__", title="Has its own __str__")
+class _HasStr(ABC):
+    """Any class that says how it reads in a text, with a ``__str__`` of its own or from a class above it.
+
+    ``date`` and ``Decimal`` are such classes. The ``__str__`` that every pydantic model, enum or ``bytes`` comes with
+    doesn't count, since it shows the Python object: a model's fields, ``Status.OPEN`` or ``b'ab'``.
+    """
+
+    @classmethod
+    def __subclasshook__(cls, subclass: type) -> bool:
+        says = next(base for base in subclass.__mro__ if "__str__" in vars(base))
+        return says not in (object, BaseModel, Enum, Flag, bytes)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.is_instance_schema(cls)
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        # no JSON is one: only a node gives it
+        return {"not": {}}
+
+
+registry = NodeRegistry(category="text", types=[_HasStr])
+
+#: The kinds of problem the text nodes fail with. Only ``text-template`` can fail, when its template has a mistake.
 PROBLEMS = ProblemCatalogue()
+
+
+@PROBLEMS.problem
+def template_name_invalid(*, place: str, separators: str) -> str:
+    """The template of a ``text-template`` has a name in double braces that no input can have.
+
+    Each name becomes an input of the node, so it isn't empty and has no ``.``, ``/``, ``@`` or ``~``. It can
+    have spaces, and letters of any language.
+
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
+    ``ctx`` as ``ctx.error_ctx``.
+
+    To fix it, write another name between the braces, such as ``customer``.
+
+    Args:
+        place: The name with its braces, as the template has it, cut when it is long.
+        separators: The characters no name can have, as a text for a message.
+    """
+    return (
+        f"'{place}' can't be filled in. A name can't be empty, and can't contain any of {separators}. Write a name "
+        "such as 'customer' between the braces."
+    )
+
+
+@PROBLEMS.problem
+def template_name_taken(*, place: str) -> str:
+    """The template of a ``text-template`` has the name ``template``, which is the node's own input.
+
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
+    ``ctx`` as ``ctx.error_ctx``.
+
+    To fix it, write another name between the braces.
+
+    Args:
+        place: The name with its braces, as the template has it, cut when it is long.
+    """
+    return (
+        f"'{place}' can't be filled in, since the node uses that name itself. Write another name between the "
+        "braces."
+    )
+
+
+@PROBLEMS.problem
+def template_braces_without_name(*, start: str) -> str:
+    """The template of a ``text-template`` has two opening braces that don't start a name in double braces.
+
+    Either the two closing braces are missing, or there is a brace in the name, as in ``{{a{b}}}``.
+
+    It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
+    ``ctx`` as ``ctx.error_ctx``.
+
+    To fix it, write a name with no braces in it, and two closing braces after it.
+
+    Args:
+        start: The opening braces and the text after them, cut when it is long.
+    """
+    return (
+        f"'{start}' has two opening braces that don't start a name. Write a name with no braces in it, then two "
+        "closing braces."
+    )
 
 
 @registry.node(
@@ -137,6 +247,100 @@ def split(
     ``[]``.
     """
     return text.split(separator) if text else []
+
+
+#: What a name in a template takes. As JSON it is a text, a number, or yes or no.
+_Value = Annotated[
+    str | int | float | bool | _HasStr,
+    WithJsonSchema({"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}]}),
+]
+
+#: A name in double braces. Neither the name nor the spaces around it have a brace.
+_PLACE = re.compile(r"\{\{([^{}]*)\}\}")
+
+#: Checks a name as conductor checks every name in a graph record.
+_NAME: TypeAdapter[str] = TypeAdapter(Name)
+
+#: How many characters of the template a message shows.
+_MOST_SHOWN = 30
+
+
+def _name_in(place: Match[str]) -> str:
+    """Returns the name in a match of ``_PLACE``, without the spaces around it."""
+    return place[1].strip()
+
+
+def _shown(part: str) -> str:
+    """Returns a part of a template as a message shows it: its first line, cut when it is long."""
+    return part.splitlines()[0][:_MOST_SHOWN].rstrip()
+
+
+def _values_in(template: str) -> dict[str, Any]:
+    """Works out the inputs ``text-template`` gets beside ``template``: one for each name in double braces.
+
+    Raises:
+        NodeError: ``template_braces_without_name`` if two opening braces don't start a name in double braces.
+            ``template_name_invalid`` if a name is none an input can have. ``template_name_taken`` if it is
+            ``template``.
+    """
+    for between in _PLACE.split(template)[::2]:
+        _, opening, after = between.partition("{{")
+        if opening:
+            raise NodeError.from_problem(
+                template_braces_without_name(start=_shown(opening + after))
+            )
+    values: dict[str, Any] = {}
+    for place in _PLACE.finditer(template):
+        name = _name_in(place)
+        try:
+            _NAME.validate_python(name)
+        except ValidationError as invalid:
+            separators = invalid.errors()[0]["ctx"]["separators"]
+            raise NodeError.from_problem(
+                template_name_invalid(place=_shown(place[0]), separators=separators)
+            ) from None
+        if name == "template":
+            raise NodeError.from_problem(template_name_taken(place=_shown(place[0])))
+        description = f"The value to put where the template has {place[0]}."
+        values[name] = Annotated[_Value, Param(widget=Textarea(), description=description)]
+    return values
+
+
+@registry.node(
+    "text-template",
+    title="Fill in a template",
+    description="Puts values into a text, such as 'Dear {{name}}'. Each name in double braces becomes an input.",
+    compute_added_inputs=_values_in,
+    policy=Policy(costs_nothing=True),
+)
+def template(
+    template: Annotated[
+        str,
+        Param(
+            widget=Textarea(),
+            description="The text, with a name in double braces where a value goes, such as {{name}}.",
+        ),
+    ],
+    **values: object,
+) -> Annotated[str, Param(title="Text")]:
+    """Returns ``template`` with each name in double braces replaced by its value.
+
+    ``template`` decides which inputs the node has, so it must be a constant written in the graph. A name that is
+    there twice is one input.
+
+    A value is a text, a number, yes or no, or of any class with a ``__str__`` of its own. A text is written as it is,
+    and any other value as ``str(value)`` gives it. So a class says itself how it reads in a text.
+
+    There are no conditions and no loops in a template. Use a branch or a ``Series`` in the graph for those. Braces
+    in a value are left as they are.
+    """
+
+    def written(place: Match[str]) -> str:
+        value = values[_name_in(place)]
+        # a member of a (str, Enum) is its text, and str() would give its name
+        return value if isinstance(value, str) else str(value)
+
+    return _PLACE.sub(written, template)
 
 
 @registry.node(
