@@ -629,6 +629,13 @@ def _every_event() -> list[Any]:
     return [*streamed, *built]
 
 
+def _events_of(event_class: Any) -> list[Any]:
+    type_ = event_class.model_fields["type"].default
+    events = [event for event in _every_event() if event.type == type_]
+    assert events, f"no {type_} event to test"
+    return events
+
+
 def test_a_node_complete_of_a_frame_with_floats_that_are_not_finite_is_a_small_summary_in_strict_json():
     by_node = {
         event.loc[0]: event for event in _streamed_events() if isinstance(event, NodeComplete)
@@ -652,17 +659,19 @@ def test_a_node_complete_of_a_frame_with_floats_that_are_not_finite_is_a_small_s
     }
 
 
-@pytest.mark.parametrize("event", _every_event(), ids=lambda event: event.type)
-def test_every_event_writes_itself_as_json_and_a_strict_parser_reads_it(event):
-    document = _strict(event.model_dump_json())
+@pytest.mark.parametrize("event_class", EVENT_CLASSES, ids=lambda event_class: event_class.__name__)
+def test_every_event_writes_itself_as_json_and_a_strict_parser_reads_it(event_class):
+    for event in _events_of(event_class):
+        document = _strict(event.model_dump_json())
 
-    assert document == _strict(TypeAdapter(Event).dump_json(event))
-    assert document == _strict(json.dumps(event.model_dump(mode="json"), allow_nan=False))
+        assert document == _strict(TypeAdapter(Event).dump_json(event))
+        assert document == _strict(json.dumps(event.model_dump(mode="json"), allow_nan=False))
 
 
-@pytest.mark.parametrize("event", _every_event(), ids=lambda event: event.type)
-def test_every_event_reads_back_from_its_json_as_an_equal_event(event):
-    assert TypeAdapter(Event).validate_json(event.model_dump_json()) == event
+@pytest.mark.parametrize("event_class", EVENT_CLASSES, ids=lambda event_class: event_class.__name__)
+def test_every_event_reads_back_from_its_json_as_an_equal_event(event_class):
+    for event in _events_of(event_class):
+        assert TypeAdapter(Event).validate_json(event.model_dump_json()) == event
 
 
 def test_an_event_that_hands_over_the_run_equals_one_with_the_same_record_and_no_run():
@@ -697,12 +706,6 @@ def test_a_model_with_an_event_field_names_the_union_event_in_its_json_schema():
 
     assert schema["properties"]["event"] == {"$ref": "#/$defs/Event"}
     assert schema["$defs"]["Event"]["discriminator"]["propertyName"] == "type"
-
-
-def test_every_event_type_is_covered_above():
-    assert {event.type for event in _every_event()} == {
-        event_class.model_fields["type"].default for event_class in EVENT_CLASSES
-    }
 
 
 # --- the reference's quick start ---------------------------------------------

@@ -4656,8 +4656,8 @@ async def test_a_run_answered_while_its_last_resume_call_still_writes_its_end_is
         await worker.answer(run_id, {waiting.id: True}, allows=EVERY_RUN)
         store.answer_end.set()
         await asyncio.to_thread(gates["per_item_called"].wait, 5)
+        asyncio.get_running_loop().call_later(0.1, gates["second"].set)
     row = store.rows[run_id]
-    gates["second"].set()
     # The answered resume call is handed back like any other, though the first one's end came back after it began.
     assert (row.status, row.owner, row.lease_until) == ("running", None, 0.0)
     assert errors == []

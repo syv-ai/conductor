@@ -512,6 +512,7 @@ What is `RefusalRoute` for? A caller may send something wrong, such as a number 
 * [How it works](OVERVIEW.md): how loops, branches and pauses run, on one page.
 * [A graph inside a graph](subgraphs.md): use a whole graph as one node of another.
 * [Serving runs over HTTP](serving-runs.md): routes for FastAPI. Then [Many workers](many-workers.md), on what a deploy or a stopped server does to your runs, and [Runs in your own database](runs-in-your-database.md), on keeping them in a table of yours.
+* [A model in your graph](model-in-a-graph.md): ask a language model in a node, and let it ask a person.
 * [Nodes as an agent's tools](agents.md): give your nodes to a Pydantic AI agent, and let a question from a node pause it.
 * [Illustrated pages](explainers.md): each part of conductor, with diagrams and examples you can step through.
 * [Glossary](glossary.md): the words on these pages, in short.
