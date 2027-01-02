@@ -186,6 +186,9 @@ def _tool(
         json_schema=_schema_of(graph, names),
         takes_ctx=True,
         args_validator=check,
+        # OpenAI's strict mode refuses an input with no type, and with it the whole request. Pydantic AI chooses that
+        # mode by itself for a tool whose every input is required.
+        strict=False if any(port.takes_any for port in graph.inputs.values()) else None,
         metadata={
             **node.model_dump(
                 mode="json", include={"id", "version", "category", "tags", "extra", "asks"}
