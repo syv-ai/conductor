@@ -75,7 +75,7 @@ from typing import TypedDict
 
 import polars as pl
 from conductor import NodeRegistry, Policy, Series, Table, make_graph
-from pydantic_ai.exceptions import ModelAPIError
+from pydantic_ai.capabilities import TRANSIENT_MODEL_ERRORS
 
 registry = NodeRegistry()
 
@@ -109,7 +109,7 @@ class Reading:
 
 @registry.node(
     "read-receipt",
-    policy=Policy(concurrency=4, retries=2, retry_on=(ModelAPIError,), attempt_timeout=60, on_failure="skip"),
+    policy=Policy(concurrency=4, retries=2, retry_on=TRANSIENT_MODEL_ERRORS, attempt_timeout=60, on_failure="skip"),
 )
 async def read_receipt(document: Document) -> Reading:
     """Reads a receipt with a language model."""
@@ -126,8 +126,8 @@ The function reads one document, and knows nothing about the others.
 The [`Policy`](glossary.md#policy) says the rest:
 
 - `concurrency=4`: up to four documents are read at once.
-- `retries=2` and `retry_on=(ModelAPIError,)`: if the model's provider answers with an error, such as "too many requests", or can't be reached, try again, up to two times.
-- `attempt_timeout=60`: give up on a call after a minute. That counts as a try too, so a slow document can cost three calls.
+- `retries=2` and `retry_on=TRANSIENT_MODEL_ERRORS`: if the model's provider says "too many requests", has an error of its own, or can't be reached, try again, up to two times. A wrong key isn't tried again, since that fails every time. The provider's client may also try again by itself, within each of these tries. Those of OpenAI and Anthropic do, twice.
+- `attempt_timeout=60`: give up on a call after a minute. That counts as a try too, so a slow document can take three minutes, and cost you each time.
 - `on_failure="skip"`: if the call for one document fails in the end, go on with the others.
 
 The last node takes all the rows, and makes the table:
@@ -235,6 +235,7 @@ Conductor [reuses](glossary.md#reuse) a call that gets the same input as last ti
 
 ## Make it yours
 
+- **More from the model.** Keep an eye on what it costs, give it tools, or let it ask a person. See [A model in your graph](model-in-a-graph.md).
 - **Real files.** Read them in a node, or before you start the run. If they are large, pass their ids around, and let `read_receipt` open them. Then give a file that changes a new id, or its old answer is used again. See [Large values](nodes-types.md#large-values).
 - **Somebody checks the result.** Let a node [ask a person](nodes-asking.md) about a receipt with a total over 5000.
 - **Show how far it is.** `run.stream()` gives you an event for each call that is done. See [How it works](OVERVIEW.md).

@@ -127,6 +127,7 @@ If a normal function with a `for` loop does the job, write that. And conductor h
 - **[A run is JSON](getting-started.md#save-it-and-answer-later).** Save it, and go on in another process, even after a deploy.
 - **[A mistake has a place](getting-started.md#when-something-is-wrong).** An editor can show it right on the node, in your own words.
 - **[Runs over HTTP](serving-runs.md).** You get routes for FastAPI that start, follow and answer runs, on as many servers as you need.
+- **[A model in your graph](model-in-a-graph.md).** A language model fills in the outputs of a node, and asks a person when it has to.
 - **[Nodes as an agent's tools](agents.md).** A Pydantic AI agent can call your nodes, and it pauses when one asks a person.
 - **Your app stays yours.** Conductor needs Pydantic, Polars and two small typing packages. You pick the web framework, the database and the login.
 

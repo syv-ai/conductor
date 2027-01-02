@@ -249,7 +249,7 @@ If nobody is listening, the values are dropped. That's fine: your node doesn't h
 An agent is a model that calls tools. What if each tool is a whole graph?
 
 !!! tip
-    Do you use Pydantic AI? Then it's already made. See [Nodes as an agent's tools](agents.md). Read on if you want to build it yourself.
+    Do you use Pydantic AI? Then it's already made. See [A model in your graph](model-in-a-graph.md). Read on if you want to build it yourself.
 
 First, compile the graphs the agent may use. Do it once, outside the node:
 

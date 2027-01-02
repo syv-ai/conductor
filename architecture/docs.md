@@ -5,7 +5,7 @@ The docs are a site, which Zensical builds from `docs/`. `zensical.toml` has its
 - `README.md` is the page on GitHub and PyPI: what conductor is, one graph, and where to read on. `docs/index.md` is the front page of the site.
 - `docs/getting-started.md` is the first page to follow, and `docs/work-with-an-agent.md` is for somebody whose coding agent writes the code.
 - `docs/example-*.md` are three whole programs, each on a page.
-- `docs/writing-nodes.md` and `docs/nodes-*.md` are for node authors; `docs/OVERVIEW.md`, `docs/subgraphs.md`, `docs/serving-runs.md`, `docs/many-workers.md`, `docs/runs-in-your-database.md`, `docs/agents.md` and `docs/agent-chat.md` each teach one part.
+- `docs/writing-nodes.md` and `docs/nodes-*.md` are for node authors; `docs/OVERVIEW.md`, `docs/subgraphs.md`, `docs/serving-runs.md`, `docs/many-workers.md`, `docs/runs-in-your-database.md`, `docs/model-in-a-graph.md`, `docs/agents.md` and `docs/agent-chat.md` each teach one part.
 - `docs/glossary.md` has conductor's words in short. A page links a word to it the first time it uses it.
 - `docs/upgrading-to-5.0.md` takes a host from 4.x to 5.0, `docs/upgrading-to-4.0.md` one from 3.0 to 4.0, and `docs/upgrading-to-3.0.md` one from 2.12 to 3.0. They are the pages that say what the version before did. The reasons stay in `CHANGELOG.md`, and each table a host follows is in the guide alone.
 - `docs/explainers/` has the illustrated HTML pages, one per part of the engine, listed by `docs/explainers.md`. `scripts/docs/explainers.py` writes in the data two of them show when the docs are built.

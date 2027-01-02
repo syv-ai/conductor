@@ -229,6 +229,10 @@ What you want to know about a run later, such as who started it. You give it whe
 
 ## Agents
 
+### Language model
+
+A program that reads text and writes text, such as Claude. You call it over the network, and pay for what it reads and writes. A node can [ask one](model-in-a-graph.md).
+
 ### Agent
 
 A language model that calls tools until it has an answer.
@@ -243,4 +247,4 @@ A group of tools you give an agent. `NodeToolset` makes one from your nodes.
 
 ### Skill
 
-Instructions a coding agent reads to do one kind of task well. Conductor brings [two of them](work-with-an-agent.md).
+Instructions an agent reads to do one kind of task well. Conductor brings [two of them](work-with-an-agent.md) for your coding agent. An agent in your app [can have skills too](agents.md#skills).
