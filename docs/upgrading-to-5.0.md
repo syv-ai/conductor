@@ -1,10 +1,19 @@
 # Upgrading from 4.x to 5.0
 
-This page is for a host on conductor 4.7. On 3.0, [upgrade to 4.0](upgrading-to-4.0.md) first. The [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md) has the reason for each change, and what is new.
+Does your app run on conductor 4.7? This page takes it to 5.0, one step at a time.
+
+If you are on an earlier 4.x, upgrade to 4.7 first. If you are on 3.0, [upgrade to 4.0](upgrading-to-4.0.md) first.
+
+Most of the work is in your code, and a type checker finds much of it for you. You do it on a branch, while 4.7 still runs. Then there is one deploy, where you stop the old [workers](glossary.md#worker) before you start the new ones.
+
+!!! warning
+    If you keep runs, there is no way back without a backup. 4.x can't read a run that 5.0 has written, not even one that is done. So don't skip the backup in step 9.
+
+If you have stored graphs, four ready-made nodes need a closer look: `control-decide`, `control-choose`, `control-switch` and `text-join`. Graphs that use them have to be rewritten, and there is a function for it below. Below, they are called "the four nodes".
+
+You don't have to read the whole page. Follow the steps, and skip those that aren't about you. If you want to know why something changed, or what is new, it's in the [changelog](https://github.com/syv-ai/conductor/blob/main/CHANGELOG.md).
 
 ## The steps
-
-"The four nodes" are `control-decide`, `control-choose`, `control-switch` and `text-join`.
 
 | | While 4.7 still runs | Skip it if |
 |---|---|---|
@@ -18,13 +27,16 @@ This page is for a host on conductor 4.7. On 3.0, [upgrade to 4.0](upgrading-to-
 | | **On the day of the deploy** | |
 | 7 | [Stop new runs, and finish or cancel the old ones](#stop-new-runs-and-finish-the-old-ones) of the graphs you rewrite | you have none of the four nodes |
 | 8 | [Stop every 4.x worker](#stop-the-4x-workers-first) | you have no worker |
-| 9 | Rewrite the stored graphs, and keep a copy of the old ones, in case you go back. Put the code and the clients out | |
+| 9 | Back up the runs and their events, and the stored graphs, now that nothing writes. Then rewrite the stored graphs, and put the code and the clients out | |
 
-**No error** marks a change that nothing tells you about. Search your code for those.
+!!! warning "Look for **No error**"
+    Some changes give no error: your code still runs, and does something else. They are marked **No error** on this page. Nothing will tell you about them, so search your code for those.
 
 ### Find what is left
 
-A type checker, such as `mypy`, lists the calls and arguments that are gone, and each missing `await` whose result you read. So run it as soon as 5.0 is installed. Your tests find a missing `await` whose result nobody reads, if you run them like this:
+Run a type checker, such as `mypy`, as soon as 5.0 is installed. It lists the calls and arguments that are gone, and each missing `await` whose result you read.
+
+It doesn't see a missing `await` whose result nobody reads. Your tests find those, if you run them like this:
 
 ```bash
 pytest -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning
@@ -34,7 +46,10 @@ pytest -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarnin
 
 ### Find the graphs and the runs
 
-This runs on 4.7. `changes` says whether a stored graph has one of the four nodes that 5.0 reads in another way, or uses a registered subgraph that has one. `runs_to_end` lists the runs of such graphs in the worker's table, but for those that ended for good:
+Start here, while you are still on 4.7. This code finds what you have to do something about:
+
+- `changes` tells you if a stored graph has one of the four nodes that 5.0 reads in another way, or uses a registered [subgraph](glossary.md#subgraph) that has one.
+- `runs_to_end` lists the [runs](glossary.md#run) of such graphs in the worker's table, but for those that ended for good.
 
 ```python
 import json
@@ -71,11 +86,11 @@ def runs_to_end(connection: Any, registry: NodeRegistry[Any]) -> Iterator[tuple[
             yield run_id, status
 ```
 
-Give it `sqlite3.connect("runs.db")`, or `psycopg.connect(...)` for Postgres, and a registry with all your nodes, as they are in 4.7. Put your table's name in `RUNS`, if it has another.
+Give it `sqlite3.connect("runs.db")`, or `psycopg.connect(...)` for Postgres, and a [registry](glossary.md#registry) with all your nodes, as they are in 4.7. If your table has another name, put it in `RUNS`.
 
 ### Stop new runs, and finish the old ones
 
-Users go on starting runs until 4.7 stops. So first put this on the router in 4.7, and on each route of your own that starts a run. Questions can still be answered:
+People go on starting runs until 4.7 stops. So first put this on the router in 4.7, and on each route of your own that starts a run. Questions can still be answered:
 
 ```python
 from fastapi import HTTPException, Request
@@ -89,9 +104,9 @@ def no_new_runs(request: Request) -> None:
 # app.include_router(run_router(...), dependencies=[Depends(no_new_runs)])
 ```
 
-Then finish the runs `runs_to_end` lists, or cancel them with `worker.cancel(run_id, allows=lambda metadata: True)`, until it lists none. Start a cancelled one again on 5.0, as a new run of the rewritten graph.
+Then finish the runs that `runs_to_end` lists, or cancel them with `worker.cancel(run_id, allows=lambda metadata: True)`, until it lists none. You can start a cancelled one again on 5.0, as a new run of the rewritten graph.
 
-This is what 5.0 does with a run you leave:
+What if you leave one? This is what 5.0 does with it:
 
 | The run is | In the worker's store, with the node in the graph itself | With the node in a subgraph you rewrote |
 |---|---|---|
@@ -104,9 +119,11 @@ This is what 5.0 does with a run you leave:
 - **No error:** a `text-join` in the graph itself that has no `separator` is not refused. Its run goes on, and joins by a blank line if it hadn't joined yet. So does a run made from it with `again`.
 - A run you saved yourself, with `run.to_json()`, no longer loads, a complete one too: it is `saved_run_of_another_graph`, wherever the node is. Keep `run.outputs_to_json()` of those you still show.
 
-The runs of every other graph carry on, also those that use a subgraph you didn't rewrite. The database needs no change.
+Runs of all your other graphs carry on, also those that use a subgraph you didn't rewrite. And the database needs no change.
 
 ### Rewrite the graphs
+
+This is what changed in the four nodes:
 
 | Node | 4.7 | 5.0 |
 |---|---|---|
@@ -120,7 +137,9 @@ The runs of every other graph carry on, also those that use a subgraph you didn'
 | `text-join` | with no `separator`, joins by `", "` | by a blank line. **No error** |
 | | any `separator` | one of `"\n\n"`, `"\n"`, `" "`, `", "` and `""` |
 
-This function does it, for a record as the JSON you stored. Run it once on every graph, the ones you use as subgraphs too, and only on graphs from 4.7.
+You don't have to do it by hand. This function rewrites a [graph record](glossary.md#graph-record), as the JSON you stored.
+
+Run it once on every graph, the ones you use as subgraphs too. Run it only on graphs from 4.7:
 
 ```python
 from copy import deepcopy
@@ -169,7 +188,7 @@ def for_5_0(record: dict[str, Any]) -> dict[str, Any]:
     return new
 ```
 
-Then compile each graph on 5.0 and read its `problems`. Look for these yourself:
+Then compile each graph on 5.0, and read its `problems`. There are a few things the function can't decide for you, so look for these yourself:
 
 - **A `separator` that isn't one of the five** is `invalid_value`. Pick one of them, or write a node of your own. One that comes from a graph input or an edge is refused first when the graph runs.
 - **An empty `cases`** is `invalid_value`. Every value went to `other`, so wire what gives `value` past the node.
@@ -179,6 +198,8 @@ Then compile each graph on 5.0 and read its `problems`. Look for these yourself:
 ## Calls in Python
 
 ### The calls that run a graph are awaited
+
+You `await` them in an `async def`. In plain code, each has a twin whose name ends in `_sync`:
 
 ```diff
  # in plain code, such as a script or a test
@@ -194,13 +215,19 @@ Then compile each graph on 5.0 and read its `problems`. Look for these yourself:
 +run = await run.resume(context=ctx)
 ```
 
-`run.stream()` and the worker's methods are as they were. A node that is a `def` and runs a graph calls `graph.run_sync`.
+`run.stream()` and the worker's methods are as they were. If a node is a plain `def` and runs a graph, it calls `graph.run_sync`.
 
-A call you miss calls no node. Reading its result fails with `'coroutine' object has no attribute 'outputs'`. **No error** if you don't read it: Python only warns that `coroutine 'Graph.run' was never awaited`. [Step 6](#find-what-is-left) finds both.
+What happens if you miss one? No node is called, and reading the result fails with `'coroutine' object has no attribute 'outputs'`.
+
+**No error** if you don't read the result: Python only warns that `coroutine 'Graph.run' was never awaited`. [Step 6](#find-what-is-left) finds both.
 
 ### A run asked to hand back and to cancel is handed back
 
-Only for a host that gives `run.stream()` both `cancel=` and `hand_back=`. **No error:** with both set, `cancel` won, and the run ended `cancelled`. Now the stream ends with a `run_checkpoint` whose run is `running`, or with a `run_end` if every call was done by then. So where a user's cancel and a shutdown can come together, look at your own `cancel` afterwards:
+This is only for you if you give `run.stream()` both `cancel=` and `hand_back=`.
+
+**No error:** in 4.7, `cancel` won when both were set, and the run ended `cancelled`. Now the stream ends with a `run_checkpoint` whose run is `running`, or with a `run_end` if every call was done by then.
+
+So if a user's cancel and a shutdown can come at the same time, look at your own `cancel` afterwards:
 
 ```python
 from threading import Event as ThreadEvent
@@ -217,11 +244,13 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
     return run.cancel() if cancelled.is_set() else run
 ```
 
-`cancel` leaves a run that has ended for good as it is. The worker does all this itself.
+`run.cancel()` leaves a run that has ended for good as it is. If you use the worker, it does all this for you.
 
 ### What a run is made by, and its new names
 
-`Run(graph, inputs)` makes a run, and `graph.run(inputs)` makes one and runs it. The old names are gone, so a type checker finds each:
+`Run(graph, inputs)` makes a run. `graph.run(inputs)` makes one and runs it.
+
+The old names are gone, so a type checker finds each of them:
 
 | 4.7 | 5.0 |
 |---|---|
@@ -237,7 +266,7 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 | `registry.with_titles(...)` | `registry.reword(...)` |
 | `PROBLEMS.with_sentences(...)` | `PROBLEMS.reword(...)` |
 
-**No error:** a run never changes in place, as before, and `run.cancel()` alone on a line changes nothing. Keep what each gives back:
+**No error:** a run still never changes in place. So `run.cancel()` alone on a line does nothing. Keep what each call gives back:
 
 ```diff
 -run = run.with_cancel()
@@ -251,6 +280,8 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 
 ### An estimate is a call of its own
 
+To count the calls a run would make, there is now a method for it:
+
 ```diff
 -progress = graph.run(inputs, context=ctx, only_costs_nothing=True).progress
 +progress = graph.estimate_sync(inputs)
@@ -259,9 +290,13 @@ async def run_until_stopped(run: Run, cancelled: ThreadEvent, shutting_down: Thr
 +progress = graph.estimate_sync({**run.inputs, **changed}, previous=run)
 ```
 
-It gives the progress, not a run. It takes no context, and the other arguments of `graph.run` that an estimate can use. In an `async def`, `await graph.estimate(...)`. For a run you have already, `run.estimate()` does the same.
+It gives you the progress, not a run. It takes no context, but it does take the other arguments of `graph.run` that an estimate can use.
+
+In an `async def`, write `await graph.estimate(...)`. If you have a run already, `run.estimate()` does the same.
 
 ### A run that has no outputs raises `RunError`
+
+If you read the outputs of a run that isn't complete, catch another exception than before:
 
 ```diff
  try:
@@ -271,11 +306,11 @@ It gives the progress, not a run. It takes no context, and the other arguments o
      show(run.status)
 ```
 
-- It is raised by `run.outputs` and `run.outputs_to_json()` of a run that isn't complete, and where a value can't be written as JSON: by `run.to_json()`, `run.outputs_to_json()`, `run.results_to_json()`, `run.waiting` and `run.asked`.
-- It is no `ValueError`. So a FastAPI route that lets it through answers 500, where it was a 422. Read `run.cause` first if a client should be told why.
+- You get it from `run.outputs` and `run.outputs_to_json()` of a run that isn't complete, and where a value can't be written as JSON: by `run.to_json()`, `run.outputs_to_json()`, `run.results_to_json()`, `run.waiting` and `run.asked`.
+- It isn't a `ValueError`. So a FastAPI route that lets it through answers 500, where it was a 422. If a client should be told why, read `run.cause` first.
 - **No error:** add it to `Policy(retry_on=...)` of a node that runs a graph inside it, if you had `InvalidCallError` there.
 
-Inputs a graph refuses are an `InvalidCallError`, as before.
+When a graph refuses its inputs, that's still an `InvalidCallError`.
 
 ### Other calls
 
@@ -288,11 +323,13 @@ Inputs a graph refuses are an `InvalidCallError`, as before.
 | `check_registry([node, ...])` | `check_registry(registry)` |
 | `Graph.compile(record, wrapper)`, with an object that wraps a registry | Give it the registry. Inputs are a `Mapping` too |
 
-`registry.upgrade(record)`, with no node id, moves every node of a graph at once.
+New: `registry.upgrade(record)`, with no node id, moves every node of a graph at once.
 
 ## Nodes and registries
 
 ### What most hosts have
+
+These four are the ones you are most likely to meet:
 
 ```diff
 -raise NodeError("No rate.", code="no_rate")
@@ -316,6 +353,8 @@ Inputs a graph refuses are an `InvalidCallError`, as before.
 
 ### What some hosts have
 
+These are rarer. Look down the first column, and stop at what you use:
+
 | 4.7 | 5.0 |
 |---|---|
 | `control.decision`, and places such as `"control-decide.if_true"` in `make_graph` | `control.if_` and `"control-if.then"`. `control.Decided` is gone |
@@ -332,11 +371,19 @@ Inputs a graph refuses are an `InvalidCallError`, as before.
 | `type Size = Annotated[str, Param(constant_only=True)]` | It now counts, so an edge into such an input is refused. Its `title` and `choices` count too |
 | a `compute_outputs` hook with a parameter annotated `type` | It gets the type of a graph input, where it got `Any` |
 
-Nothing else in a node has to change. New, if you want it: a node may be an [`async def`](writing-nodes.md#calling-an-async-client), `title` and `description` may be left out, a model or a dataclass needs no `@host_type` and needn't be frozen, and pydantic's `Field` works in a hint.
+Nothing else in your nodes has to change.
+
+!!! tip "New in 5.0, if you want it"
+    - A node may be an [`async def`](nodes-context.md#calling-an-async-client).
+    - You may leave out `title` and `description`.
+    - A model or a dataclass needs no `@host_type`, and it needn't be frozen.
+    - pydantic's `Field` works in a type hint.
 
 ## Your own words for problems
 
-`reword`, which was `with_sentences`, refuses a type or a `{key}` that is gone, so it finds these for you. **No error** where your code compares `problem.type` or reads `problem.ctx`.
+Do you show people your own text in place of conductor's? Then `reword`, which was `with_sentences`, finds most of this for you: it refuses a type or a `{key}` that is gone.
+
+**No error** where your code compares `problem.type` or reads `problem.ctx`. Look those up here:
 
 | 4.7 | 5.0 |
 |---|---|
@@ -356,7 +403,7 @@ Nothing else in a node has to change. New, if you want it: a node may be an [`as
 
 `words(problem, name=...)` puts your title in place of `{graph_input}` or `{input}`. So write `{graph_input}` for `{name}` in a kind of your own that is about a graph input.
 
-This finds the types in code, and in files of texts:
+To find the types in your code, and in files of texts, search for them:
 
 ```bash
 rg 'no_such_run|graph_output_not_found|edge_names_missing_node|graph_output_names_missing_node|graph_input_not_declared|case_named_other|invalid_record\b|host_type_not_supported|run_not_complete_ended'
@@ -364,9 +411,13 @@ rg 'no_such_run|graph_output_not_found|edge_names_missing_node|graph_output_name
 
 ## An editor or another client
 
-This is for what reads `graph.describe()`, `registry.describe()` and `definition.describe()` in Python, or `GET /nodes`, `POST /compile`, a run and its events over HTTP.
+This part is for code that reads conductor's JSON. In Python, that's `graph.describe()`, `registry.describe()` and `definition.describe()`. Over HTTP, it's `GET /nodes`, `POST /compile`, a run and its events.
+
+If nothing of yours does, go on to [the worker](#the-worker-the-routes-and-fastapi).
 
 ### Lists that are now by name
+
+You no longer have to search a list for a node or an input. Look it up by its name:
 
 ```diff
 -const node = palette.nodes.find((node) => node.id === "shout");
@@ -378,13 +429,18 @@ This is for what reads `graph.describe()`, `registry.describe()` and `definition
 +for (const output of Object.values(node.outputs)) draw(output);
 ```
 
-These are `nodes` and `types` of the palette, and `inputs` and `outputs` of a node, in the palette and in a graph. `questions` of a waiting call is a list, as before.
+That goes for `nodes` and `types` of the palette, and for `inputs` and `outputs` of a node, in the palette and in a graph. `questions` of a waiting call is still a list.
 
-The keys are in order. Don't store a description in a `jsonb` column, which sorts them. JavaScript puts keys such as `"10"` first, so start names with a letter.
+!!! warning
+    The keys are in order, so mind what may change it. A `jsonb` column sorts them, so don't store a description in one. And JavaScript puts keys such as `"10"` first, so start names with a letter.
 
 ### The ports of `control-if`
 
-The palette no longer lists them, since its `cases` decide them: `takes_added_inputs` and `computes_outputs` are `true`. So an editor reads the ports of each `control-if` from the compiled graph, `POST /compile` or `graph.describe()`, as it does for a `control-switch`. `cases` of both is a list of objects with a `name` and a `title`, so give it a control that writes those.
+The palette no longer lists the [ports](glossary.md#port) of `control-if`, since its `cases` decide which it has. Instead, `takes_added_inputs` and `computes_outputs` are `true`.
+
+So your editor reads the ports of each `control-if` from the compiled graph, with `POST /compile` or `graph.describe()`, as it does for a `control-switch`.
+
+`cases` of both is a list of objects with a `name` and a `title`, so give it a control that writes those.
 
 ### Keys with another value
 
@@ -409,11 +465,16 @@ A `$ref` inside `json_schema.items` points into `json_schema.$defs`.
 
 An editor that writes a graph input must keep two new keys it may have, [`type` and `columns`](OVERVIEW.md#the-type-of-a-graph-input).
 
-**Questions that waited before the upgrade** keep the old `json_schema` in `GET /runs/{id}` and in `worker.read`, and stored events keep it for good. So let them be answered before the editor changes, or take them from `(await worker.load(run_id, allows=...)).waiting`, which has the new form. The answers are the same either way.
+**Questions that waited before the upgrade** keep the old `json_schema` in `GET /runs/{id}` and in `worker.read`, and stored events keep it for good. The answers are the same either way. But to show the question, do one of these:
+
+- Let them be answered before you change the editor.
+- Take them from `(await worker.load(run_id, allows=...)).waiting`, which has the new form.
 
 ### Where a problem is
 
-The `loc` is the path in what was sent. **No error** for code that reads it. Here `shout` is a node with the input `mark`, and `approve` a node that asks.
+A problem's `loc` is now the path in what you sent. **No error** for code that reads it, so search for `.loc`.
+
+In this table, `shout` is a node with the input `mark`, and `approve` is a node that asks:
 
 | The problem | `loc` in 4.7 | `loc` in 5.0 |
 |---|---|---|
@@ -433,7 +494,7 @@ The `loc` is the path in what was sent. **No error** for code that reads it. Her
 | of a node `registry.upgrade` doesn't find | `["shout"]` | `["node_id"]` |
 | `context_missing` | `["shout", "ctx"]` | `["context"]`, with the node in `ctx.node_id` |
 
-An error in `problem.ctx["errors"]` has a `loc` of its own, inside the value. It has changed for a table given as JSON, `{"columns": [...]}`. Here `amount` is the second column:
+An error in `problem.ctx["errors"]` has a `loc` of its own, inside the value. That one has changed for a table given as JSON, `{"columns": [...]}`. Here `amount` is the second column:
 
 | The error | `loc` in 4.7 | `loc` in 5.0 |
 |---|---|---|
@@ -441,7 +502,7 @@ An error in `problem.ctx["errors"]` has a `loc` of its own, inside the value. It
 | of a whole column | `["amount"]`, or `[1]` if it has no `type` | `["columns", 1]` |
 | of a column left out | `["amount"]` | `["columns"]` |
 
-That of a table given as rows is the same, `[0, "amount"]`.
+For a table given as rows, it's still `[0, "amount"]`.
 
 In `run.cause`, `run.failed_calls`, events and `waiting`, a problem still names the call, `["shout", 1]`. Only a run that couldn't go on at all has the place a refused call has.
 
@@ -470,9 +531,13 @@ Over HTTP, `body` is in front, or `path` for the id in the address:
 
 ### Stop the 4.x workers first
 
-Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can't read a run that 5.0 wrote. Where the two share a table, each ends a run as `failed` if it takes up one with a node that only the other has, such as `control-if` or `control-decide`.
+Stop every 4.x worker before the first 5.0 worker starts. A 4.x worker can't read a run that 5.0 wrote.
+
+And if the two share a table, each of them may take a run with a node that only the other one has, such as `control-if` or `control-decide`. That run ends `failed`.
 
 ### The worker's `context` is an async context manager
+
+Your function now yields the context, where it returned it:
 
 ```diff
 -def context(run_id: str, metadata: dict[str, str], stop: Event) -> Services:
@@ -482,10 +547,10 @@ Stop every 4.x worker before the first 5.0 worker starts, since a 4.x worker can
 +    yield Services(metadata["user"], stop)
 ```
 
-It is called on your event loop, where it was called on a thread. So:
+It's called on your event loop now, and not on a thread. So:
 
 - Read a database that blocks with `await asyncio.to_thread(...)`.
-- If the context held your event loop, so that a node could call an async client, make that node an [`async def`](writing-nodes.md#calling-an-async-client) and take the loop out. A script or a test that kept a loop on a thread for such a node can drop both, since `run_sync` calls an `async def` node by itself:
+- If the context held your event loop, so that a node could call an async client, make that node an [`async def`](nodes-context.md#calling-an-async-client) and take the loop out. A script or a test that kept a loop on a thread for such a node can drop both, since `run_sync` calls an `async def` node by itself:
 
 ```diff
 -def rate(ctx: Context[Services], currency: str) -> float:
@@ -494,7 +559,9 @@ It is called on your event loop, where it was called on a thread. So:
 +    return await ctx.rates.get(currency)
 ```
 
-[What a node gets](serving-runs.md#what-a-node-gets) has more. An estimate no longer calls `context`.
+An estimate no longer calls `context`.
+
+[What a node gets](serving-runs.md#what-a-node-gets) has more on it.
 
 ### Routes of your own
 
@@ -506,3 +573,9 @@ It is called on your event loop, where it was called on a thread. So:
 
 - A JSON body with a key written twice is a 422, on your own routes on `RefusalRoute` too.
 - A run whose `nodes_for` or `context` raised one of conductor's errors has the cause `raised_outside_a_node`. The log has the error.
+
+## Recap
+
+1. On 4.7: find the graphs and the runs that use the four nodes.
+2. On a branch: change your code, run a type checker and your tests, and rewrite the graphs on a copy.
+3. On the day: stop new runs, finish the old ones, stop every 4.x worker, back up the runs and the graphs, rewrite the stored graphs, and start 5.0.

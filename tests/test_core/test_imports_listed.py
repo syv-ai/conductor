@@ -1,7 +1,7 @@
 """A name is imported from a module of conductor only if the module's ``__all__`` lists it.
 
 A package's ``__init__.py`` is its surface, and its ``__all__`` says what is on it. This test reads every
-``from conductor... import name`` in ``packages/``, ``tests/`` and ``docs/hooks/`` and checks each name against that list. A submodule
+``from conductor... import name`` in ``packages/``, ``tests/`` and ``scripts/docs/`` and checks each name against that list. A submodule
 imported by name is a module, not a name on the surface, and is allowed. A relative import stays inside its own
 package, so it is not checked.
 """
@@ -49,7 +49,7 @@ def _unlisted(path: Path) -> list[str]:
 def test_every_name_imported_from_conductor_is_one_its_module_lists() -> None:
     files = sorted(
         path
-        for folder in ("packages", "tests", "docs/hooks")
+        for folder in ("packages", "tests", "scripts/docs")
         for path in (ROOT / folder).rglob("*.py")
         if "__pycache__" not in path.parts
     )

@@ -6,8 +6,6 @@ of it, ``graph-record-and-compiling.html`` what compiling says of each broken re
 data: each has an empty ``<script type="application/json">`` with an id, and this hook runs the code and writes what
 it gives into it as the site is built (``_DATA``). So a page opened straight from disk shows no such data, and says
 where to find it.
-
-``mkdocs.yml`` names this file under ``hooks``.
 """
 
 from __future__ import annotations
@@ -42,7 +40,6 @@ from conductor import (
 )
 from conductor.about import problems_page
 from conductor.testing import REGISTRY_CHECK_PROBLEMS
-from mkdocs.structure.files import File, Files
 
 _ROOT = Path(__file__).parents[2]
 #: The id a section of the problems page has in the catalogue's data, by the section's title.
@@ -56,17 +53,10 @@ _SECTIONS = {
 }
 
 
-def on_files(files: Files, config: Any) -> Files:
-    """Replaces each illustrated page that has an empty data block by a copy with its data written in."""
-    for page in [
-        f for f in files if f.src_uri.startswith("explainers/") and f.src_uri.endswith(".html")
-    ]:
-        text = Path(page.abs_src_path).read_text()
-        filled = _filled(text)
-        if filled != text:
-            files.remove(page)
-            files.append(File.generated(config, page.src_uri, content=filled))
-    return files
+def write_explainers(docs: Path) -> None:
+    """Writes the data into each illustrated page in ``docs`` that has an empty block for it."""
+    for page in docs.glob("explainers/*.html"):
+        page.write_text(_filled(page.read_text()))
 
 
 def _filled(text: str) -> str:

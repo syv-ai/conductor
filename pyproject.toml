@@ -83,8 +83,7 @@ dev = [
     "hatchling>=1.27",
 ]
 docs = [
-    "mkdocs-material>=9.7.6",
-    "mkdocstrings[python]>=1.0.4",
+    "zensical>=0.1.8",
 ]
 
 # The packages of conductor._internal, top to bottom: a package imports only packages below it. Packages on one

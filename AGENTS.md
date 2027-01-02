@@ -11,7 +11,7 @@ uv run pytest <file> -q    # one file
 uvx ruff@0.17.0 check --fix .  # lint at the version the commit hook pins; CI runs `ruff check .`
 uvx ruff@0.17.0 format .       # format; CI runs `ruff format --check .`
 uv run mypy packages         # type-check, as CI does
-uv run --group docs mkdocs build --strict  # the docs, as CI builds them
+uv run --group docs python scripts/docs/build.py  # the docs site, as CI builds it, in site/
 ```
 
 CI runs ruff, mypy, pytest and the docs build on every PR, and pytest on Python 3.12 and 3.14. A test whose point is a wall-clock bound is marked `slow`, and CI deselects it.

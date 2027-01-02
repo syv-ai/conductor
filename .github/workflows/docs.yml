@@ -1,7 +1,7 @@
 name: Docs
 
-# The strict docs build. Kept apart from ci.yml, which lints and tests the packages,
-# so a change to the packages alone can be checked before the docs that describe it are written.
+# The docs site: built on every PR, and put on GitHub Pages from main. Kept apart from ci.yml, which lints and tests
+# the packages, so a change to the packages alone can be checked before the docs that describe it are written.
 
 on:
   push:
@@ -10,7 +10,8 @@ on:
 
 concurrency:
   group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  # a PR's newest commit is the one to build, while a deploy from main is never stopped halfway
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   docs:
@@ -22,4 +23,24 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/pyproject.toml"
       - name: Build the docs
-        run: uv run --group docs mkdocs build --strict
+        run: uv run --group docs python scripts/docs/build.py
+      - name: Keep the site for the deploy
+        if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: docs
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Put the site on GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

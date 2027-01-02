@@ -1,0 +1,30 @@
+/* The look of the illustrated pages (docs/explainers/), for the rest of the site. */
+:root, [data-md-color-scheme="default"] { --md-primary-fg-color: #2a4fd6; --md-accent-fg-color: #2a4fd6; --md-typeset-a-color: #2a4fd6; --c-ink: #142033; --c-ink-2: #48566a; --c-rule: #dbe1ea; --c-soft: #e3e9fc; --c-paper: #f3f5f8; --c-accent: #2a4fd6; --c-on: #fff; --c-slow: #b1530b; }
+[data-md-color-scheme="slate"] { --md-primary-fg-color: #8aa2ff; --md-accent-fg-color: #8aa2ff; --md-typeset-a-color: #9db1ff; --c-ink: #e5ebf3; --c-ink-2: #a8b4c4; --c-rule: #2a3749; --c-soft: #1c2747; --c-paper: #141c27; --c-accent: #8aa2ff; --c-on: #0d131b; --c-slow: #f2a463; }
+.md-typeset h1, .md-typeset h2 { font-family: "Iowan Old Style", Georgia, serif; font-weight: 400; letter-spacing: -.01em; color: var(--c-ink); }
+[data-md-color-scheme="slate"] .md-logo img { filter: invert(1); }
+
+/* the front page */
+.md-typeset .home-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 2.4rem; align-items: center; margin: .4rem 0 2.2rem; }
+.md-typeset .home-top h1 { font-size: clamp(2rem, 4.4vw, 2.9rem); line-height: 1.05; margin: 0 0 1rem; text-wrap: balance; }
+.md-typeset .home-top p { font-size: .9rem; color: var(--c-ink-2); }
+.md-typeset .home-graph { margin: 0; width: 100%; max-width: none; }
+.home-graph svg { width: 100%; height: auto; display: block; font: 500 13px ui-monospace, "SF Mono", Menlo, monospace; }
+.home-graph .edge path { fill: none; stroke: var(--c-ink-2); stroke-width: 1.5; marker-end: url(#arrow); }
+.home-graph marker path { fill: var(--c-ink-2); }
+.home-graph .node rect { fill: var(--c-accent); } .home-graph .node text { fill: var(--c-on); }
+.home-graph .given rect { fill: none; stroke: var(--c-ink-2); stroke-width: 1.5; } .home-graph .given text { fill: var(--c-ink); }
+.home-graph .value text { fill: var(--c-slow); font-size: 12px; }
+.md-typeset .home-graph figcaption { margin: .6rem 0 0; max-width: none; font-style: normal; font-size: .72rem; color: var(--c-ink-2); text-align: left; }
+.md-typeset .home-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.home-ways > div { background: var(--c-soft); border-radius: .6rem; padding: 1.2rem 1.4rem 1.3rem; }
+.md-typeset .home-ways h2, .md-typeset .home-code h2, .md-typeset .home-more h2 { margin-top: 0; }
+.md-typeset .home-code { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 2.4rem; margin-top: 3rem; align-items: start; }
+.home-code .highlight { margin-top: 0; }
+.md-typeset .home-ways .md-button--primary { color: var(--c-on); }
+.md-typeset .home-more { margin-top: 3rem; }
+.md-typeset .home-more ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem 2rem; list-style: none; margin: 0; padding: 0; }
+.md-typeset .home-more ul li { margin: 0; padding-top: .7rem; border-top: 1px solid var(--c-rule); color: var(--c-ink-2); }
+.md-typeset .home-more li strong { display: block; color: var(--c-ink); }
+@media (max-width: 60em) { .md-typeset :is(.home-top, .home-ways, .home-code) { grid-template-columns: minmax(0, 1fr); } .md-typeset .home-more ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 36em) { .md-typeset .home-more ul { grid-template-columns: minmax(0, 1fr); } }
