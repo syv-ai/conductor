@@ -257,10 +257,8 @@ def _values_in(template: str) -> dict[str, Any]:
             ) from None
         if name == "template":
             raise NodeError.from_problem(template_name_taken(place=_shown(place[0])))
-        description = f"The text or number to put where the template has {place[0]}."
-        values[name] = Annotated[
-            str | int | float, Param(widget=Textarea(), description=description)
-        ]
+        description = f"The value to put where the template has {place[0]}."
+        values[name] = Annotated[Any, Param(widget=Textarea(), description=description)]
     return values
 
 
@@ -279,12 +277,15 @@ def template(
             description="The text, with a name in double braces where a value goes, such as {{name}}.",
         ),
     ],
-    **values: str | int | float,
+    **values: Any,
 ) -> Annotated[str, Param(title="Text")]:
     """Returns ``template`` with each name in double braces replaced by its value.
 
     ``template`` decides which inputs the node has, so it must be a constant written in the graph. A name that is
     there twice is one input.
+
+    A value of any type is written as ``str(value)`` gives it. So a class of your own says how it reads in a text with
+    its ``__str__``.
 
     There are no conditions and no loops in a template. Use a branch or a ``Series`` in the graph for those. Braces
     in a value are left as they are.

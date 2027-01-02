@@ -1,5 +1,7 @@
 """Tests of ``text-template``: a text with names in double braces, where each name is an input of the node."""
 
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import conductor_nodes
@@ -7,6 +9,7 @@ import pytest
 from conductor import Graph, InvalidCallError, NodeRegistry, Series, make_graph
 from conductor_ai import NodeToolset
 from conductor_nodes import text
+from pydantic import BaseModel
 
 from tests.test_ai.scripted import agent_of, succeeded, told
 
@@ -65,6 +68,50 @@ def test_text_around_the_names_is_kept_single_braces_too(template: str, filled: 
 
 def test_a_value_is_put_in_as_it_is_and_never_filled_in_itself() -> None:
     assert _filled(r"{{a}}|{{b}}", a=r"{{b}} \1", b=1.5) == r"{{b}} \1|1.5"
+
+
+class _Guest(BaseModel):
+    name: str
+    age: int
+
+
+class _Named(_Guest):
+    def __str__(self) -> str:
+        return f"{self.name}, {self.age}"
+
+
+@pytest.mark.parametrize(
+    ("value", "written"),
+    [
+        (date(2027, 1, 2), "2027-01-02"),
+        (Decimal("2.50"), "2.50"),
+        (["a", "b"], "['a', 'b']"),
+        (None, "None"),
+        (_Guest(name="Ida", age=30), "name='Ida' age=30"),
+        (_Named(name="Ida", age=30), "Ida, 30"),
+    ],
+)
+def test_a_value_of_any_type_from_a_node_is_written_as_str_gives_it(
+    value: object, written: str
+) -> None:
+    registry = NodeRegistry()
+    registry.add_subregistry(text.registry)
+
+    @registry.node("source")
+    def source() -> Any:
+        return value
+
+    graph = Graph.compile(
+        make_graph(
+            source,
+            text.template,
+            edges=[("source.result", "text-template.x")],
+            constants={"text-template.template": "<{{x}}>"},
+        ),
+        registry,
+    )
+
+    assert graph.run_sync({}).outputs == {"result": f"<{written}>"}
 
 
 def test_two_braces_are_written_by_a_value_that_is_two_braces() -> None:
