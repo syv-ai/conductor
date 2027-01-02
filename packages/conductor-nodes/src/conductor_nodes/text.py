@@ -36,7 +36,7 @@ def template_name_invalid(*, place: str, separators: str) -> str:
     To fix it, write another name between the braces, such as ``customer``.
 
     Args:
-        place: The name with its braces, as the template has it.
+        place: The name with its braces, as the template has it, cut when it is long.
         separators: The characters no name can have, as a text for a message.
     """
     return (
@@ -55,7 +55,7 @@ def template_name_taken(*, place: str) -> str:
     To fix it, write another name between the braces.
 
     Args:
-        place: The name with its braces, as the template has it.
+        place: The name with its braces, as the template has it, cut when it is long.
     """
     return (
         f"'{place}' can't be filled in, since the node uses that name itself. Write another name between the "
@@ -64,18 +64,23 @@ def template_name_taken(*, place: str) -> str:
 
 
 @PROBLEMS.problem
-def template_name_not_closed(*, start: str) -> str:
-    """The template of a ``text-template`` has two opening braces, and no two closing braces after the name.
+def template_braces_without_name(*, start: str) -> str:
+    """The template of a ``text-template`` has two opening braces that don't start a name in double braces.
+
+    Either the two closing braces are missing, or there is a brace in the name, as in ``{{a{b}}}``.
 
     It is found when the graph is compiled, as a ``compute_hook_failed`` with this type as its ``ctx.error`` and its
     ``ctx`` as ``ctx.error_ctx``.
 
-    To fix it, write two closing braces after the name.
+    To fix it, write a name with no braces in it, and two closing braces after it.
 
     Args:
         start: The opening braces and the text after them, cut when it is long.
     """
-    return f"'{start}' starts a name that never ends. Write two closing braces after the name."
+    return (
+        f"'{start}' has two opening braces that don't start a name. Write a name with no braces in it, then two "
+        "closing braces."
+    )
 
 
 @registry.node(
@@ -212,7 +217,7 @@ _PLACE = re.compile(r"\{\{([^{}]*)\}\}")
 #: Checks a name as conductor checks every name in a graph record.
 _NAME: TypeAdapter[str] = TypeAdapter(Name)
 
-#: How much of the template a message shows of a name that never ends.
+#: How many characters of the template a message shows.
 _MOST_SHOWN = 30
 
 
@@ -221,20 +226,24 @@ def _name_in(place: Match[str]) -> str:
     return place[1].strip()
 
 
+def _shown(part: str) -> str:
+    """Returns a part of a template as a message shows it: its first line, cut when it is long."""
+    return part.splitlines()[0][:_MOST_SHOWN].rstrip()
+
+
 def _values_in(template: str) -> dict[str, Any]:
     """Works out the inputs ``text-template`` gets beside ``template``: one for each name in double braces.
 
     Raises:
-        NodeError: ``template_name_not_closed`` if two opening braces don't start a name in double braces.
+        NodeError: ``template_braces_without_name`` if two opening braces don't start a name in double braces.
             ``template_name_invalid`` if a name is none an input can have. ``template_name_taken`` if it is
             ``template``.
     """
     for between in _PLACE.split(template)[::2]:
         _, opening, after = between.partition("{{")
         if opening:
-            line = (opening + after).splitlines()[0]
             raise NodeError.from_problem(
-                template_name_not_closed(start=line[:_MOST_SHOWN].rstrip())
+                template_braces_without_name(start=_shown(opening + after))
             )
     values: dict[str, Any] = {}
     for place in _PLACE.finditer(template):
@@ -244,10 +253,10 @@ def _values_in(template: str) -> dict[str, Any]:
         except ValidationError as invalid:
             separators = invalid.errors()[0]["ctx"]["separators"]
             raise NodeError.from_problem(
-                template_name_invalid(place=place[0], separators=separators)
+                template_name_invalid(place=_shown(place[0]), separators=separators)
             ) from None
         if name == "template":
-            raise NodeError.from_problem(template_name_taken(place=place[0]))
+            raise NodeError.from_problem(template_name_taken(place=_shown(place[0])))
         description = f"The text or number to put where the template has {place[0]}."
         values[name] = Annotated[
             str | int | float, Param(widget=Textarea(), description=description)

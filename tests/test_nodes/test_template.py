@@ -67,6 +67,10 @@ def test_a_value_is_put_in_as_it_is_and_never_filled_in_itself() -> None:
     assert _filled(r"{{a}}|{{b}}", a=r"{{b}} \1", b=1.5) == r"{{b}} \1|1.5"
 
 
+def test_two_braces_are_written_by_a_value_that_is_two_braces() -> None:
+    assert _filled("Write {{open}}name}} {{x}}", open="{{", x=1) == "Write {{name}} 1"
+
+
 def test_a_name_with_no_value_is_missing_when_the_graph_is_called() -> None:
     with pytest.raises(InvalidCallError) as refused:
         _compiled("{{a}} {{b}}").run_sync({"a": "x"})
@@ -85,6 +89,11 @@ _NAME_RULE = (
     [
         ("Hi {{a.b}}", "template_name_invalid", f"'{{{{a.b}}}}' can't be filled in. {_NAME_RULE}"),
         ("Hi {{}}", "template_name_invalid", f"'{{{{}}}}' can't be filled in. {_NAME_RULE}"),
+        (
+            "Hi {{" + "a." * 5_000 + "}}",
+            "template_name_invalid",
+            f"'{{{{{'a.' * 14}' can't be filled in. {_NAME_RULE}",
+        ),
         ("Hi {{ }}", "template_name_invalid", f"'{{{{ }}}}' can't be filled in. {_NAME_RULE}"),
         (
             "Hi {{ template }}",
@@ -95,8 +104,9 @@ _NAME_RULE = (
         *(
             (
                 template,
-                "template_name_not_closed",
-                f"'{shown}' starts a name that never ends. Write two closing braces after the name.",
+                "template_braces_without_name",
+                f"'{shown}' has two opening braces that don't start a name. Write a name with no braces in it, then two "
+                "closing braces.",
             )
             for template, shown in [
                 ("Hi {{a", "{{a"),
@@ -105,6 +115,9 @@ _NAME_RULE = (
                 ("Hi {{a\nYours", "{{a"),
                 ("Hi {{" + "a" * 100, "{{" + "a" * 28),
                 ("Hi {{", "{{"),
+                ("Hi {{{{a}}}}", "{{"),
+                ("Hi {{a_{1}}}", "{{a_{1}}}"),
+                ("Hi {{a{b}}}", "{{a{b}}}"),
             ]
         ),
     ],

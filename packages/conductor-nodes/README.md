@@ -107,10 +107,12 @@ print(letter.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs)
 ```
 
 - A name can have spaces and letters such as `å`, so `{{kundens fornavn}}` is fine. It can't have `.`, `/`, `@` or `~`, and it can't be `template`, which the node uses itself. A name that is there twice is one input.
-- A value is a text or a number. Turn anything else, such as a date, into a text in a node before this one.
+- A value is a text or a number. Turn anything else, such as a date or a `Decimal`, into a text in a node before this one.
+- A number is written as Python writes it, so a `float`, such as the math nodes give, is `250.0`. For another form, turn it into a text first.
 - Single braces are left alone, so a template can have JSON in it. So are braces in a value.
+- To write two opening braces in the text, give them as a value: `Write {{open}}name}} {{x}}`, with the constant `{{` for `open` and `1` for `x`, gives `Write {{name}} 1`.
 - There are no conditions and no loops in a template. Use `control-if` for a condition. For a loop, wire a `Series` to a name, and you get one text for each item.
-- A mistake in the template, such as `{{a.b}}`, `{{}}` or `{{a` with no end, is a problem when the graph is compiled. The problem shows the place.
+- A mistake in the template, such as `{{a.b}}`, `{{}}`, `{{a{b}}}` or `{{a` with no end, is a problem when the graph is compiled. The problem shows the place.
 
 The template is written in the graph, so a caller can't change it. Put the node in a subgraph, and an agent can have that as a tool: the model gives the values, and never sees the template.
 
