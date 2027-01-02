@@ -264,10 +264,12 @@ def test_a_missing_input_nobody_is_asked_for_goes_back_to_the_model(asks: bool) 
     assert last == succeeded({"result": "The report on 2025"})
 
 
-def test_a_missing_input_beside_a_wrong_one_goes_to_the_model_and_nobody_is_asked() -> None:
+@pytest.mark.parametrize("inputs", [{YEAR: 1999}, {"language": "sv"}])
+def test_a_missing_input_beside_a_wrong_one_goes_to_the_model_and_nobody_is_asked(
+    inputs: dict[str, Any],
+) -> None:
     agent = agent_of(
-        GraphToolset(find).approval_required(lacks_a_language),
-        [run_of("report@2", **{YEAR: 1999})],
+        GraphToolset(find).approval_required(is_report), [run_of("report@2", **inputs)]
     )
     result = agent.run_sync("x", deps=Caller({"report@2"}))
     assert (result.output, [outcome for outcome, _ in told(result)]) == ("done", ["retried"])
@@ -285,7 +287,7 @@ class MadeElsewhere(WrapperToolset[Caller]):
     ) -> Any:
         if name == "run_graph":
             Run(GRAPHS[tool_args["id"]], tool_args["inputs"])
-            raise CallDeferred
+            raise CallDeferred(tool_args)
         return await super().call_tool(name, tool_args, ctx, tool)
 
 
@@ -295,7 +297,7 @@ def test_a_run_made_elsewhere_is_told_with_tool_result() -> None:
     stopped = agent.run_sync("x", deps=caller)
     assert isinstance(stopped.output, DeferredToolRequests)
     [call] = stopped.output.calls
-    asked = call.args_as_dict()
+    asked = stopped.output.metadata[call.tool_call_id]
     assert caller.written == []
 
     run = GRAPHS[asked["id"]].run_sync(asked["inputs"], context=caller)
@@ -307,6 +309,48 @@ def test_a_run_made_elsewhere_is_told_with_tool_result() -> None:
         deps=caller,
     )
     assert told(last) == [succeeded({"result": "The report on 2025"})]
+
+
+def test_a_job_gets_the_inputs_as_the_person_corrected_them() -> None:
+    caller = Caller({"report@2"})
+    agent = agent_of(
+        MadeElsewhere(GraphToolset(find)).approval_required(lacks_a_language),
+        [run_of("report@2", **{YEAR: 2025})],
+    )
+    stopped = agent.run_sync("x", deps=caller)
+    assert isinstance(stopped.output, DeferredToolRequests)
+    [call] = stopped.output.approvals
+    corrected = {"id": "report@2", "inputs": {YEAR: 2024, "language": "en"}}
+    stopped = agent.run_sync(
+        message_history=stopped.all_messages(),
+        deferred_tool_results=stopped.output.build_results(
+            approvals={call.tool_call_id: ToolApproved(override_args=corrected)}
+        ),
+        deps=caller,
+    )
+    assert isinstance(stopped.output, DeferredToolRequests)
+    assert stopped.output.metadata == {call.tool_call_id: corrected}
+
+
+def test_find_reads_what_the_host_gives_with_the_yes() -> None:
+    caller = Caller({"report@2"})
+    versions: list[Any] = []
+
+    async def find_version(ctx: RunContext[Caller], id: str) -> Graph[Any] | None:
+        versions.append(ctx.tool_call_metadata)
+        return await find(ctx, id)
+
+    agent = agent_of(GraphToolset(find_version).approval_required(is_report), [REPORT])
+    stopped = agent.run_sync("x", deps=caller)
+    assert isinstance(stopped.output, DeferredToolRequests)
+    [call] = stopped.output.approvals
+    results = stopped.output.build_results(
+        approve_all=True, metadata={call.tool_call_id: {"version": 9}}
+    )
+    agent.run_sync(
+        message_history=stopped.all_messages(), deferred_tool_results=results, deps=caller
+    )
+    assert versions == [None, {"version": 9}, {"version": 9}]
 
 
 def test_a_missing_input_goes_to_the_model_before_a_job_gets_the_call() -> None:

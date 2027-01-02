@@ -633,15 +633,17 @@ print(heard(assistant.run_sync("Write the report on 2025.", deps=Services("bo"))
 
 It's asked each time: when the model reads the inputs, when they are checked, and when the graph runs. So if Ida loses her access while a call waits for a yes, the graph doesn't run.
 
-!!! warning "Put the version in the id"
-    An id names what runs. If a graph can change, give it an id such as `12@9`, the graph 12 in its version 9. And return `None` once it has moved on.
+!!! warning "If a graph can change"
+    A person may say yes to one version of a graph, and then `find` returns a newer one. To stop that, put the version in the id, such as `12@9` for the graph 12 in its version 9. And return `None` once it has moved on.
 
-    Then the graph that runs is the one the model read the inputs of, and the one a person said yes to.
+    Does the model copy such ids wrong? Then keep the version out of the id, and give it with the yes: `build_results(..., metadata={call.tool_call_id: {"version": 9}})`. In `find` it's in `ctx.tool_call_metadata`, which is `None` in a call nobody has said yes to.
 
 !!! note
     Return only a graph that can run. One with problems ends the agent's run with a `UserError`, since the model can't mend it. If your users' graphs may have some, return `None` for those: `graph if graph.is_runnable else None`.
 
     A stored graph that can't be read ends the agent's run too, when `find` lets out the `InvalidCallError` or another `ValidationError` of pydantic's.
+
+    So does any other error in `find`, such as a `ValueError` for an id that is no number. The model writes the id, so return `None` for one you can't read.
 
 ### A yes for some of the graphs
 
@@ -690,7 +692,7 @@ class RunsInAJob(WrapperToolset[Services]):
     async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: RunContext[Services], tool: ToolsetTool[Services]) -> Any:
         if name == "run_graph":
             Run(graphs[tool_args["id"]], tool_args["inputs"])  # if an input is missing, the model is told
-            raise CallDeferred
+            raise CallDeferred(tool_args)
         return await super().call_tool(name, tool_args, ctx, tool)
 
 
@@ -713,7 +715,7 @@ results = stopped.output.build_results(approve_all=True)
 stopped = office.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
 assert isinstance(stopped.output, DeferredToolRequests)
 [call] = stopped.output.calls
-job_run = graph_job(**call.args_as_dict(), user="ida")
+job_run = graph_job(**stopped.output.metadata[call.tool_call_id], user="ida")
 
 results = stopped.output.build_results(calls={call.tool_call_id: tool_result(job_run)})
 last = office.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
@@ -721,6 +723,11 @@ print(heard(last.all_messages()))  # [{'outputs': {'result': 'The report on 2025
 ```
 
 The agent stopped twice: first for the yes, and then for the job.
+
+The job gets the call's metadata, and not `call.args_as_dict()`. Those are the inputs as the model wrote them, without what a person changed.
+
+!!! warning "Make the `Run` before you raise `CallDeferred`"
+    `GraphToolset` refuses a missing input when it runs the graph, and here it never does. Without the line that makes the `Run`, a call with an input missing goes to the job.
 
 !!! warning "`approval_required` goes outermost"
     Write `RunsInAJob(GraphToolset(find)).approval_required(asks_first)`, and not `RunsInAJob(GraphToolset(find).approval_required(asks_first))`. In the second, `RunsInAJob` stops the call before anybody is asked, and the job runs without a yes.
@@ -730,7 +737,7 @@ The agent stopped twice: first for the yes, and then for the job.
 
 ### A person fills in what is missing
 
-Say a graph takes a file, and the model doesn't have it. Then ask for a yes when the file is missing, and let the person choose it in the same form:
+Say a graph takes a file, and the model doesn't have it. Then ask for a yes when only the file is missing, and let the person choose it in the same form:
 
 ```python
 from pydantic_ai import ToolApproved
@@ -747,7 +754,10 @@ may_run["ida"].add("21@1")
 
 
 def lacks_file(ctx: RunContext[Services], tool: ToolDefinition, args: dict[str, Any]) -> bool:
-    return tool.name == "run_graph" and "file" in graphs[args["id"]].inputs and "file" not in args["inputs"]
+    if tool.name != "run_graph":
+        return False
+    required = {name for name, port in graphs[args["id"]].inputs.items() if port.required}
+    return required - args["inputs"].keys() == {"file"}
 
 
 archivist = Agent(
@@ -770,10 +780,13 @@ print(heard(last.all_messages())[-1])  # {'outputs': {'result': 'lease.pdf in 20
 
 The `inputs` of the graph describe each one, with its title and its type, so you can make the form from them.
 
-Your function decides who hears about a missing input. When it returns `True`, the person is asked. When it returns `False`, the model is told.
+Your function decides who hears about a missing input. When it returns `True`, the person is asked. When it returns `False`, the model is told. So if the model forgot the `words` too, it hears about that first.
 
-!!! note
-    The model still reads that there is a file, and could make one up. So let the type of the input check that the file is there and that this user may read it, or write in its description that the model should leave it out.
+!!! tip "Check the form"
+    Take only the `inputs` from the form, and keep the `id` of the call. And check that nothing is missing before you build the results: `Run(graph, inputs)` raises an `InvalidCallError` if an input is missing or wrong. Otherwise the model is told of the person's mistake.
+
+!!! warning
+    The model still reads that there is a file, and could make one up. Write in the input's description that it should leave the file out. And let the node check that this user may read the file, since it has the context.
 
 ### A question while the graph runs
 

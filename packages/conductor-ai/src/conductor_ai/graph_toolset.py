@@ -30,17 +30,19 @@ class GraphToolset[D](FunctionToolset[D]):
     run it. The model is told the same of both. It is asked anew when the model reads the inputs, when they are checked
     and when the graph runs, so access is checked each time, also after a person has said yes.
 
-    An id names what runs. If your graphs change, put the version in it, such as ``"12@9"``, and return ``None`` once
-    the graph has moved on. Then what runs is what the model read the inputs of and a person said yes to.
+    If a graph can change before a person says yes, put the version in the id, such as ``"12@9"``, or give it in the
+    ``metadata`` of the results, which ``find`` reads as ``ctx.tool_call_metadata``. Return ``None`` once the graph has
+    moved on. Then what runs is what the person said yes to.
 
     The model learns the ids from you, in the agent's instructions or from a tool of yours that lists them.
 
-    The inputs are checked before anything else happens. A wrong one goes back to the model to mend, with the JSON schema
-    of them all, since some models guess the inputs before they read them. So with Pydantic AI's ``approval_required``
-    around the toolset, a person is never asked about a wrong input.
+    A wrong input goes back to the model to mend, with the JSON schema of them all, since some models guess the inputs
+    before they read them. That is checked first, so with Pydantic AI's ``approval_required`` around the toolset, a
+    person is never asked about a wrong input.
 
     One that is only missing goes back to the model when the graph is to run. So your function for
-    ``approval_required`` sees the call first, and can have a person fill the input in.
+    ``approval_required`` sees the call first, and can have a person fill the input in. A wrapper that raises
+    ``CallDeferred`` has to make the ``Run`` itself first, since the graph never runs here.
 
     In the rest a call is as one of a ``NodeToolset``: the agent's ``deps`` is the run's context, a graph that asks a
     person defers the call with the run that waits, a failed run raises ``ToolFailed`` with the ``RunError`` as its
