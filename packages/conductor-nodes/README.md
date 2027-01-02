@@ -36,6 +36,7 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 - `text-concat`, Join two texts: Puts two texts together, with a separator between them if you want one.
 - `text-replace`, Replace: Replaces every place a piece of text appears with another text.
 - `text-split`, Split text: Splits the text wherever the separator appears, so what follows runs once for each part.
+- `text-template`, Fill in a template: Puts values into a text, such as 'Dear {{name}}'. Each name in double braces becomes an input.
 - `text-list`, Text list: A list of texts that you enter. Wire a list of items to 'for each' to get the whole list once for each item.
 - `text-join`, Join: Joins all the parts into one text, with a separator between them.
 - `text-reverse`, Reverse: Writes the text backwards.
@@ -87,6 +88,62 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 - `control-switch`, Switch: Sends the value down the way of the case that matches, or down 'else' when none does.
 - `control-choose`, Choose: Gives the first value when the switch is on, and the second when it is off.
 - `control-default`, Default: Gives the value, or the fallback when the value is missing.
+
+## Filling in a template
+
+`text-template` puts values into a text. Each name in double braces becomes an input of the node:
+
+```python
+letter = Graph.compile(
+    make_graph(
+        conductor_nodes.text.template,
+        constants={"text-template.template": "Dear {{name}}, you owe {{amount}} kr. Yours, {{sender}}"},
+    ),
+    registry,
+)
+print(list(letter.inputs))  # ['name', 'amount', 'sender']
+print(letter.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs)
+# {'result': 'Dear Ida, you owe 250 kr. Yours, Bo'}
+```
+
+- A name can have spaces and letters such as `å`, so `{{kundens fornavn}}` is fine. It can't have `.`, `/`, `@` or `~`, and it can't be `template`, which the node uses itself. A name that is there twice is one input.
+- A value is a text, a number, or yes or no. A text is written as it is, and any other value as `str(value)` gives it, so a `float` is `250.0`. For another form, turn it into a text in a node before this one.
+- A value from a node can also be of any class that has its own `__str__`. A date is `2027-01-02`. A pydantic model needs a `__str__` that says how it reads in a text, and a model without one is a problem when the graph is compiled. The node it comes from has to declare the class as its return type, since a saved run reads the value back by that type. Under `-> Any`, a model works until the run is saved and loaded. Then it is a dict, and the call fails.
+- An enum that is a text, such as a `StrEnum`, is written as its value, `open`. A node that declares a plain `Enum` or `bytes` is refused when the graph is compiled.
+- A list, a dict or a table isn't a value. Join a `Series` of texts with `text-join`, or make a text of a list in a node of your own.
+- Single braces are left alone, so a template can have JSON in it. So are braces in a value.
+- To write two opening braces in the text, give them as a value: `Write {{open}}name}} {{x}}`, with the constant `{{` for `open` and `1` for `x`, gives `Write {{name}} 1`.
+- There are no conditions and no loops in a template. Use `control-if` for a condition. For a loop, wire a `Series` to a name, and you get one text for each item.
+- A mistake in the template, such as `{{a.b}}`, `{{}}`, `{{a{b}}}` or `{{a` with no end, is a problem when the graph is compiled. The problem shows the place.
+
+The template is written in the graph, so a caller can't change it. Put the node in a subgraph, and an agent can have that as a tool: the model gives the values, and never sees the template. So say in the subgraph's `inputs` what each value is:
+
+```python
+registry.subgraph(
+    "write-reminder",
+    {
+        "inputs": {
+            "name": {"type": "str", "description": "The customer's first name."},
+            "amount": {"type": "int", "description": "What they owe, in kroner."},
+        },
+        "nodes": {
+            "text": {
+                "node": "text-template",
+                "inputs": {
+                    "template": {"constant": "Dear {{name}}, pay {{amount}} kr."},
+                    "name": {"graph_input": "name"},
+                    "amount": {"graph_input": "amount"},
+                },
+            }
+        },
+        "outputs": {"text": {"node": "text", "output": "result"}},
+    },
+)
+reminder = Graph.compile(make_graph(registry["write-reminder"]), registry)
+print(reminder.run_sync({"name": "Ida", "amount": 250}).outputs)  # {'text': 'Dear Ida, pay 250 kr.'}
+```
+
+The model then sees a whole number, and what it's for. And if somebody later writes `{{nmae}}` in the template, that is a problem when the graph is compiled.
 
 ## Joining texts
 

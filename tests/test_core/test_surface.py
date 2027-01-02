@@ -752,6 +752,7 @@ IMPORTS = {
         "conductor_nodes",
         "conductor",
         "pydantic",
+        "pydantic_core",
         "polars",
         "regex",
         "typing_extensions",

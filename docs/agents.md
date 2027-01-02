@@ -88,7 +88,7 @@ The subgraph still finds its own nodes in the registry. They don't become tools.
 
 So to make a whole graph a tool, add it as a subgraph with `registry.subgraph("refund-order", record)`, and name that.
 
-Do you want to offer every node? Write `NodeToolset(registry, registry)`. Then each of them has to be one that [can be a tool](#a-node-that-cant-be-a-tool). Some in `conductor_nodes` can't, such as `control-switch`.
+Do you want to offer every node? Write `NodeToolset(registry, registry)`. Then each of them has to be one that [can be a tool](#a-node-that-cant-be-a-tool). `control-switch` and `text-template` in `conductor_nodes` can't.
 
 A toolset has the nodes that were in the registry when you made it. If you add a node and make the toolset again, `NodeToolset(registry, registry)` offers the new one too.
 

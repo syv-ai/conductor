@@ -26,7 +26,7 @@ from conductor import (
     make_graph,
 )
 from conductor.about import fill_placeholders
-from conductor_nodes import control, json_ops, logic, math, regex_ops, series, tables
+from conductor_nodes import control, json_ops, logic, math, regex_ops, series, tables, text
 from pytest import MonkeyPatch
 
 from tests.test_core.sentences import wrong_fills
@@ -89,6 +89,13 @@ COMPILE_FAILURES: dict[str, GraphRecord] = {
         control.switch,
         constants={"control-switch.cases": [{"name": "a"}, {"name": "b", "equals": "a"}]},
     ),
+    "a place with a name no input can have": make_graph(
+        text.template, constants={"text-template.template": "{{a.b}}"}
+    ),
+    "a place named as the node's own input": make_graph(
+        text.template, constants={"text-template.template": "{{template}}"}
+    ),
+    "a place with no end": make_graph(text.template, constants={"text-template.template": "{{a"}),
     "a column named twice": make_graph(
         tables.collect,
         constants={"table-collect.columns": ["t"], "table-collect.constant_columns": ["t"]},
