@@ -170,7 +170,7 @@ This is what to do about each line:
 
 `logic-equals`, `logic-is-empty` and `text-contains` are gone from `syv-conductor-nodes`.
 
-The least work is to keep them. Declare them in your own registry, under the same ids, and no record and no run has to change:
+The least work is to keep them. Declare them in your own registry, under the same ids, and no record and no run has to change. A later version of the package has a `logic-is-empty` again, so the code adds yours only where it's missing:
 
 ```python
 from collections.abc import Sized
@@ -187,9 +187,11 @@ def equals[T](value: T, other: T) -> Annotated[bool, Param(title="Equal")]:
     return value == other
 
 
-@registry.node("logic-is-empty", title="Is empty", description="Tells whether a value is missing or empty.", category="logic", policy=free)
-def is_empty(value: Any) -> Annotated[bool, Param(title="Empty")]:
-    return value is None or (isinstance(value, Sized) and len(value) == 0)
+if "logic-is-empty" not in registry:
+
+    @registry.node("logic-is-empty", title="Is empty", description="Tells whether a value is missing or empty.", category="logic", policy=free)
+    def is_empty(value: Any) -> Annotated[bool, Param(title="Empty")]:
+        return value is None or (isinstance(value, Sized) and len(value) == 0)
 
 
 @registry.node("text-contains", title="Contains", description="Tells whether a text contains another.", category="text", policy=free)

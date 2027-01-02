@@ -1,4 +1,4 @@
-"""Tests of the nodes an if/else is built from: ``logic-compare``, ``logic-all``, ``logic-any`` and ``control-choose``.
+"""Tests of the nodes an if/else is built from: ``logic-compare``, ``logic-is-empty``, ``logic-all`` and the rest.
 
 Each node runs inside a graph. A value of a typed kind, such as a ``Decimal`` or a ``date``, is wired in from a node
 that returns that type, since a constant at a type variable is read as JSON and would arrive as text.
@@ -11,7 +11,11 @@ from typing import Any
 import conductor_nodes
 import polars as pl
 import pytest
-from conductor import Graph, NodeError, NodeRegistry, Run, Table
+from conductor import Graph, NodeError, NodeRegistry, Run, Table, make_graph
+from conductor_ai import NodeToolset
+from conductor_nodes import logic, text
+
+from tests.test_ai.scripted import agent_of, told
 
 #: The kinds of value a test wires into ``logic-compare``, each by the id of a node that returns one.
 _GIVERS = {
@@ -243,26 +247,33 @@ def test_ignore_case_compares_two_texts_in_lower_case(
 def test_is_empty_counts_none_a_blank_text_and_a_length_of_0_as_empty(
     value: Any, empty: bool
 ) -> None:
-    assert (_holds(value, "is_empty"), _holds(value, "is_not_empty")) == (empty, not empty)
-
-
-def test_is_empty_ignores_other_and_counts_a_table_with_no_rows_as_empty() -> None:
+    """``logic-not`` after it gives "is not empty"."""
+    entry, nodes = _operand("value", value)
     record = {
         "nodes": {
-            "rows": {"node": "no-rows"},
-            "compare": {
-                "node": "logic-compare",
-                "inputs": {
-                    "value": {"sources": [{"node": "rows", "output": "result"}]},
-                    "relation": {"constant": "is_empty"},
-                },
+            **nodes,
+            "empty": {"node": "logic-is-empty", "inputs": {"value": entry}},
+            "filled": {
+                "node": "logic-not",
+                "inputs": {"value": {"sources": [{"node": "empty", "output": "result"}]}},
             },
         },
-        "outputs": {"result": {"node": "compare", "output": "result"}},
+        "outputs": {
+            "empty": {"node": "empty", "output": "result"},
+            "filled": {"node": "filled", "output": "result"},
+        },
     }
 
-    assert Graph.compile(record, REGISTRY).run_sync().outputs == {"result": True}
-    assert _holds("x", "is_empty", "anything") is False
+    assert Graph.compile(record, REGISTRY).run_sync().outputs == {
+        "empty": empty,
+        "filled": not empty,
+    }
+
+
+def test_a_table_with_no_rows_is_empty() -> None:
+    graph = Graph.compile(make_graph(REGISTRY["no-rows"], logic.is_empty), REGISTRY)
+
+    assert graph.run_sync().outputs == {"result": True}
 
 
 @pytest.mark.parametrize(
@@ -280,7 +291,7 @@ def test_is_empty_ignores_other_and_counts_a_table_with_no_rows_as_empty() -> No
         "matches",
     ],
 )
-def test_a_missing_value_on_either_side_makes_every_relation_false_but_the_two_on_emptiness(
+def test_a_missing_value_on_either_side_makes_every_relation_false(
     relation: str,
 ) -> None:
     assert _holds(None, relation, "a") is False
@@ -288,16 +299,11 @@ def test_a_missing_value_on_either_side_makes_every_relation_false_but_the_two_o
     assert _holds(None, relation, None) is False
 
 
-def test_a_missing_value_is_empty_and_never_not_empty() -> None:
-    assert (_holds(None, "is_empty"), _holds(None, "is_not_empty")) == (True, False)
-
-
 @pytest.mark.parametrize(
     ("value", "relation", "other"),
     [
         (7, "contains", 7),
         ("7", "starts_with", 7),
-        (["a"], "contains", "a"),
         (2026, "matches", "2026"),
     ],
 )
@@ -313,7 +319,6 @@ def test_a_text_relation_on_a_value_that_isnt_text_fails_with_not_text(
         (1, "2"),
         (datetime(2026, 1, 1, 9), datetime(2026, 1, 1, 9, tzinfo=UTC)),
         (True, False),
-        (["a"], ["b"]),
     ],
 )
 def test_an_ordering_relation_on_values_that_cant_be_put_in_order_fails_with_not_ordered(
@@ -390,8 +395,6 @@ def test_each_relation_is_a_titled_choice_so_a_host_can_show_and_translate_it() 
         ("starts_with", "Starts with"),
         ("ends_with", "Ends with"),
         ("matches", "Matches pattern"),
-        ("is_empty", "Is empty"),
-        ("is_not_empty", "Is not empty"),
     ]
 
 
@@ -602,7 +605,8 @@ def test_an_operand_from_a_branch_not_taken_skips_the_comparison() -> None:
                 "node": "logic-compare",
                 "inputs": {
                     "value": {"sources": [{"node": "decide", "output": "then"}]},
-                    "relation": {"constant": "is_empty"},
+                    "relation": {"constant": "equals"},
+                    "other": {"constant": "x"},
                 },
             },
         },
@@ -707,18 +711,19 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
                     "ignore_case": {"constant": True},
                 },
             },
-            "filled": {
+            "ends": {
                 "node": "logic-compare",
                 "inputs": {
                     "value": {"sources": [{"node": "text", "output": "result"}]},
-                    "relation": {"constant": "is_not_empty"},
+                    "relation": {"constant": "ends_with"},
+                    "other": {"constant": "7"},
                 },
             },
             "both": {
                 "node": "logic-all",
                 "inputs": {
                     "value_1": {"sources": [{"node": "starts", "output": "result"}]},
-                    "value_2": {"sources": [{"node": "filled", "output": "result"}]},
+                    "value_2": {"sources": [{"node": "ends", "output": "result"}]},
                 },
             },
             "decide": {
@@ -735,6 +740,7 @@ def test_two_comparisons_joined_by_all_decide_together() -> None:
 
     assert graph.run_sync({"text": "inv-7"}).outputs == {"result": "inv-7"}
     assert graph.run_sync({"text": "rcpt-7"}).outputs == {"result": None}
+    assert graph.run_sync({"text": "inv-8"}).outputs == {"result": None}
 
 
 @pytest.mark.parametrize(
@@ -760,18 +766,55 @@ def test_a_nan_has_no_order_so_ordering_it_fails_with_not_ordered(nan: Any) -> N
     assert [problem.type for problem in raised.value.problems] == ["not_ordered"]
 
 
-@pytest.mark.parametrize(
-    "value", [pl.DataFrame({"a": [1]}), pl.Series([1, 2])], ids=["table", "series"]
-)
-@pytest.mark.parametrize("relation", ["equals", "not_equals", "greater", "contains"])
-def test_a_table_or_a_series_fails_every_relation_but_the_empty_ones_with_not_a_single_value(
-    value: Any, relation: str
+@pytest.mark.parametrize("giver", ["give-list", "no-rows"])
+def test_a_list_or_a_table_is_no_single_value_so_it_is_refused_when_the_graph_is_compiled(
+    giver: str,
 ) -> None:
-    with pytest.raises(NodeError) as raised:
-        conductor_nodes.logic.compare(value, relation, value)
+    graph = Graph.compile(
+        make_graph(
+            REGISTRY[giver],
+            logic.compare,
+            edges=[(f"{giver}.result", "logic-compare.value")],
+            constants={"logic-compare.relation": "equals", "logic-compare.other": "a"},
+        ),
+        REGISTRY,
+    )
 
-    assert [problem.type for problem in raised.value.problems] == ["not_a_single_value"]
-    assert conductor_nodes.logic.compare(value, "is_not_empty") is True
+    (problem,) = [p for p in graph.problems if p.type != "input_has_no_value"]
+    assert problem.type.startswith("type_mismatch")
+    assert problem.loc == ("nodes", "logic-compare", "inputs", "value")
+
+
+def test_a_graph_input_can_feed_a_comparison_and_a_node_that_takes_a_text() -> None:
+    graph = Graph.compile(
+        make_graph(
+            text.uppercase,
+            logic.compare,
+            edges=[],
+            constants={"logic-compare.relation": "equals", "logic-compare.other": "Ida"},
+            inputs={"name": ["text-uppercase.text", "logic-compare.value"]},
+            outputs={"upper": "text-uppercase.result", "same": "logic-compare.result"},
+        ),
+        REGISTRY,
+    )
+
+    assert graph.problems == []
+    assert graph.inputs["name"].type == "str"
+    assert graph.run_sync({"name": "Ida"}).outputs == {"upper": "IDA", "same": True}
+
+
+def test_a_model_gives_a_comparison_two_single_values() -> None:
+    """A date comes only from a node, so the tool's schema has no place for one."""
+    single = [{"type": kind} for kind in ("string", "integer", "number", "boolean", "null")]
+    toolset = NodeToolset(REGISTRY, ["logic-compare"])
+
+    inputs = toolset.tools["logic-compare"].tool_def.parameters_json_schema["properties"]
+    assert (inputs["value"]["anyOf"], inputs["other"]["anyOf"]) == (single, single)
+
+    lists = {"value": [1], "relation": "equals", "other": [1]}
+    ((outcome, problems),) = told(agent_of(toolset, [("logic-compare", lists)]).run_sync("Compare"))
+    assert outcome == "retried"
+    assert [problem["loc"] for problem in problems] == [["inputs", "value"], ["inputs", "other"]]
 
 
 def test_a_float_beside_a_decimal_is_compared_by_its_exact_binary_value() -> None:

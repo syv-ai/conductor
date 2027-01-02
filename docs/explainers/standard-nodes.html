@@ -951,8 +951,8 @@ print(skipped.run_sync({"value": "Ida"}).results["control-default"])</pre>
   </div>
     <div class="ctrl-row">
       <div class="stack">
-        <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with, matches pattern, is empty and is not empty. The ordering relations take two numbers (<code>Decimal</code> too, a <code>float</code> beside it compared by its exact binary value), two texts, two dates or two dates with a time. The text relations take two texts, and every text contains <code>""</code>. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>, and a table with <code>not_a_single_value</code>.</p>
-        <p class="muted">A missing value, a <code>None</code> on either side or an <code>other</code> left out, makes every relation false, does not equal included, but is empty and is not empty. So a value that is missing takes no case, and goes to <code>else</code>. To ask whether it is missing, use is empty. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
+        <p class="muted"><code>logic-compare</code> is the one comparison. Its <code>relation</code> is a titled choice: equals, does not equal, is greater than, is less than, is at least, is at most, contains, starts with, ends with and matches pattern. The ordering relations take two numbers (<code>Decimal</code> too, a <code>float</code> beside it compared by its exact binary value), two texts, two dates or two dates with a time. The text relations take two texts, and every text contains <code>""</code>. Any other pair fails the node with <code>not_ordered</code> or <code>not_text</code>. Each of the two is one single value: a text, a number, a yes or no, or a date or a <code>Decimal</code> from a node. A list or a table is a <a href="problems.html">problem</a> when the graph is compiled.</p>
+        <p class="muted">A missing value, a <code>None</code> on either side, makes every relation false, does not equal included. So a value that is missing takes no case, and goes to <code>else</code>. To ask whether it is missing, use <code>logic-is-empty</code>. A <a href="nodes-and-types.html#outputs">branch not chosen</a> still skips the node, since a skip wins. <code>ignore_case</code> compares two texts in lower case.</p>
         <p class="muted"><code>logic-all</code> and <code>logic-any</code> join several answers: "this and that", "this or that". <code>count</code> gives them one input each, <code>value_1</code> to <code>value_&lt;count&gt;</code>, since two independent edges can't share one input.</p>
         <p class="muted"><code>control-choose</code> is no branch. It takes two values and gives one, by the same yes or no the <code>control-if</code> gets, and a <code>None</code> isn't yes to either. So each way gets a value of its own, such as a fixed text. A host's editor may draw the comparisons, the <code>control-if</code> and the choice as one card. What it stores and runs is these nodes.</p>
       </div>
@@ -1143,9 +1143,9 @@ for n in (30, 5000):
     </div>
     <div>
       <h3>What counts as empty</h3>
-      <p class="muted"><code>logic-compare</code>'s <code>is_empty</code> is true for <code>None</code>, a text of only spaces, and anything with a length of 0, a table of no rows included. <code>0</code> is not empty. That is what empty means.</p>
-      <pre data-lang="py">print(logic.compare(pl.DataFrame({"name": []}, schema={"name": pl.String}), "is_empty"),
-      logic.compare(0, "is_empty"), logic.compare(" ", "is_empty"))</pre>
+      <p class="muted"><code>logic-is-empty</code> says yes for <code>None</code>, a text of only spaces, and anything with a length of 0, a table of no rows included. <code>0</code> is not empty. It takes a value of any type, and <code>logic-not</code> after it gives "is not empty".</p>
+      <pre data-lang="py">print(logic.is_empty(pl.DataFrame({"name": []}, schema={"name": pl.String})),
+      logic.is_empty(0), logic.is_empty(" "))</pre>
       <pre class="out">True False True</pre>
     </div>
     <div>
@@ -1162,7 +1162,7 @@ for n in (30, 5000):
     </div>
     <div>
       <h3>A path part is read as written</h3>
-      <p class="muted"><code>json-get</code> splits its path at each dot and reads each part exactly as written, spaces included. So <code>"user. name"</code> looks for the key <code>" name"</code> and finds nothing.</p>
+      <p class="muted"><code>json-get</code> splits its path at each dot and reads each part exactly as written, spaces included. So <code>"user. name"</code> looks for the key <code>" name"</code> and finds nothing. It gives one text, number, or yes or no, and a list or an object at the path fails the call with <code>not_one_value</code>.</p>
       <pre data-lang="py">value = {"user": {"name": "Ida"}}
 print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. name"))</pre>
       <pre class="out">Ida None</pre>
@@ -1196,7 +1196,7 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>A node for any type is generic and needs a hook only for names.</h3>
-      <p>The nodes that pass a value on, such as <code>control-if</code>, <code>logic-compare</code> and <code>series-split</code>, declare a type variable; the palette marks them <code>T</code>. A node after them is checked against the real type, not <code>Any</code>. They need no <a href="nodes-and-types.html#hooks">hook</a>, except <code>control-if</code> and <code>control-switch</code>. Their <a href="nodes-and-types.html#outputs">branch</a> names come from a hook, since <code>cases</code> names them, and their type comes from <code>T</code>.</p>
+      <p>The nodes that pass a value on, such as <code>control-if</code>, <code>control-default</code> and <code>series-split</code>, declare a type variable; the palette marks them <code>T</code>. A node after them is checked against the real type, not <code>Any</code>. They need no <a href="nodes-and-types.html#hooks">hook</a>, except <code>control-if</code> and <code>control-switch</code>. Their <a href="nodes-and-types.html#outputs">branch</a> names come from a hook, since <code>cases</code> names them, and their type comes from <code>T</code>.</p>
       <p class="cost"><b>Cost:</b> with no edge into the value, such as a constant, the type stays <code>Any</code>.</p>
     </article>
     <article class="choice">
@@ -1215,8 +1215,8 @@ print(json_ops.get_path(value, "user.name"), json_ops.get_path(value, "user. nam
     </article>
     <article class="choice">
       <h3>One comparison, with its relation a titled choice.</h3>
-      <p><code>logic-compare</code> has every relation, so an editor shows one node with a list a host can translate, rather than a node per relation.</p>
-      <p class="cost"><b>Cost:</b> whether a relation suits its values is checked when the node runs, so <code>contains</code> on a number fails the run, not the compile. Only a pair that can't share a type, like a date and a text, is refused when compiled.</p>
+      <p><code>logic-compare</code> has every relation between two values, so an editor shows one node with a list a host can translate, rather than a node per relation.</p>
+      <p class="cost"><b>Cost:</b> whether a relation suits its values is checked when the node runs, so <code>contains</code> on a number fails the run, not the compile. A list or a table, which no relation takes, is refused when compiled, and so is a pair that can't share a type, like a date and a text.</p>
     </article>
   </div>
 </section>

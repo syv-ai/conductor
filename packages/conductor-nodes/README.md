@@ -37,7 +37,7 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 - `text-replace`, Replace: Replaces every place a piece of text appears with another text.
 - `text-split`, Split text: Splits the text wherever the separator appears, so what follows runs once for each part.
 - `text-template`, Fill in a template: Puts values into a text, such as 'Dear {{name}}'. Each name in double braces becomes an input.
-- `text-list`, Text list: A list of texts that you enter. Wire a list of items to 'for each' to get the whole list once for each item.
+- `text-list`, Text list: A list of texts that you enter, so what follows runs once for each text.
 - `text-join`, Join: Joins all the parts into one text, with a separator between them.
 - `text-reverse`, Reverse: Writes the text backwards.
 
@@ -55,7 +55,8 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 
 **`conductor_nodes.logic`** (category `logic`): answer yes or no about a value.
 
-- `logic-compare`, Compare: Tells whether the value relates to the other value as you pick: equals, is greater than, contains, is empty and more.
+- `logic-compare`, Compare: Tells whether the value relates to the other value as you pick: equals, is greater than, contains and more.
+- `logic-is-empty`, Is empty: Tells whether the value is missing, a blank text, or a list or table with nothing in it.
 - `logic-all`, All: Tells whether every one of the yes-or-no values is yes.
 - `logic-any`, Any: Tells whether at least one of the yes-or-no values is yes.
 - `logic-not`, Not: Turns yes into no and no into yes.
@@ -64,7 +65,7 @@ Each module holds one kind of node. The category is what `describe()` shows for 
 
 - `json-parse`, Read JSON: Reads JSON text into a value. Text that isn't JSON is an error.
 - `json-stringify`, Write JSON: Writes a value out as JSON text.
-- `json-get`, Get from JSON: Picks one value out of JSON by its path, such as user.name. It gives null when nothing is there.
+- `json-get`, Get from JSON: Picks one text, number or yes or no out of JSON by its path, such as user.name. It gives null when nothing is there.
 
 **`conductor_nodes.regex_ops`** (category `regex`): match, replace and find with regular expressions.
 
@@ -148,6 +149,69 @@ The model then sees a whole number, and what it's for. And if somebody later wri
 ## Joining texts
 
 `text-join` puts the parts of a loop back into one text, with a blank line between them. Its `separator` is a list a person picks from: a blank line, a new line, a space, a comma or nothing. In a record it is the text itself, `"\n\n"`, `"\n"`, `" "`, `", "` or `""`, and any other is `invalid_value`. For a separator of your own, write a node of your own.
+
+## Getting a value out of JSON
+
+`json-get` gives one text, number, or yes or no, such as the one at `customer.name`. When nothing is there, it gives `None`. A list or an object at the path fails the call with `not_one_value`.
+
+Do you want the whole list? Then say what the JSON looks like, in a node of your own:
+
+```python
+from conductor import Series
+from pydantic import BaseModel
+
+
+class Order(BaseModel):
+    lines: list[str]
+
+
+@registry.node("order-lines")
+def order_lines(text: str) -> Series[str]:
+    """Reads the lines of an order from its JSON text."""
+    return Order.model_validate_json(text).lines
+
+
+order = Graph.compile(make_graph(order_lines), registry)
+print(order.run_sync({"text": '{"lines": ["desk", "lamp"]}'}).outputs)  # {'result': ['desk', 'lamp']}
+```
+
+Now the nodes after it know that each line is a text.
+
+## Every text for every document
+
+`text-list` gives the texts you wrote in the graph, one at a time. Say they are questions, and you want to ask each of them about each document. Put `text-list` and the node that asks in a subgraph, and call the subgraph once per document:
+
+```python
+@registry.node("read-documents")
+def read_documents(documents: list[str]) -> Series[str]:
+    """Gives the documents one at a time."""
+    return documents
+
+
+@registry.node("ask-model")
+def ask_model(question: str, document: str) -> str:
+    """Stands for a node that asks a model about a document."""
+    return f"{question} ({document})"
+
+
+ask_each = registry.subgraph(
+    "ask-each-question",
+    make_graph(
+        conductor_nodes.text.text_list,
+        ask_model,
+        edges=[("text-list.result", "ask-model.question")],
+        constants={"text-list.items": ["Who signs?", "When does it end?"]},
+    ),
+)
+asked = Graph.compile(
+    make_graph(read_documents, ask_each, edges=[("read-documents.result", "ask-each-question.document")]),
+    registry,
+)
+print(asked.run_sync({"documents": ["A", "B"]}).outputs)
+# {'result': [['Who signs? (A)', 'When does it end? (A)'], ['Who signs? (B)', 'When does it end? (B)']]}
+```
+
+There is one list of answers per document. In one graph, without the subgraph, the questions and the documents are two lists that have nothing to do with each other. A node that takes one of each is then refused with `series_not_nested`.
 
 ## Loops: one row at a time
 
@@ -254,9 +318,9 @@ print([port.title for port in plain.describe().nodes["if"].outputs.values()])  #
 
 The conditions of a `control-if` are small nodes of their own, and a host's editor may draw them as one card:
 
-- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with`, `matches` (a regular expression), `is_empty` or `is_not_empty`. Each is a choice with a title, so a host can show and translate the list. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. A `float` beside a `Decimal` is compared by its exact binary value, so `0.1` is a little more than `Decimal("0.1")`. A NaN equals nothing and has no order. The text relations take two texts, and every text contains `""`. Any other pair fails the node with `not_ordered` or `not_text`, and a table or a polars `Series` with `not_a_single_value`. `ignore_case` compares two texts in lower case.
-- A missing value makes every relation false, `not_equals` included, but `is_empty` and `is_not_empty`. That is a `None` on either side, or an `other` left out. So a value that is missing, such as a field `json-get` didn't find, takes no case, and goes to `else`. To ask whether a value is missing, use `is_empty`. A value from a branch not taken still skips the node, as it skips any node.
-- Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows.
+- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with` or `matches` (a regular expression). Each is a choice with a title, so a host can show and translate the list. `value` and `other` are each one single value: a text, a number, a yes or no, or a date or a `Decimal` from a node. A list, a table or a model is a problem when the graph is compiled. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. A `float` beside a `Decimal` is compared by its exact binary value, so `0.1` is a little more than `Decimal("0.1")`. A NaN equals nothing and has no order. The text relations take two texts, and every text contains `""`. Any other pair fails the node with `not_ordered` or `not_text`. `ignore_case` compares two texts in lower case.
+- A missing value makes every relation false, `not_equals` included. That is a `None` on either side. So a value that is missing, such as a field `json-get` didn't find, takes no case, and goes to `else`. To ask whether a value is missing, use `logic-is-empty`. A value from a branch not taken still skips the node, as it skips any node.
+- `logic-is-empty` takes a value of any type. Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows. For "is not empty", put `logic-not` after it.
 - `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
 - `control-choose` gives `then` or `otherwise` by `when`. It is no branch: both are inputs. Wire the same answer into it and into `control-if`, and each way gets a value of its own, such as a fixed text. A `None` isn't yes here either, so it gives `otherwise`.
 
@@ -378,6 +442,6 @@ if failed.cause is not None:
     print(danish.words(failed.cause))  # Man kan ikke dele med 0.
 ```
 
-Each module declares the problems of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`. `not_a_single_value`, `not_text` and `not_ordered` give the relation's id as `relation` beside its title, `title`.
+Each module declares the problems of its own nodes, in its own `PROBLEMS`, such as `conductor_nodes.json_ops.PROBLEMS`. `not_text` and `not_ordered` give the relation's id as `relation` beside its title, `title`.
 
 The documentation is at https://syv-ai.github.io/conductor/, and the code and the changelog are in the repository: https://github.com/syv-ai/conductor
