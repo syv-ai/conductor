@@ -1,6 +1,7 @@
 """Nodes for text: ``text-uppercase``, ``text-split``, ``text-join``, ``text-template`` and the rest."""
 
 import re
+from abc import ABC
 from re import Match
 from typing import Annotated, Any
 
@@ -13,9 +14,19 @@ from conductor import (
     Policy,
     ProblemCatalogue,
     Series,
+    host_type,
 )
 from conductor.widgets import Dropdown, Textarea
-from pydantic import TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
+    TypeAdapter,
+    ValidationError,
+    WithJsonSchema,
+)
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema, core_schema
 
 registry = NodeRegistry(category="text")
 
@@ -211,6 +222,37 @@ def split(
     return text.split(separator) if text else []
 
 
+@host_type("has-str", title="Has its own __str__")
+class _HasStr(ABC):
+    """Any class that says how it reads in a text, with a ``__str__`` of its own or from a class above it.
+
+    ``date`` and ``Decimal`` are such classes. A pydantic model is one once it has a ``__str__``, since pydantic's own
+    only lists the fields.
+    """
+
+    @classmethod
+    def __subclasshook__(cls, subclass: type) -> bool:
+        says = next(base for base in subclass.__mro__ if "__str__" in vars(base))
+        return says not in (object, BaseModel)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.is_instance_schema(cls)
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        # no JSON is one: only a node gives it
+        return {"not": {}}
+
+
+#: What a name in a template takes. As JSON it is a text, a number, or yes or no.
+_Value = Annotated[
+    str | int | float | bool | _HasStr,
+    WithJsonSchema({"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}]}),
+]
+
 #: A name in double braces. Neither the name nor the spaces around it have a brace.
 _PLACE = re.compile(r"\{\{([^{}]*)\}\}")
 
@@ -258,7 +300,7 @@ def _values_in(template: str) -> dict[str, Any]:
         if name == "template":
             raise NodeError.from_problem(template_name_taken(place=_shown(place[0])))
         description = f"The value to put where the template has {place[0]}."
-        values[name] = Annotated[Any, Param(widget=Textarea(), description=description)]
+        values[name] = Annotated[_Value, Param(widget=Textarea(), description=description)]
     return values
 
 
@@ -277,16 +319,15 @@ def template(
             description="The text, with a name in double braces where a value goes, such as {{name}}.",
         ),
     ],
-    **values: Any,
+    **values: _Value,
 ) -> Annotated[str, Param(title="Text")]:
     """Returns ``template`` with each name in double braces replaced by its value.
 
     ``template`` decides which inputs the node has, so it must be a constant written in the graph. A name that is
     there twice is one input.
 
-    A value of any type is written as ``str(value)`` gives it. So a class of your own says how it reads in a text with
-    its ``__str__``, when the value comes from a node. A constant, or a graph input that only feeds the template and
-    declares no type, is its JSON data.
+    A value is a text, a number, yes or no, or of any class with a ``__str__`` of its own, and is written as
+    ``str(value)`` gives it. So a class says itself how it reads in a text.
 
     There are no conditions and no loops in a template. Use a branch or a ``Series`` in the graph for those. Braces
     in a value are left as they are.

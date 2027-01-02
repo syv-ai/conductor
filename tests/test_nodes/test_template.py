@@ -6,7 +6,7 @@ from typing import Any
 
 import conductor_nodes
 import pytest
-from conductor import Graph, InvalidCallError, NodeRegistry, Series, make_graph
+from conductor import Graph, InvalidCallError, NodeRegistry, Series, Table, make_graph
 from conductor_ai import NodeToolset
 from conductor_nodes import text
 from pydantic import BaseModel
@@ -80,30 +80,22 @@ class _Named(_Guest):
         return f"{self.name}, {self.age}"
 
 
-@pytest.mark.parametrize(
-    ("value", "written"),
-    [
-        (date(2027, 1, 2), "2027-01-02"),
-        (Decimal("2.50"), "2.50"),
-        (["a", "b"], "['a', 'b']"),
-        (None, "None"),
-        (_Guest(name="Ida", age=30), "name='Ida' age=30"),
-        (_Named(name="Ida", age=30), "Ida, 30"),
-    ],
-)
-def test_a_value_of_any_type_from_a_node_is_written_as_str_gives_it(
-    value: object, written: str
-) -> None:
+class _NamedToo(_Named):
+    pass
+
+
+def _fed(returns: Any, value: object) -> Graph[None]:
+    """Compiles a graph where a node that returns ``value``, declared as ``returns``, feeds the template ``<{{x}}>``."""
     registry = NodeRegistry()
     registry.add_subregistry(text.registry)
 
-    @registry.node("source")
     def source() -> Any:
         return value
 
-    graph = Graph.compile(
+    source.__annotations__["return"] = returns
+    return Graph.compile(
         make_graph(
-            source,
+            registry.node("source")(source),
             text.template,
             edges=[("source.result", "text-template.x")],
             constants={"text-template.template": "<{{x}}>"},
@@ -111,7 +103,39 @@ def test_a_value_of_any_type_from_a_node_is_written_as_str_gives_it(
         registry,
     )
 
-    assert graph.run_sync({}).outputs == {"result": f"<{written}>"}
+
+@pytest.mark.parametrize(
+    ("returns", "value", "written"),
+    [
+        (date, date(2027, 1, 2), "2027-01-02"),
+        (Decimal, Decimal("2.50"), "2.50"),
+        (bool, True, "True"),
+        (_Named, _Named(name="Ida", age=30), "Ida, 30"),
+        (_NamedToo, _NamedToo(name="Bo", age=31), "Bo, 31"),
+    ],
+)
+def test_a_value_from_a_node_is_written_as_its_class_says(
+    returns: Any, value: object, written: str
+) -> None:
+    assert _fed(returns, value).run_sync({}).outputs == {"result": f"<{written}>"}
+
+
+@pytest.mark.parametrize(
+    ("returns", "value"),
+    [
+        (_Guest, _Guest(name="Ida", age=30)),
+        (list[str], ["a", "b"]),
+        (dict[str, int], {"a": 1}),
+        (Table, [{"a": 1}]),
+    ],
+)
+def test_a_value_that_does_not_say_how_it_reads_is_a_problem_when_the_graph_is_compiled(
+    returns: Any, value: object
+) -> None:
+    (problem,) = _fed(returns, value).problems
+
+    assert problem.type.startswith("type_mismatch")
+    assert problem.loc == ("nodes", "text-template", "inputs", "x")
 
 
 def test_two_braces_are_written_by_a_value_that_is_two_braces() -> None:
@@ -219,6 +243,11 @@ def test_a_subgraph_that_sets_the_template_is_an_agents_tool_and_the_model_gives
     schema = toolset.tools["write-reminder"].tool_def.parameters_json_schema
     assert schema["required"] == ["name", "amount"]
     assert "{{name}}" in schema["properties"]["name"]["description"]
+    assert schema["properties"]["name"]["anyOf"] == [
+        {"type": "string"},
+        {"type": "number"},
+        {"type": "boolean"},
+    ]
 
     calls = [("write-reminder", {"name": "Ida", "amount": 250})]
     assert told(agent_of(toolset, calls).run_sync("Remind Ida")) == [
