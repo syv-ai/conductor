@@ -405,7 +405,7 @@ Do you show people your own text in place of conductor's? Then `reword`, which w
 
 Two things to look at when you show a problem:
 
-- **Which title do you give as `name`?** That of the input your sentence names. For `{graph_input}` it's the graph input in `problem.ctx`, and for `{input}` it's the node's input in `problem.loc`. They can differ: `unknown_graph_input` can stand at the node's input `text`, and be about the graph input `letter`.
+- **Which title do you give as `name`?** That of the input your sentence names. For `{graph_input}` it's the graph input in `problem.ctx`, and for `{input}` it's the node's input: in `problem.loc` for a graph's problem, and in `problem.ctx["input"]` for a run's. They can differ: `unknown_graph_input` can stand at the node's input `text`, and be about the graph input `letter`.
 - **Do you show where it is?** `unknown_output` and `unknown_source_node` say which output is wrong, and only `loc` says what reads it. So if two edges have the same mistake, they have the same sentence. Put the place in front, such as the titles of the node and its input.
 
 To find the types in your code, and in files of texts, search for them:
