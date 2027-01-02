@@ -621,7 +621,7 @@ The first tool gives the JSON schema of the inputs, with their titles, their des
     And do write that it should read the inputs first. Some models guess them otherwise. A wrong guess goes back to the model with the JSON schema of the inputs, so it can still get it right.
 
 !!! tip "Give it a few tries"
-    Each wrong call counts against the agent's `retries`, whichever graph it was for, and so does an id that isn't there. That's 1 unless you set it, so two wrong calls after one another end the agent's run. With many graphs, write `Agent(..., retries=3)`. See [how many tries the model gets](#what-the-model-is-told).
+    Each wrong call counts against the agent's `retries`, whichever graph it was for, and so does an id that isn't there. That's 1 unless you set it, so two wrong calls of `run_graph` after one another end the agent's run. With many graphs, write `Agent(..., retries=3)`. See [how many tries the model gets](#what-the-model-is-told).
 
 ### Who may run what
 

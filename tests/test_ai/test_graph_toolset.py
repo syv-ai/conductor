@@ -22,6 +22,7 @@ from conductor import (
     make_graph,
 )
 from conductor_ai import GraphToolset, tool_result
+from pydantic import TypeAdapter
 from pydantic_ai import (
     Agent,
     CallDeferred,
@@ -148,6 +149,7 @@ def test_a_model_reads_the_inputs_mends_a_wrong_one_and_is_told_the_outputs() ->
         "retried",
         [["inputs", YEAR]],
     )
+    assert set(mend["problems"][0]) == {"type", "loc", "msg"}
     assert mend["inputs_schema"] == schema
     assert last == succeeded({"result": "The report on 2025"})
     assert caller.written == ["2025 in da"]
@@ -291,7 +293,8 @@ def test_a_row_that_find_cannot_read_ends_the_agents_run_and_is_not_told_to_the_
     call: Call,
 ) -> None:
     async def find_row(ctx: RunContext[Caller], id: str) -> Graph[Any] | None:
-        return Graph.compile({"nodes": "a secret"}, registry)
+        TypeAdapter(int).validate_python("a secret")
+        return None
 
     agent = agent_of(GraphToolset(find_row), [call])
     with pytest.raises(UserError, match="^find failed on the graph 'row@1'.$"):

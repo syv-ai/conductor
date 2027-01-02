@@ -41,8 +41,8 @@ class GraphToolset[D](FunctionToolset[D]):
 
     In the rest a call is as one of a ``NodeToolset``: the agent's ``deps`` is the run's context, a graph that asks a
     person defers the call with the run that waits, a failed run raises ``ToolFailed`` with the ``RunError`` as its
-    ``__cause__``, and a ``CustomEvent`` a node emits goes into the agent's event stream. Any graph may ask, so
-    ``run_graph`` has ``native_in_code_mode`` in its ``metadata``.
+    ``__cause__``, and a ``CustomEvent`` a node emits goes into the agent's event stream. Any graph may ask,
+    so both tools have ``native_in_code_mode`` in their ``metadata``, which keeps them out of code the model writes.
 
     A graph with problems can't run. One that ``find`` returns is a ``UserError``, which ends the agent's run. So is a
     pydantic ``ValidationError`` in ``find``, such as for a stored graph that can't be read: the model can't mend it.
@@ -106,8 +106,9 @@ class GraphToolset[D](FunctionToolset[D]):
         async def check(ctx: RunContext[Any], id: str, inputs: dict[str, Any]) -> None:
             await run_of(ctx, id, inputs)
 
-        self.add_function(get_graph_inputs)
-        self.add_function(run_graph, args_validator=check, metadata={NATIVE_IN_CODE_MODE: True})
+        native = {NATIVE_IN_CODE_MODE: True}
+        self.add_function(get_graph_inputs, metadata=native)
+        self.add_function(run_graph, args_validator=check, metadata=native)
 
 
 def _what_to_mend(refused: InvalidCallError, graph: Graph[Any]) -> str:

@@ -88,14 +88,17 @@ def test_the_models_code_reads_a_result_by_the_shape_every_tool_has() -> None:
     assert told(agent.run_sync("x")) == [("success", "A1!")]
 
 
-def test_any_graph_may_ask_so_run_graph_is_kept_out_of_the_code() -> None:
+def test_the_two_tools_for_any_graph_are_kept_out_of_the_code() -> None:
+    """Any graph may ask, and a mistake of the host's in ``find`` ends the agent's run."""
     graph = Graph.compile(make_graph(registry["approve"]), registry)
 
     async def find(ctx: RunContext[object], id: str) -> Graph[None]:
         return graph
 
+    toolset = GraphToolset(find)
+    assert all(tool.metadata == {"native_in_code_mode": True} for tool in toolset.tools.values())
     agent = agent_of(
-        GraphToolset(find),
+        toolset,
         [("run_graph", {"id": "1", "inputs": {"order": "A1"}})],
         capabilities=[CodeMode()],
     )

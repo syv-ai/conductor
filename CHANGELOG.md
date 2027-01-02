@@ -4,7 +4,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
-- **An agent runs any graph you have, with two tools (additive, `syv-conductor-ai`).** `GraphToolset(find)` gives the model `get_graph_inputs(id)`, the JSON schema of a graph's inputs, and `run_graph(id, inputs)`, which checks them, runs the graph and tells the model what `tool_result` says. `async def find(ctx, id)` is yours: it returns the compiled graph, or `None` when this user may not run it, and it is asked each time. Pydantic AI's `approval_required` has a person say yes to the graphs that need it. See "Let the agent run your graphs" in the guide.
+- **An agent runs any graph you have, with two tools (additive, `syv-conductor-ai`).** `GraphToolset(find)` gives the model `get_graph_inputs(id)`, the JSON schema of a graph's inputs, and `run_graph(id, inputs)`, which checks them, sends a wrong one back with the schema, runs the graph and tells the model what `tool_result` says. `async def find(ctx, id)` is yours: it returns the compiled graph, or `None` when this user may not run it, and it is asked each time. Pydantic AI's `approval_required` has a person say yes to the graphs that need it. See "Let the agent run your graphs" in the guide.
 
 ## [5.2.1]
 
