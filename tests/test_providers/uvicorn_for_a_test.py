@@ -11,7 +11,8 @@ import uvicorn
 
 
 def _end_with_the_pipe() -> None:
-    os.read(0, 1)  # waits until there is no one to write
+    # waits until there is no one to write
+    os.read(0, 1)
     os._exit(1)
 
 

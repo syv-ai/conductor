@@ -103,7 +103,8 @@ class Worker:
             ],
             cwd=directory,
             env=env,
-            stdin=PIPE,  # open for as long as this process is there
+            # open for as long as this process is there
+            stdin=PIPE,
         )
         self.client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
 
@@ -270,7 +271,8 @@ def test_a_server_ends_when_the_test_run_that_started_it_is_gone(served: Served)
     worker = served.worker()
     assert worker.process.stdin is not None
 
-    worker.process.stdin.close()  # as the system does for a process that is killed
+    # as the system does for a process that is killed
+    worker.process.stdin.close()
 
     assert worker.process.wait(10) == 1
 
