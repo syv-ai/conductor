@@ -3471,9 +3471,9 @@ def test_a_checkpoint_is_running_while_calls_go_on_and_read_back_is_what_its_out
     read_back = [
         Run.from_json(c.to_json(), graph) for c in checkpoints
     ]  # the process that made them is gone
-    assert {r.status for r in read_back} == {"waiting"} and '"running"' not in checkpoints[
-        -1
-    ].to_json()
+    # one made before the first call has asked has nobody to wait for yet
+    assert [r.status for r in read_back] == ["waiting" if r.waiting else "ready" for r in read_back]
+    assert read_back[-1].status == "waiting" and '"running"' not in checkpoints[-1].to_json()
 
 
 def test_a_run_whose_every_call_returned_is_complete_though_the_timeout_passed_while_it_waited_for_a_thread():
