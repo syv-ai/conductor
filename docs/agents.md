@@ -674,7 +674,9 @@ print(heard(last.all_messages())[-1])  # {'outputs': {'result': 'The report on 2
 
 The model called two graphs at once. The one that needs no yes ran right away, and the other waited for it.
 
-The model has no part in this. It calls `run_graph`, and the agent stops. And if an input is wrong, the model hears about it first, so nobody is asked about a call that can't be made.
+The model has no part in this. It calls `run_graph`, and the agent stops. And if an input is wrong, the model hears about it first, and nobody is asked.
+
+An input that is missing is another matter, since maybe the person has it. So `asks_first` is asked about that call too. More on that [below](#a-person-fills-in-what-is-missing).
 
 !!! tip "When the person says no"
     Answer the call with a `ToolDenied`, and begin its message with what happened: `ToolDenied("Not run, and nothing was written. Ida wants to wait until March.")`. Then the model knows that no report is on its way.
@@ -687,6 +689,7 @@ Does a graph take minutes? Then let [a job make the run](#a-tool-whose-run-is-ma
 class RunsInAJob(WrapperToolset[Services]):
     async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: RunContext[Services], tool: ToolsetTool[Services]) -> Any:
         if name == "run_graph":
+            Run(graphs[tool_args["id"]], tool_args["inputs"])  # if an input is missing, the model is told
             raise CallDeferred
         return await super().call_tool(name, tool_args, ctx, tool)
 
@@ -725,9 +728,56 @@ The agent stopped twice: first for the yes, and then for the job.
 !!! note
     The job finds the graph itself, and nobody asks `find` there. So let the job check the access again, if that can change in the meantime.
 
-### A file that only a person gives
+### A person fills in what is missing
 
-Some inputs the model shouldn't fill in, such as which file to read. Put a node that asks in front of that input:
+Say a graph takes a file, and the model doesn't have it. Then ask for a yes when the file is missing, and let the person choose it in the same form:
+
+```python
+from pydantic_ai import ToolApproved
+
+
+@registry.node("sum_up")
+def sum_up(file: str, words: int) -> str:
+    """Sums a file up."""
+    return f"{file} in {words} words"
+
+
+graphs["21@1"] = Graph.compile(make_graph(sum_up), registry)
+may_run["ida"].add("21@1")
+
+
+def lacks_file(ctx: RunContext[Services], tool: ToolDefinition, args: dict[str, Any]) -> bool:
+    return tool.name == "run_graph" and "file" in graphs[args["id"]].inputs and "file" not in args["inputs"]
+
+
+archivist = Agent(
+    plays([ToolCallPart("run_graph", {"id": "21@1", "inputs": {"words": 20}})]),
+    deps_type=Services,
+    toolsets=[GraphToolset(find).approval_required(lacks_file)],
+    output_type=[str, DeferredToolRequests],
+)
+stopped = archivist.run_sync("Sum up a file of mine.", deps=Services("ida"))
+assert isinstance(stopped.output, DeferredToolRequests)
+[call] = stopped.output.approvals
+args = call.args_as_dict()
+print(args["inputs"])  # {'words': 20}
+
+yes = ToolApproved(override_args={**args, "inputs": {**args["inputs"], "file": "lease.pdf"}})
+results = stopped.output.build_results(approvals={call.tool_call_id: yes})
+last = archivist.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+print(heard(last.all_messages())[-1])  # {'outputs': {'result': 'lease.pdf in 20 words'}, 'failed_calls': []}
+```
+
+The `inputs` of the graph describe each one, with its title and its type, so you can make the form from them.
+
+Your function decides who hears about a missing input. When it returns `True`, the person is asked. When it returns `False`, the model is told.
+
+!!! note
+    The model still reads that there is a file, and could make one up. So let the type of the input check that the file is there and that this user may read it, or write in its description that the model should leave it out.
+
+### A question while the graph runs
+
+Or keep the file out of what the model reads. Put a node that asks in front of that input:
 
 ```python
 files = NodeRegistry(context_type=Services)

@@ -37,7 +37,10 @@ class GraphToolset[D](FunctionToolset[D]):
 
     The inputs are checked before anything else happens. A wrong one goes back to the model to mend, with the JSON schema
     of them all, since some models guess the inputs before they read them. So with Pydantic AI's ``approval_required``
-    around the toolset, a person is asked only of a call that can be made.
+    around the toolset, a person is never asked about a wrong input.
+
+    One that is only missing goes back to the model when the graph is to run. So your function for
+    ``approval_required`` sees the call first, and can have a person fill the input in.
 
     In the rest a call is as one of a ``NodeToolset``: the agent's ``deps`` is the run's context, a graph that asks a
     person defers the call with the run that waits, a failed run raises ``ToolFailed`` with the ``RunError`` as its
@@ -74,13 +77,6 @@ class GraphToolset[D](FunctionToolset[D]):
                 raise UserError(f"The graph {id!r} can't run: {graph.problems[0].msg}")
             return graph
 
-        async def run_of(ctx: RunContext[Any], id: str, inputs: dict[str, Any]) -> Run[Any]:
-            graph = await found(ctx, id)
-            try:
-                return Run(graph, inputs)
-            except InvalidCallError as refused:
-                raise ModelRetry(_what_to_mend(refused, graph)) from refused
-
         # The model reads the docstrings of these two. Pydantic AI reads their annotations too, so they can't name D.
         async def get_graph_inputs(ctx: RunContext[Any], id: str) -> dict[str, JsonValue]:
             """Gives the JSON schema of the inputs a graph takes. Read it before you run the graph.
@@ -101,10 +97,21 @@ class GraphToolset[D](FunctionToolset[D]):
                 id: The graph's id.
                 inputs: The value of each input by its name, as the JSON schema of the graph's inputs says.
             """
-            return await run_for_model(await run_of(ctx, id, inputs), ctx)
+            graph = await found(ctx, id)
+            try:
+                run = Run(graph, inputs)
+            except InvalidCallError as refused:
+                raise ModelRetry(_what_to_mend(refused, graph)) from refused
+            return await run_for_model(run, ctx)
 
         async def check(ctx: RunContext[Any], id: str, inputs: dict[str, Any]) -> None:
-            await run_of(ctx, id, inputs)
+            graph = await found(ctx, id)
+            try:
+                Run(graph, inputs)
+            except InvalidCallError as refused:
+                # A missing input is left to run_graph, since approval_required is asked in between
+                if any(problem.type != "missing_input" for problem in refused.problems):
+                    raise ModelRetry(_what_to_mend(refused, graph)) from refused
 
         native = {NATIVE_IN_CODE_MODE: True}
         self.add_function(get_graph_inputs, metadata=native)

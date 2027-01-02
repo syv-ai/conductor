@@ -29,6 +29,7 @@ from pydantic_ai import (
     CustomEvent,
     DeferredToolRequests,
     RunContext,
+    ToolApproved,
     ToolDefinition,
     ToolsetTool,
     UserError,
@@ -216,6 +217,62 @@ def test_nobody_is_asked_about_a_call_with_a_wrong_input() -> None:
     assert (result.output, [outcome for outcome, _ in told(result)]) == ("done", ["retried"])
 
 
+def lacks_a_language(
+    ctx: RunContext[Caller], tool: ToolDefinition, arguments: dict[str, Any]
+) -> bool:
+    return tool.name == "run_graph" and "language" not in arguments["inputs"]
+
+
+@pytest.mark.parametrize(
+    ("filled_in", "outcome", "written"),
+    [({"language": "en"}, "success", ["2025 in en"]), ({}, "retried", [])],
+)
+def test_a_person_can_fill_in_what_is_missing_with_the_yes(
+    filled_in: dict[str, Any], outcome: str, written: list[str]
+) -> None:
+    caller = Caller({"report@2"})
+    agent = agent_of(
+        GraphToolset(find).approval_required(lacks_a_language),
+        [run_of("report@2", **{YEAR: 2025})],
+    )
+    stopped = agent.run_sync("x", deps=caller)
+    assert isinstance(stopped.output, DeferredToolRequests)
+    [call] = stopped.output.approvals
+    asked = call.args_as_dict()
+
+    approved = ToolApproved(override_args={**asked, "inputs": {**asked["inputs"], **filled_in}})
+    last = agent.run_sync(
+        message_history=stopped.all_messages(),
+        deferred_tool_results=stopped.output.build_results(approvals={call.tool_call_id: approved}),
+        deps=caller,
+    )
+    assert [said for said, _ in told(last)] == [outcome]
+    assert caller.written == written
+
+
+@pytest.mark.parametrize("asks", [False, True])
+def test_a_missing_input_nobody_is_asked_for_goes_back_to_the_model(asks: bool) -> None:
+    toolset: AbstractToolset[Caller] = GraphToolset(find)
+    if asks:
+        toolset = toolset.approval_required(lacks_a_language)
+    missing = run_of("report@2", language="da")
+    result = agent_of(toolset, [missing], [REPORT]).run_sync("x", deps=Caller({"report@2"}))
+    (outcome, refusal), last = told(result)
+    assert outcome == "retried"
+    [problem] = json.loads(refusal)["problems"]
+    assert (problem["type"], problem["loc"]) == ("missing_input", ["inputs", YEAR])
+    assert last == succeeded({"result": "The report on 2025"})
+
+
+def test_a_missing_input_beside_a_wrong_one_goes_to_the_model_and_nobody_is_asked() -> None:
+    agent = agent_of(
+        GraphToolset(find).approval_required(lacks_a_language),
+        [run_of("report@2", **{YEAR: 1999})],
+    )
+    result = agent.run_sync("x", deps=Caller({"report@2"}))
+    assert (result.output, [outcome for outcome, _ in told(result)]) == ("done", ["retried"])
+
+
 class MadeElsewhere(WrapperToolset[Caller]):
     """A host's own toolset, which leaves each run to a job."""
 
@@ -227,6 +284,7 @@ class MadeElsewhere(WrapperToolset[Caller]):
         tool: ToolsetTool[Caller],
     ) -> Any:
         if name == "run_graph":
+            Run(GRAPHS[tool_args["id"]], tool_args["inputs"])
             raise CallDeferred
         return await super().call_tool(name, tool_args, ctx, tool)
 
@@ -249,6 +307,12 @@ def test_a_run_made_elsewhere_is_told_with_tool_result() -> None:
         deps=caller,
     )
     assert told(last) == [succeeded({"result": "The report on 2025"})]
+
+
+def test_a_missing_input_goes_to_the_model_before_a_job_gets_the_call() -> None:
+    agent = agent_of(MadeElsewhere(GraphToolset(find)), [run_of("report@2", language="da")])
+    result = agent.run_sync("x", deps=Caller({"report@2"}))
+    assert (result.output, [outcome for outcome, _ in told(result)]) == ("done", ["retried"])
 
 
 def test_what_only_a_person_gives_is_no_input_and_is_asked_for_in_the_run() -> None:
