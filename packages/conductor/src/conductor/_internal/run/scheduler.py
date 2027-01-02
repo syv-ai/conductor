@@ -88,8 +88,9 @@ The scheduler has five jobs, described below. Its methods come in the same order
    so, the run ends ``failed`` with ``timeout`` (``_end_if_waiting_too_long``). It does with ``on_failure="skip"`` too:
    the calls that wait have not failed at their work, and a later ``resume()`` makes them.
 
-   What the given-up attempt still emits and returns counts until the next attempt begins. If its function returns
-   before that, the call has its outcome, and the retry is dropped. From then on it is ignored.
+   What the given-up attempt still emits and returns counts until the next attempt begins or the call fails. If its
+   function returns before that, the call has its outcome, and the retry is dropped. From then on it is ignored
+   (``_ignore``), also while the run is ending.
 
    Only node functions run elsewhere. Outcomes are always read and written on the scheduler's thread. Between
    any two calls on the call thread, the scheduler takes in the attempts back from their threads and the timers that
@@ -128,7 +129,8 @@ The scheduler has five jobs, described below. Its methods come in the same order
    them (``longest_wait``).
 
    In each case ``end`` is called, and no more calls start. The attempts already on threads or on the event loop are
-   waited for, and their outcomes are kept, so a later ``resume()`` never makes those calls again.
+   waited for, and their outcomes are kept, so a later ``resume()`` never makes those calls again. One that runs past its
+   ``attempt_timeout`` meanwhile has failed, and isn't waited for any longer.
 
    A cancel is the one exception: its tasks on the event loop are cancelled, however the run ends. So a run that is
    handed back as well, or had stopped for another reason before, waits only until they have cleaned up. A cancelled call
@@ -251,8 +253,8 @@ class _Attempt:
         scope: Where the values its function emits go, from when the attempt starts. ``None`` before that.
         after: For a retry that hasn't begun, the attempt before it, if that one was given up at its
             ``attempt_timeout`` and may still give the call its outcome. ``None`` otherwise.
-        ignored: Whether what its function returns no longer counts. That is so once the next attempt has begun, or
-            when the function returned too late and the call has failed for it.
+        ignored: Whether what its function returns no longer counts. That is so once the next attempt has begun or the
+            call has failed (``_ignore``).
         loop_call: The handle on the attempt as a task on the event loop, for an ``async def`` node. ``None`` otherwise.
         cancelled: Whether its task was cancelled, so it gave nothing: neither outputs nor a failure.
     """
@@ -944,8 +946,7 @@ class Scheduler:
                 if waiting:
                     self.waiting_to_start[node] = waiting
                 if attempt.after is not None:
-                    attempt.after.ignored = True
-                    self._close_scope(attempt.after)
+                    self._ignore(attempt.after)
                     attempt.after = None
                 if self.node_events is not None:
                     self.node_events.call_starts(node)
@@ -1007,7 +1008,11 @@ class Scheduler:
         for node, waiting in self.waiting_to_start.items():
             waits_until = self._waits_until(node, now)
             if waits_until <= now:
-                self._fail(node, self._timeout(waiting[0]), None, self._host_asked())
+                first = waiting[0]
+                # the run ends for this call, so what its earlier attempt still returns is too late
+                if first.after is not None:
+                    self._ignore(first.after)
+                self._fail(node, self._timeout(first), None, self._host_asked())
                 return
             self.wait_ends_at = min(self.wait_ends_at, waits_until)
 
@@ -1154,6 +1159,14 @@ class Scheduler:
         for each in (attempt, attempt.after):
             if each is not None and each.scope is not None:
                 each.scope.close()
+
+    def _ignore(self, attempt: _Attempt) -> None:
+        """Drops what the function of ``attempt``, which was given up, emits and returns from now on.
+
+        That is so once the call's next attempt begins, and once the call has failed.
+        """
+        attempt.ignored = True
+        self._close_scope(attempt)
 
     def _count_out(self, attempt: _Attempt, give_parked_runs_a_turn: bool = False) -> None:
         """Counts ``attempt`` out of its node's running calls, unless that was done already.
@@ -1364,10 +1377,9 @@ class Scheduler:
         arguments until it falls due. An attempt that came back after its deadline, while the scheduler was busy
         with a call of its own, is timed out first, as its deadline timer would have done in time.
 
-        An attempt that was given up still gives the call its outcome if its function returned without an error and
-        its retry hasn't begun. The retry is then dropped. The same goes for one that comes back while the run is
-        ending: the call was made, so a later ``resume()`` doesn't make it again. Anything else a given-up attempt
-        gives is ignored, and so is what comes back for a call ``end`` dropped.
+        An attempt that was given up still gives the call its outcome if its function returned without an error, its
+        retry hasn't begun and the call hasn't failed. The retry is then dropped, unless ``end`` has dropped it already.
+        Anything else a given-up attempt gives is ignored.
 
         An attempt that comes back cancelled gives its call no outcome. If nobody asked the run to stop, the event loop
         is shutting down, and the run ends ``cancelled``.
@@ -1388,8 +1400,6 @@ class Scheduler:
                 and self.running.get(call) is attempt
             ):
                 self._time_out(attempt)
-                # with no retry to come, the call has failed for being late
-                attempt.ignored = call not in self.running
         retry = self.running.get(call)
         if retry is not None and retry.after is attempt:
             retry.after = None
@@ -1403,12 +1413,7 @@ class Scheduler:
         if self.running.get(call) is attempt:
             self._count_time(attempt)
             self._attempt_over(attempt, outputs, error)
-        elif (
-            error is None
-            and not attempt.ignored
-            and not self.going
-            and attempt.item_indexes not in self.outcomes.of(node.node_path)
-        ):
+        elif error is None and not attempt.ignored:  # given up, and ``end`` dropped its retry
             self._count_time(attempt)
             self._write_outcome(node, attempt.item_indexes, self._outcome(attempt, outputs, None))
 
@@ -1556,7 +1561,7 @@ class Scheduler:
             return
         del self.running[(node, item_indexes)]
         # before NodeFailed, so the thread given up on adds no event after it
-        self._close_scope(attempt)
+        self._ignore(attempt)
         self._write_outcome(node, item_indexes, self._timeout(attempt))
 
     def _timeout(self, attempt: _Attempt) -> Problem:

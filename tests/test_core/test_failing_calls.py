@@ -10,7 +10,7 @@ from asyncio import Event as AsyncioEvent
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import timedelta
-from threading import TIMEOUT_MAX, Lock, Thread, Timer
+from threading import TIMEOUT_MAX, Lock, Thread, Timer, current_thread
 from threading import Event as ThreadEvent
 from typing import Any
 
@@ -67,9 +67,17 @@ def _graph(call: Callable[[str], str], policy: Policy, *, per_item: bool = False
     return Graph.compile(make_graph(slow), registry)
 
 
-def _stream(run: Run[Any], **settings: Any) -> list[Any]:
+def _stream(
+    run: Run[Any], on: Callable[[Any], object] = lambda event: None, **settings: Any
+) -> list[Any]:
+    """Returns the events of ``run.stream(**settings)``, after calling ``on`` with each as it came."""
+
     async def collect() -> list[Any]:
-        return [event async for event in run.stream(**settings)]
+        events = []
+        async for event in run.stream(**settings):
+            events.append(event)
+            on(event)
+        return events
 
     return asyncio.run(asyncio.wait_for(collect(), BOUND))
 
@@ -211,6 +219,122 @@ def test_what_a_given_up_attempt_returns_and_emits_is_dropped_once_the_next_has_
     assert events[-1].run.outputs == {"result": "second"}
     emitted = [event.event.text for event in events if isinstance(event, NodeEmitted)]
     assert emitted == ["first, before", "second"]
+
+
+@pytest.mark.parametrize(
+    ("policy", "handed_back", "status"),
+    [
+        ({}, False, "failed"),
+        ({}, True, "running"),
+        ({"retries": 1}, True, "running"),
+        ({"on_failure": "skip"}, True, "running"),
+        ({"retries": 1, "retry_delay": 0.0, "concurrency": 1}, False, "failed"),
+    ],
+    ids=["failed", "handed-back", "retries-left", "skip", "retry-without-a-place"],
+)
+def test_what_a_call_returns_after_it_failed_is_dropped_while_the_run_is_ending(
+    release: ThreadEvent, policy: dict[str, Any], handed_back: bool, status: str
+):
+    """A ``node_failed`` stands, and the next ``resume()`` makes the call again. In the last case
+    the call fails because its retry never got the place that the first attempt holds."""
+    graph, calls = _late_beside_another(release, Policy(attempt_timeout=0.4, **policy))
+    started, asked = set(), ThreadEvent()
+
+    def on(event: Any) -> None:
+        if event.type == "node_start":
+            started.add(event.loc)
+            if len(started) == 2:
+                asked.set()
+        elif event.type == "node_failed":
+            release.set()
+
+    settings = {"hand_back": asked} if handed_back else {}
+    events = _stream(Run(graph, {"text": "a", "word": "b"}), on, **settings)
+
+    run = events[-1].run
+    (failed,) = [event for event in events if event.type == "node_failed"]
+    assert (failed.loc, failed.cause.type) == (("late",), "timeout")
+    assert (run.status, run.results["late"], run.results["other"]) == (
+        status,
+        {"result": None},
+        {"result": "b"},
+    )
+    assert run.resume_sync().outputs == {"text": "a", "word": "b"}
+    assert calls == ["a", "a"]
+
+
+@pytest.mark.parametrize(("stop", "status"), [("cancel", "cancelled"), ("timeout", "timed_out")])
+def test_what_a_call_returns_after_it_failed_in_a_run_that_had_stopped_is_dropped(
+    release: ThreadEvent, stop: str, status: str
+):
+    """No event tells of the failure, so the call is let go a while after its ``attempt_timeout``. It had a retry left,
+    which a run that has stopped doesn't make."""
+    graph, calls = _late_beside_another(release, Policy(attempt_timeout=0.6, retries=1))
+    started, cancel = set(), ThreadEvent()
+
+    def on(event: Any) -> None:
+        if event.type == "node_start":
+            started.add(event.loc)
+            if len(started) == 2:
+                cancel.set()
+                Timer(1.0, release.set).start()
+
+    settings: dict[str, Any] = {"cancel": cancel} if stop == "cancel" else {"timeout": 0.3}
+    run = _stream(Run(graph, {"text": "a", "word": "b"}), on, **settings)[-1].run
+
+    assert (run.status, run.results["late"], run.results["other"]) == (
+        status,
+        {"result": None},
+        {"result": "b"},
+    )
+    again = run.again_sync() if stop == "cancel" else run.resume_sync()
+    assert (again.outputs, calls) == ({"text": "a", "word": "b"}, ["a", "a"])
+
+
+def test_what_a_skipped_call_returns_after_it_failed_is_dropped_while_the_run_is_ending(
+    release: ThreadEvent,
+):
+    policy = Policy(attempt_timeout=0.1, on_failure="skip")
+    graph, _ = _late_beside_another(release, policy)
+    hand_back = ThreadEvent()
+
+    def on(event: Any) -> None:
+        if event.type == "node_failed":
+            hand_back.set()
+            release.set()
+
+    run = _stream(Run(graph, {"text": "a", "word": "b"}), on, hand_back=hand_back)[-1].run
+
+    assert (run.status, run.outputs) == ("complete", {"text": None, "word": "b"})
+    assert [problem.type for problem in run.failed_calls] == ["timeout"]
+
+
+def _late_beside_another(release: ThreadEvent, policy: Policy) -> tuple[Graph[Any], list[str]]:
+    """Returns a graph of ``late``, which returns once ``release`` is set, beside ``other``, and the calls of ``late``.
+
+    ``other`` returns after the thread of the first call of ``late`` has ended. So that call is back while the run still
+    waits for ``other``. The thread does end: it is let go when the call is given up.
+    """
+    calls: list[str] = []
+    threads: list[Thread] = []
+    began, registry = ThreadEvent(), _registry()
+
+    @registry.node("late", title="Late", description="For a test.", policy=policy)
+    def late(text: str) -> str:
+        calls.append(text)
+        threads.append(current_thread())
+        began.set()
+        assert release.wait(BOUND)
+        return text
+
+    @registry.node("other", title="Other", description="For a test.", policy=Policy(concurrency=2))
+    def other(word: str) -> str:
+        assert began.wait(BOUND)
+        threads[0].join(BOUND)
+        return word
+
+    outputs = {"text": "late.result", "word": "other.result"}
+    return Graph.compile(make_graph(late, other, edges=[], outputs=outputs), registry), calls
 
 
 def test_with_concurrency_one_no_two_attempts_run_at_once_and_a_late_return_is_used():
