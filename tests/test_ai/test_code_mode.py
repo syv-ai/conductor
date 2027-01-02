@@ -1,12 +1,12 @@
 """Nodes under the ``CodeMode`` of pydantic-ai-harness, where the model calls its tools from Python it writes."""
 
 import pytest
-from conductor import Ask, Graph, NodeRegistry, Run, make_graph
+from conductor import Ask, Graph, NodeRegistry, Run, RunError, make_graph
 from conductor_ai import NodeToolset, tool_result
 from pydantic_ai import DeferredToolRequests
 from pydantic_ai_harness.code_mode import CodeMode
 
-from tests.test_ai.scripted import Call, agent_of, told
+from tests.test_ai.scripted import Call, EndsOnFailure, agent_of, told
 
 done: list[str] = []
 registry = NodeRegistry()
@@ -99,3 +99,22 @@ def test_a_tool_a_person_approves_is_kept_out_of_the_code_by_its_metadata() -> N
     assert isinstance(stopped.output, DeferredToolRequests)
     assert [call.tool_name for call in stopped.output.approvals] == ["reserve"]
     assert done == []
+
+
+@registry.node("bug")
+def bug(order: str) -> str:
+    raise KeyError(order)
+
+
+def test_an_error_of_the_hosts_ends_the_agents_run_only_outside_the_models_code() -> None:
+    ends = EndsOnFailure(NodeToolset(registry, ["bug"]))
+    in_code = agent_of(ends, [code("await bug(order='A1')")], capabilities=[CodeMode()])
+    assert in_code.run_sync("x").output == "done"
+
+    kept_out = agent_of(
+        ends.with_metadata(native_in_code_mode=True),
+        [("bug", {"order": "A1"})],
+        capabilities=[CodeMode()],
+    )
+    with pytest.raises(RunError):
+        kept_out.run_sync("x")

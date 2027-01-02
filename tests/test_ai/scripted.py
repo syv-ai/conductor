@@ -5,7 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, ToolReturnPart
+from conductor import RunError
+from pydantic_ai import (
+    Agent,
+    AgentRunResult,
+    DeferredToolRequests,
+    ToolFailed,
+    ToolReturnPart,
+    WrapperToolset,
+)
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.toolsets import AbstractToolset
@@ -59,3 +67,14 @@ def told(result: AgentRunResult[Any]) -> list[tuple[str, Any]]:
 def succeeded(outputs: Mapping[str, Any]) -> tuple[str, Any]:
     """Returns what ``told`` gives of a call that succeeded with those outputs, and no failed call."""
     return ("success", {"outputs": outputs, "failed_calls": []})
+
+
+class EndsOnFailure(WrapperToolset[Any]):
+    """A host's own toolset around another, which raises why a tool's run failed in place of telling the model."""
+
+    async def call_tool(self, *args: Any) -> Any:
+        try:
+            return await super().call_tool(*args)
+        except ToolFailed as failed:
+            assert isinstance(failed.__cause__, RunError)
+            raise failed.__cause__ from None
