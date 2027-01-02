@@ -242,6 +242,8 @@ You can read the pages in this order, or jump to the one you need:
 8. [What the host gives the run](nodes-context.md): the current user, a client, async code, and progress.
 9. [New versions, and tests](nodes-versions.md): change a node without breaking saved graphs.
 
+Should your node ask a language model? Then go on with [A model in your graph](model-in-a-graph.md).
+
 Every rule is also in the reference that comes with the package. `python -m conductor.about` prints all of it, and `python -m conductor.about <section>` prints one part.
 
 !!! tip

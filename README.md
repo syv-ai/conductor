@@ -154,6 +154,7 @@ This links the skills of every package you have installed, without asking. Leave
 - [Writing nodes for others](https://syv-ai.github.io/conductor/writing-nodes/): types, controls, branches, questions, errors and tests.
 - [How it works](https://syv-ai.github.io/conductor/OVERVIEW/): how loops, branches and pauses run, on one page.
 - [A graph inside a graph](https://syv-ai.github.io/conductor/subgraphs/): use a whole graph as one node of another.
+- [A model in your graph](https://syv-ai.github.io/conductor/model-in-a-graph/): ask a language model in a node, and let it ask a person.
 - [Illustrated pages](https://syv-ai.github.io/conductor/explainers/): each part of conductor, with diagrams and examples you can step through.
 - [Glossary](https://syv-ai.github.io/conductor/glossary/): the words in the docs, in short.
 
