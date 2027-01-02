@@ -29,7 +29,15 @@ from conductor import (
 from conductor_ai import NodeToolset, tool_result
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel
-from pydantic_ai import Agent, CustomEvent, RunContext, ToolDefinition, UserError
+from pydantic_ai import (
+    Agent,
+    CustomEvent,
+    RunContext,
+    ToolDefinition,
+    ToolFailed,
+    UserError,
+    WrapperToolset,
+)
 from pydantic_ai.exceptions import ToolRetriesExceeded
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -102,6 +110,25 @@ def test_a_run_that_failed_is_a_failed_call_with_the_message_of_its_cause(node_i
     # Only a message its developer wrote the value into has it. The declared error's ctx has it too.
     assert (SECRET in content) == (node_id == "quoting")
     assert result.output == "done"
+
+
+@pytest.mark.parametrize("node_id", ["declared", "external", "bug", "slow"])
+def test_a_toolset_around_it_can_read_why_the_run_failed_and_end_the_agents_run(
+    node_id: str,
+) -> None:
+    class Ends(WrapperToolset[None]):
+        async def call_tool(self, *args: Any) -> Any:
+            try:
+                return await super().call_tool(*args)
+            except ToolFailed as failed:
+                assert isinstance(failed.__cause__, RunError)
+                raise failed.__cause__ from None
+
+    graph = Graph.compile(make_graph(failing[node_id]), failing)
+    agent = agent_of(Ends(NodeToolset(failing, failing)), [(node_id, {"customer": SECRET})])
+    with pytest.raises(RunError) as raised:
+        agent.run_sync("x")
+    assert raised.value.problems == [graph.run_sync({"customer": SECRET}).cause]
 
 
 def test_a_failure_the_node_skips_is_told_beside_the_outputs() -> None:

@@ -18,6 +18,7 @@ from conductor import (
     NodeDescription,
     NodeRegistry,
     Run,
+    RunError,
     make_graph,
 )
 from conductor.events import NodeEmitted, RunEnd
@@ -58,6 +59,9 @@ class NodeToolset[D](FunctionToolset[D]):
 
     A call's arguments are checked before anything else happens, and a wrong one goes back to the model to mend. What
     the model is told of the call is what ``tool_result`` says, and the tool's ``return_schema`` describes it.
+
+    A call whose run failed raises Pydantic AI's ``ToolFailed``, and its ``__cause__`` is the ``RunError`` that
+    ``run.outputs`` would raise. So a toolset of yours around this one can read why, and end the agent's run instead.
 
     A node that raises ``Ask`` defers the call, with ``kind="question"``. Its metadata has the run that waits:
     ``graph``, the record of the tool's graph, and ``run``, the saved run.
@@ -167,7 +171,7 @@ def _tool(
             raise CallDeferred(held, kind="question")
         result = tool_result(run)
         if isinstance(result, ToolFailed):
-            raise result
+            raise result from (None if run.cause is None else RunError(run.cause))
         return result
 
     returns = result_schema(graph)
