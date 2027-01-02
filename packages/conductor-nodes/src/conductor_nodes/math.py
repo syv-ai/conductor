@@ -29,7 +29,7 @@ def division_by_zero() -> str:
 def no_numbers() -> str:
     """``math-min`` or ``math-max`` was given no numbers, and the smallest or largest of none doesn't exist.
 
-    To fix it, give at least one number, or check for an empty list first with ``logic-compare``'s ``is_empty``.
+    To fix it, give at least one number, or check for an empty list first with ``logic-is-empty``.
     """
     return "There are no numbers. Give at least one number."
 

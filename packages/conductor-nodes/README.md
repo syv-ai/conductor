@@ -109,7 +109,7 @@ print(letter.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs)
 
 - A name can have spaces and letters such as `å`, so `{{kundens fornavn}}` is fine. It can't have `.`, `/`, `@` or `~`, and it can't be `template`, which the node uses itself. A name that is there twice is one input.
 - A value is a text, a number, or yes or no. A text is written as it is, and any other value as `str(value)` gives it, so a `float` is `250.0`. For another form, turn it into a text in a node before this one.
-- A value from a node can also be of any class that has its own `__str__`. A date is `2027-01-02`. A pydantic model needs a `__str__` that says how it reads in a text, and a model without one is a problem when the graph is compiled. The node it comes from has to declare the class as its return type, since a saved run reads the value back by that type. Under `-> Any`, a model works until the run is saved and loaded. Then it is a dict, and the call fails.
+- A value from a node, or from a graph input declared as its class, can also be of any class that has its own `__str__`. A date is `2027-01-02`. A pydantic model needs a `__str__` that says how it reads in a text, and a model without one is a problem when the graph is compiled. The node it comes from has to declare the class as its return type, since a saved run reads the value back by that type. Under `-> Any`, a model works until the run is saved and loaded. Then it is a dict, and the call fails.
 - An enum that is a text, such as a `StrEnum`, is written as its value, `open`. A node that declares a plain `Enum` or `bytes` is refused when the graph is compiled.
 - A list, a dict or a table isn't a value. Join a `Series` of texts with `text-join`, or make a text of a list in a node of your own.
 - Single braces are left alone, so a template can have JSON in it. So are braces in a value.
@@ -318,7 +318,7 @@ print([port.title for port in plain.describe().nodes["if"].outputs.values()])  #
 
 The conditions of a `control-if` are small nodes of their own, and a host's editor may draw them as one card:
 
-- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with` or `matches` (a regular expression). Each is a choice with a title, so a host can show and translate the list. `value` and `other` are each one single value: a text, a number, a yes or no, or a date or a `Decimal` from a node. A list, a table or a model is a problem when the graph is compiled. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. A `float` beside a `Decimal` is compared by its exact binary value, so `0.1` is a little more than `Decimal("0.1")`. A NaN equals nothing and has no order. The text relations take two texts, and every text contains `""`. Any other pair fails the node with `not_ordered` or `not_text`. `ignore_case` compares two texts in lower case.
+- `logic-compare` asks one question of `value` and `other`, picked by `relation`: `equals`, `not_equals`, `greater`, `less`, `at_least`, `at_most`, `contains`, `starts_with`, `ends_with` or `matches` (a regular expression). Each is a choice with a title, so a host can show and translate the list. `value` and `other` are each one single value: a text, a number, a yes or no, a date or a `Decimal`. A date or a `Decimal` comes from a node, or from a graph input declared as one, such as `{"type": "Decimal"}`. A graph input that declares no type reads it as a text. A list, a table or a model is a problem when the graph is compiled. The ordering relations take two numbers (`int`, `float` and `Decimal` mix), two texts, two dates or two dates with a time. A `float` beside a `Decimal` is compared by its exact binary value, so `0.1` is a little more than `Decimal("0.1")`. A NaN equals nothing and has no order. The text relations take two texts, and every text contains `""`. Any other pair fails the node with `not_ordered` or `not_text`. `ignore_case` compares two texts in lower case.
 - A missing value makes every relation false, `not_equals` included. That is a `None` on either side. So a value that is missing, such as a field `json-get` didn't find, takes no case, and goes to `else`. To ask whether a value is missing, use `logic-is-empty`. A value from a branch not taken still skips the node, as it skips any node.
 - `logic-is-empty` takes a value of any type. Empty is `None`, a text of only spaces, or anything with a length of 0, such as `[]` or a table with no rows. For "is not empty", put `logic-not` after it.
 - `logic-all` and `logic-any` join several yes-or-no answers. `count` gives them one input each, `value_1` to `value_<count>`. Two edges into one input must come from branches of one node, so independent answers each need an input of their own.
@@ -366,6 +366,14 @@ print(sized.run_sync({"value": 5}).outputs)  # {'large': None, 'medium': None, '
 ```
 
 `control-if` takes the first case that is yes, so `medium` would do with `from-10` alone.
+
+These nodes are also plain functions, so you can call one in your own code:
+
+```python
+from datetime import date
+
+print(logic.compare(date(2027, 1, 2), "less", date(2027, 2, 1)))  # True
+```
 
 And here a text longer than 3 goes up in capitals and is labelled `long`, and any other goes down in small letters and is labelled `short`. The two ways join at `text-concat.a`:
 

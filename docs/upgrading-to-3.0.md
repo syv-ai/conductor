@@ -13,7 +13,7 @@ To know why something changed, look in the [changelog](https://github.com/syv-ai
 
 ## The order
 
-1. **Change your code** on a branch, with 3.0 installed ([what to change in code](#what-to-change-in-code)).
+1. **Change your code** on a branch, with `syv-conductor`, `syv-conductor-nodes` and `syv-conductor-providers` set to `==3.0.1` ([what to change in code](#what-to-change-in-code)).
 2. **Run [the check](#what-to-change-in-stored-data) on a copy** of your records and runs, on that branch and on 2.12.
 3. **Mend your live records**, not only the copy.
 4. **Finish in 2.x the runs 3.0 can't go on with:** the cancelled runs you still need, those that were cancelled and then resumed, and those the check lists. A run keeps the record it started with, so mending your stored record doesn't help it.
@@ -170,7 +170,7 @@ This is what to do about each line:
 
 `logic-equals`, `logic-is-empty` and `text-contains` are gone from `syv-conductor-nodes`.
 
-The least work is to keep them. Declare them in your own registry, under the same ids, and no record and no run has to change. A later version of the package has a `logic-is-empty` again, so the code adds yours only where it's missing:
+The least work is to keep them. Declare them in your own registry, under the same ids, and no record and no run has to change:
 
 ```python
 from collections.abc import Sized
@@ -185,15 +185,17 @@ free = Policy(costs_nothing=True)
 @registry.node("logic-equals", title="Equals", description="Tells whether two values are the same.", category="logic", policy=free)
 def equals[T](value: T, other: T) -> Annotated[bool, Param(title="Equal")]:
     return value == other
+```
 
+<!-- py and not python, so the tests don't run it: today's package has a node with this id -->
 
-if "logic-is-empty" not in registry:
+```py
+@registry.node("logic-is-empty", title="Is empty", description="Tells whether a value is missing or empty.", category="logic", policy=free)
+def is_empty(value: Any) -> Annotated[bool, Param(title="Empty")]:
+    return value is None or (isinstance(value, Sized) and len(value) == 0)
+```
 
-    @registry.node("logic-is-empty", title="Is empty", description="Tells whether a value is missing or empty.", category="logic", policy=free)
-    def is_empty(value: Any) -> Annotated[bool, Param(title="Empty")]:
-        return value is None or (isinstance(value, Sized) and len(value) == 0)
-
-
+```python
 @registry.node("text-contains", title="Contains", description="Tells whether a text contains another.", category="text", policy=free)
 def contains(
     text: Annotated[str, Param(widget=Textarea())], needle: Annotated[str, Param(min_length=1)], case_sensitive: bool = True

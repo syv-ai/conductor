@@ -2,16 +2,17 @@
 
 Wire the answer into a case of ``control-if`` to send a value one way or the other. ``logic-compare`` is the one
 comparison: equal, greater, contains, matches a pattern and the rest, picked by its ``relation``.
-``logic-is-empty`` tells whether a value of any type is missing or has nothing in it. ``logic-all`` and ``logic-any`` join several answers into one.
+``logic-is-empty`` tells whether a value of any type is missing or has nothing in it. ``logic-all`` and ``logic-any``
+join several answers into one.
 """
 
 import math
-from abc import ABC
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Sized
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from conductor import (
     Choice,
@@ -30,21 +31,33 @@ from . import regex_ops
 registry = NodeRegistry(category="logic")
 
 
-@host_type("date-or-decimal", title="Date or decimal number")
-class _DateOrDecimal(ABC):
-    """A ``date``, a ``datetime`` or a ``Decimal``: the single values JSON has no kind of its own for.
+if TYPE_CHECKING:
+    # a type checker doesn't see what is registered below, so it gets the types themselves
+    type _DateOrDecimal = date | Decimal
+else:
 
-    Only a node gives one. No JSON is read as one, so pydantic leaves it out of the JSON schema of a union.
-    """
+    @host_type("date-or-decimal", title="Date or decimal number")
+    class _DateOrDecimal(ABC):
+        """A ``date``, a ``datetime`` or a ``Decimal``: the single values JSON has no kind of its own for.
 
-    @classmethod
-    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
-        return core_schema.is_instance_schema(cls)
+        One comes from a node, or from a graph input declared as a date or a ``Decimal``. No JSON is read as this
+        class, so pydantic leaves it out of the JSON schema of a union.
+        """
 
+        @classmethod
+        def __get_pydantic_core_schema__(
+            cls, source: Any, handler: GetCoreSchemaHandler
+        ) -> CoreSchema:
+            return core_schema.is_instance_schema(cls)
 
-# a datetime is a date
-_DateOrDecimal.register(date)
-_DateOrDecimal.register(Decimal)
+        # Dates and decimals have a __str__ of their own. Saying so here lets one graph input feed this and a name in
+        # a text-template, which takes any class that has one.
+        @abstractmethod
+        def __str__(self) -> str: ...
+
+    # a datetime is a date
+    _DateOrDecimal.register(date)
+    _DateOrDecimal.register(Decimal)
 
 
 def _is_nan(value: object) -> bool:
@@ -264,8 +277,8 @@ def compare[T: str | int | float | bool | _DateOrDecimal](
     description="Tells whether the value is missing, a blank text, or a list or table with nothing in it.",
     policy=Policy(costs_nothing=True),
 )
-def is_empty[T](
-    value: Annotated[T | None, Param(description="The value to look at. It can be of any type.")],
+def is_empty(
+    value: Annotated[object, Param(description="The value to look at. It can be of any type.")],
 ) -> Annotated[bool, Param(title="Empty")]:
     """Whether ``value`` is ``None``, a text of only spaces, or has a length of 0, like ``[]`` or a table with no rows.
 

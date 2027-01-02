@@ -29,7 +29,8 @@ class _HasStr(ABC):
     ``date`` and ``Decimal`` are such classes. The ``__str__`` that every pydantic model, enum or ``bytes`` comes with
     doesn't count, since it shows the Python object: a model's fields, ``Status.OPEN`` or ``b'ab'``.
 
-    Only a node gives one. No JSON is read as one, so pydantic leaves it out of the JSON schema of a union.
+    One comes from a node, or from a graph input declared as such a class. No JSON is read as this class, so pydantic
+    leaves it out of the JSON schema of a union.
     """
 
     @classmethod

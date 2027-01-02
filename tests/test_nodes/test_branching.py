@@ -398,6 +398,56 @@ def test_each_relation_is_a_titled_choice_so_a_host_can_show_and_translate_it() 
     ]
 
 
+def test_a_graph_that_gives_no_other_value_is_refused_when_it_is_compiled() -> None:
+    record = {
+        "nodes": {
+            "compare": {
+                "node": "logic-compare",
+                "inputs": {"value": {"constant": 1}, "relation": {"constant": "equals"}},
+            }
+        }
+    }
+
+    assert [(p.type, p.loc) for p in Graph.compile(record, REGISTRY).problems] == [
+        ("input_has_no_value", ("nodes", "compare", "inputs", "other"))
+    ]
+
+
+@pytest.mark.parametrize("also_is_empty", [False, True])
+def test_a_graph_input_with_no_type_can_feed_a_comparison_and_a_name_in_a_template(
+    also_is_empty: bool,
+) -> None:
+    """Each takes more than JSON's own kinds, and the two sets of types have to fit together."""
+    name = {"graph_input": "name"}
+    nodes: dict[str, Any] = {
+        "letter": {
+            "node": "text-template",
+            "inputs": {"template": {"constant": "Dear {{name}}"}, "name": name},
+        },
+        "is-ida": {
+            "node": "logic-compare",
+            "inputs": {
+                "value": name,
+                "relation": {"constant": "equals"},
+                "other": {"constant": "Ida"},
+            },
+        },
+    }
+    expected: dict[str, Any] = {"letter": "Dear Ida", "is-ida": True}
+    if also_is_empty:
+        nodes["empty"] = {"node": "logic-is-empty", "inputs": {"value": name}}
+        expected["empty"] = False
+    record = {
+        "inputs": {"name": {}},
+        "nodes": nodes,
+        "outputs": {node_id: {"node": node_id, "output": "result"} for node_id in nodes},
+    }
+    graph = Graph.compile(record, REGISTRY)
+
+    assert graph.problems == []
+    assert graph.run_sync({"name": "Ida"}).outputs == expected
+
+
 def test_other_takes_the_type_wired_to_value() -> None:
     record = {
         "nodes": {
