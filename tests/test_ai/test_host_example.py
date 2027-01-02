@@ -6,8 +6,9 @@ then pays.
 
 import asyncio
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from threading import Event
 from types import ModuleType
 from typing import Any
 
@@ -99,6 +100,33 @@ def store_lost(
         yield
 
 
+@asynccontextmanager
+async def answering(
+    host: ModuleType, client: AsyncClient, call: str, question: str
+) -> AsyncIterator[None]:
+    """Answers a question, and holds the payment that follows until the block is done."""
+    begun, may_end = Event(), Event()
+
+    class SlowBank(list[str]):
+        def append(self, payment: str) -> None:
+            begun.set()
+            may_end.wait(timeout=10)
+            super().append(payment)
+
+    with MonkeyPatch.context() as patched:
+        patched.setattr(host, "payments", SlowBank(host.payments))
+        answered = asyncio.create_task(answer(client, call, question))
+        try:
+            assert await asyncio.to_thread(begun.wait, 10)
+            yield
+        finally:
+            may_end.set()
+            response = await answered
+        paid = list(host.payments)
+    assert response.status_code == 200
+    host.payments[:] = paid
+
+
 def give_back(host: ModuleType) -> None:
     """Sets ``taken`` back to false, as the page leaves to the host."""
     host.save("c", host.read("c"), taken=False)
@@ -131,8 +159,8 @@ async def test_nobody_writes_in_the_chat_of_another_or_approves_their_own_refund
 async def test_a_double_click_pays_once(host: ModuleType) -> None:
     with chatting(host, REFUND) as client:
         [(call, question)] = (await ask(client)).items()
-        both = await asyncio.gather(answer(client, call, question), answer(client, call, question))
-    assert sorted(each.status_code for each in both) == [200, 409]
+        async with answering(host, client, call, question):
+            assert (await answer(client, call, question)).status_code == 409
     assert len(host.payments) == 1
 
 
@@ -305,13 +333,10 @@ async def test_a_model_that_is_down_after_an_answer_is_told_of_it_later_and_noth
 
 async def test_an_answer_refused_by_a_busy_chat_is_sent_again(host: ModuleType) -> None:
     with chatting(host, REFUND, REFUND) as client:
-        calls = list((await ask(client)).items())
-        both = await asyncio.gather(*(answer(client, *call) for call in calls))
-        assert sorted(each.status_code for each in both) == [200, 409]
-        [refused] = [
-            call for call, each in zip(calls, both, strict=True) if each.status_code == 409
-        ]
-        assert (await answer(client, *refused)).status_code == 200
+        first, second = (await ask(client)).items()
+        async with answering(host, client, *first):
+            assert (await answer(client, *second)).status_code == 409
+        assert (await answer(client, *second)).status_code == 200
     assert len(host.payments) == 2
 
 
