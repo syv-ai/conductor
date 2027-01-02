@@ -341,11 +341,11 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
             assert await a.frames(run_id) == seen  # a follower that comes late gets every event
 
             (waiting_call,) = (await b.read(run_id))["waiting"]
-            assert (
-                await b.client.post(
-                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
-                )
-            ).json()["status"] == "running"
+            answered = await b.client.post(
+                f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
+            )
+            # the other worker may have taken the run and completed it by now
+            assert answered.json()["status"] in ("running", "complete")
             done = await a.until_status(run_id, "complete")
             assert done["outputs"] == {"result": True}
             assert served.calls == ["gate"]  # the gate node that already ran isn't called again
@@ -757,7 +757,8 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
             answered = await b.client.post(
                 f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
             )
-            assert answered.json()["status"] == "running"
+            # the other worker may have taken the run and completed it by now
+            assert answered.json()["status"] in ("running", "complete")
             assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": [True]}
             assert served.calls == ["after"]
             assert (await a.client.post("/saved/nope/runs", json={"inputs": {}})).status_code == 404
