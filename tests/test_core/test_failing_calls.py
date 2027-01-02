@@ -183,7 +183,10 @@ def test_a_given_up_attempt_that_raises_changes_nothing_and_its_retry_is_made():
     assert (run.status, run.outputs, len(attempts)) == ("complete", {"result": "in time"}, 2)
 
 
-def test_what_a_given_up_attempt_returns_and_emits_is_dropped_once_the_next_has_begun():
+@pytest.mark.parametrize("second_fails", [False, True], ids=["second-returns", "second-raises"])
+def test_what_a_given_up_attempt_returns_and_emits_is_dropped_once_the_next_has_begun(
+    second_fails: bool,
+):
     class Note(BaseModel):
         text: str
 
@@ -212,11 +215,16 @@ def test_what_a_given_up_attempt_returns_and_emits_is_dropped_once_the_next_has_
         assert first_returned.wait(BOUND)
         time.sleep(0.05)  # the first attempt is back by now
         emit(Note(text="second"))
+        if second_fails:
+            raise KeyError(text)
         return "second"
 
     events = _stream(Run(Graph.compile(make_graph(slow), registry), {"text": "a"}))
 
-    assert events[-1].run.outputs == {"result": "second"}
+    run = events[-1].run
+    assert (run.status, run.results["slow"]) == (
+        ("failed", {"result": None}) if second_fails else ("complete", {"result": "second"})
+    )
     emitted = [event.event.text for event in events if isinstance(event, NodeEmitted)]
     assert emitted == ["first, before", "second"]
 

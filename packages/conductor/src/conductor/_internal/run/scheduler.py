@@ -565,7 +565,8 @@ class Scheduler:
             # Checkpoint now, since the process may die before the running attempts are back.
             if self.checkpoints is not None and self.running:
                 self._checkpoint(self.checkpoints)
-            # A call that was made is never made again, so wait for its outcome. And wait for a cancelled one to clean up.
+            # A call that returns within its ``attempt_timeout`` is never made again, so wait for its outcome. And wait
+            # for a cancelled one to clean up.
             while self.running or self.on_loop:
                 self._checkpoint_if_due()
                 self._wait()
