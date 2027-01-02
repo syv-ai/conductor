@@ -2,7 +2,7 @@
 
 import re
 from abc import ABC
-from enum import Enum
+from enum import Enum, Flag
 from re import Match
 from typing import Annotated, Any
 
@@ -41,7 +41,7 @@ class _HasStr(ABC):
     @classmethod
     def __subclasshook__(cls, subclass: type) -> bool:
         says = next(base for base in subclass.__mro__ if "__str__" in vars(base))
-        return says not in (object, BaseModel, Enum, bytes)
+        return says not in (object, BaseModel, Enum, Flag, bytes)
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:

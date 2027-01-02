@@ -2,7 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
-from enum import Enum, StrEnum
+from enum import Enum, Flag, StrEnum
 from typing import Any
 
 import conductor_nodes
@@ -93,6 +93,10 @@ class _StatusToo(str, Enum):  # noqa: UP042  a host may have written it so
     OPEN = "open"
 
 
+class _Flags(Flag):
+    OPEN = 1
+
+
 class _Plain(Enum):
     OPEN = "open"
 
@@ -140,6 +144,7 @@ def test_a_value_from_a_node_is_written_as_its_class_says(
     [
         (_Guest, _Guest(name="Ida", age=30)),
         (_Plain, _Plain.OPEN),
+        (_Flags, _Flags.OPEN),
         (bytes, b"ab"),
         (list[str], ["a", "b"]),
         (dict[str, int], {"a": 1}),
@@ -280,4 +285,33 @@ def test_a_subgraph_that_sets_the_template_is_an_agents_tool_and_the_model_gives
     calls = [("write-reminder", {"name": "Ida", "amount": 250})]
     assert told(agent_of(toolset, calls).run_sync("Remind Ida")) == [
         succeeded({"result": "Dear Ida, pay 250 kr."})
+    ]
+
+
+def test_a_subgraph_that_declares_its_inputs_tells_the_model_what_each_value_is() -> None:
+    registry = NodeRegistry()
+    registry.add_subregistry(text.registry)
+    amount = {"type": "int", "description": "What they owe, in kroner."}
+    registry.subgraph(
+        "write-reminder",
+        {
+            "inputs": {"amount": amount},
+            "nodes": {
+                "text": {
+                    "node": "text-template",
+                    "inputs": {
+                        "template": {"constant": "Pay {{amount}} kr."},
+                        "amount": {"graph_input": "amount"},
+                    },
+                }
+            },
+            "outputs": {"text": {"node": "text", "output": "result"}},
+        },
+    )
+    toolset = NodeToolset(registry, ["write-reminder"])
+
+    schema = toolset.tools["write-reminder"].tool_def.parameters_json_schema
+    assert schema["properties"]["amount"] == {**amount, "type": "integer"}
+    assert told(agent_of(toolset, [("write-reminder", {"amount": 250})]).run_sync("x")) == [
+        succeeded({"text": "Pay 250 kr."})
     ]

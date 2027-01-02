@@ -4,7 +4,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
-- **A node that fills in a template, `text-template` (additive, `syv-conductor-nodes`).** Its template is a text written in the graph, such as `Dear {{name}}, you owe {{amount}} kr.`, and each name in double braces is an input that takes a text, a number, yes or no, or an object from a node whose class has its own `__str__`. A mistake in the template is a problem when the graph is compiled, as `template_name_invalid`, `template_name_taken` or `template_braces_without_name`. In a subgraph that sets the template, it is a tool whose values a model gives. On its own it can't be a tool, like `control-switch`, so leave it out if you offer a model the ready-made nodes.
+- **A node that fills in a template, `text-template` (additive, `syv-conductor-nodes`).** Its template is a text written in the graph, such as `Dear {{name}}, you owe {{amount}} kr.`, and each name in double braces is an input that takes a text, a number, yes or no, or an object from a node whose class has its own `__str__`. A mistake in the template is a problem when the graph is compiled, as `template_name_invalid`, `template_name_taken` or `template_braces_without_name`. In a subgraph that sets the template, it is a tool whose values a model gives. On its own it can't be a tool, like `control-switch`, so leave it out if you offer a model the ready-made nodes. The guide "A model in your graph" shows a prompt written in the graph.
 
 ## [5.2.1]
 

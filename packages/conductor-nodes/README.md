@@ -109,7 +109,7 @@ print(letter.run_sync({"name": "Ida", "amount": 250, "sender": "Bo"}).outputs)
 - A name can have spaces and letters such as `å`, so `{{kundens fornavn}}` is fine. It can't have `.`, `/`, `@` or `~`, and it can't be `template`, which the node uses itself. A name that is there twice is one input.
 - A value is a text, a number, or yes or no. A text is written as it is, and any other value as `str(value)` gives it, so a `float` is `250.0`. For another form, turn it into a text in a node before this one.
 - A value from a node can also be of any class that has its own `__str__`. A date is `2027-01-02`. A pydantic model needs a `__str__` that says how it reads in a text, and a model without one is a problem when the graph is compiled. The node it comes from has to declare the class as its return type, since a saved run reads the value back by that type. Under `-> Any`, a model works until the run is saved and loaded. Then it is a dict, and the call fails.
-- An enum that is a text, such as a `StrEnum`, is written as its value, `open`. A plain `Enum` and `bytes` aren't values.
+- An enum that is a text, such as a `StrEnum`, is written as its value, `open`. A node that declares a plain `Enum` or `bytes` is refused when the graph is compiled.
 - A list, a dict or a table isn't a value. Join a `Series` of texts with `text-join`, or make a text of a list in a node of your own.
 - Single braces are left alone, so a template can have JSON in it. So are braces in a value.
 - To write two opening braces in the text, give them as a value: `Write {{open}}name}} {{x}}`, with the constant `{{` for `open` and `1` for `x`, gives `Write {{name}} 1`.
@@ -129,11 +129,18 @@ registry.subgraph(
         "nodes": {
             "text": {
                 "node": "text-template",
-                "inputs": {"template": {"constant": "Dear {{name}}, pay {{amount}} kr."}},
+                "inputs": {
+                    "template": {"constant": "Dear {{name}}, pay {{amount}} kr."},
+                    "name": {"graph_input": "name"},
+                    "amount": {"graph_input": "amount"},
+                },
             }
         },
+        "outputs": {"text": {"node": "text", "output": "result"}},
     },
 )
+reminder = Graph.compile(make_graph(registry["write-reminder"]), registry)
+print(reminder.run_sync({"name": "Ida", "amount": 250}).outputs)  # {'text': 'Dear Ida, pay 250 kr.'}
 ```
 
 The model then sees a whole number, and what it's for. And if somebody later writes `{{nmae}}` in the template, that is a problem when the graph is compiled.

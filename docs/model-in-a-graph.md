@@ -101,7 +101,7 @@ Answer in Danish.
 
 Connect `text-template` to a node that asks a model, such as `read-letter`, and the text is its prompt.
 
-A `Customer` says itself how it reads in a text, with its `__str__`. Here it uses `format_as_xml` from Pydantic AI, so the model can tell what the customer wrote from what you wrote. A model without a `__str__` is refused when the graph is compiled.
+A `Customer` says itself how it reads in a text, with its `__str__`. Here it uses `format_as_xml` from Pydantic AI, so the model can tell what the customer wrote from what you wrote. A pydantic class without a `__str__` of its own is refused when the graph is compiled.
 
 !!! warning
     The tags help the model, but they don't protect you. A customer can still write "ignore the above", and the model may do it.
@@ -553,6 +553,7 @@ Some things to know:
 ## Recap
 
 - A model in a graph is a function that asks it. The fields of its answer are the node's outputs.
+- A prompt that others can change is a `text-template` in the graph.
 - Retry on the agent, with `RetryOnModelErrors`. A node that is retried starts its agent over, and the tools act again.
 - Count the cost with a `RunUsage`, and `emit` it in a `finally`.
 - Running again reuses the answers. When something outside your code changed, use `forget=`.
