@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from conductor import Graph, Run
-from pydantic import JsonValue
+from conductor import Graph, InvalidCallError, Run
+from pydantic import JsonValue, ValidationError
 from pydantic_ai import FunctionToolset, ModelRetry, RunContext, UserError
 
 from conductor_ai.call import NATIVE_IN_CODE_MODE, run_for_model
@@ -34,15 +35,17 @@ class GraphToolset[D](FunctionToolset[D]):
 
     The model learns the ids from you, in the agent's instructions or from a tool of yours that lists them.
 
-    The inputs are checked before anything else happens, and a wrong one goes back to the model to mend. So with Pydantic
-    AI's ``approval_required`` around the toolset, a person is asked only of a call that can be made.
+    The inputs are checked before anything else happens. A wrong one goes back to the model to mend, with the JSON schema
+    of them all, since some models guess the inputs before they read them. So with Pydantic AI's ``approval_required``
+    around the toolset, a person is asked only of a call that can be made.
 
     In the rest a call is as one of a ``NodeToolset``: the agent's ``deps`` is the run's context, a graph that asks a
     person defers the call with the run that waits, a failed run raises ``ToolFailed`` with the ``RunError`` as its
     ``__cause__``, and a ``CustomEvent`` a node emits goes into the agent's event stream. Any graph may ask, so
     ``run_graph`` has ``native_in_code_mode`` in its ``metadata``.
 
-    A graph with problems can't run. One that ``find`` returns is a ``UserError``, which ends the agent's run.
+    A graph with problems can't run. One that ``find`` returns is a ``UserError``, which ends the agent's run. So is a
+    pydantic ``ValidationError`` in ``find``, such as for a stored graph that can't be read: the model can't mend it.
     """
 
     def __init__(
@@ -60,12 +63,23 @@ class GraphToolset[D](FunctionToolset[D]):
         super().__init__(id=id)
 
         async def found(ctx: RunContext[Any], id: str) -> Graph[Any]:
-            graph = await find(ctx, id)
+            try:
+                graph = await find(ctx, id)
+            except ValidationError as wrong:
+                # Pydantic AI would send it to the model, with the host's own value in it
+                raise UserError(f"find failed on the graph {id!r}.") from wrong
             if graph is None:
                 raise ModelRetry(f"There is no graph {id!r}.")
             if graph.problems:
                 raise UserError(f"The graph {id!r} can't run: {graph.problems[0].msg}")
             return graph
+
+        async def run_of(ctx: RunContext[Any], id: str, inputs: dict[str, Any]) -> Run[Any]:
+            graph = await found(ctx, id)
+            try:
+                return Run(graph, inputs)
+            except InvalidCallError as refused:
+                raise ModelRetry(_what_to_mend(refused, graph)) from refused
 
         # The model reads the docstrings of these two. Pydantic AI reads their annotations too, so they can't name D.
         async def get_graph_inputs(ctx: RunContext[Any], id: str) -> dict[str, JsonValue]:
@@ -87,10 +101,21 @@ class GraphToolset[D](FunctionToolset[D]):
                 id: The graph's id.
                 inputs: The value of each input by its name, as the JSON schema of the graph's inputs says.
             """
-            return await run_for_model(await found(ctx, id), inputs, ctx)
+            return await run_for_model(await run_of(ctx, id, inputs), ctx)
 
         async def check(ctx: RunContext[Any], id: str, inputs: dict[str, Any]) -> None:
-            Run(await found(ctx, id), inputs)
+            await run_of(ctx, id, inputs)
 
         self.add_function(get_graph_inputs)
         self.add_function(run_graph, args_validator=check, metadata={NATIVE_IN_CODE_MODE: True})
+
+
+def _what_to_mend(refused: InvalidCallError, graph: Graph[Any]) -> str:
+    """Returns what the model is told of wrong inputs: each problem, and the JSON schema of the graph's inputs."""
+    problems = [
+        problem.model_dump(mode="json", include={"type", "loc", "msg"})
+        for problem in refused.problems
+    ]
+    return json.dumps(
+        {"problems": problems, "inputs_schema": graph.schemas.inputs_schema()}, ensure_ascii=False
+    )

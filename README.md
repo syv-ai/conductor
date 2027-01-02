@@ -164,7 +164,7 @@ Three more packages are released together with this one:
 
 - [`syv-conductor-nodes`](https://github.com/syv-ai/conductor/tree/main/packages/conductor-nodes): ready-made nodes for text, numbers, JSON, patterns, tables and branches.
 - `syv-conductor-providers`: [runs over HTTP](https://syv-ai.github.io/conductor/serving-runs/) with FastAPI, kept in a database and run by [many workers](https://syv-ai.github.io/conductor/many-workers/). The database can be [your own](https://syv-ai.github.io/conductor/runs-in-your-database/).
-- `syv-conductor-ai`: [your nodes as the tools](https://syv-ai.github.io/conductor/agents/) of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent.
+- `syv-conductor-ai`: [your nodes and graphs as the tools](https://syv-ai.github.io/conductor/agents/) of a [Pydantic AI](https://pydantic.dev/docs/ai/) agent.
 
 ## Versions
 

@@ -243,7 +243,7 @@ Something an agent can call. With `syv-conductor-ai`, each node you choose [is a
 
 ### Toolset
 
-A group of tools you give an agent. `NodeToolset` makes one from your nodes. `GraphToolset` is one of two tools, which [run any graph you have](agents.md#let-the-agent-run-your-graphs).
+A group of tools you give an agent. `NodeToolset` makes one from your nodes. `GraphToolset` has two tools, which [run any graph you have](agents.md#let-the-agent-run-your-graphs).
 
 ### Skill
 

@@ -138,12 +138,17 @@ def test_a_model_reads_the_inputs_mends_a_wrong_one_and_is_told_the_outputs() ->
         GraphToolset(find), [("get_graph_inputs", {"id": "report@2"})], [wrong], [REPORT]
     )
 
-    (_, schema), (outcome, problems), last = told(agent.run_sync("x", deps=caller))
+    (_, schema), (outcome, retry), last = told(agent.run_sync("x", deps=caller))
+    mend = json.loads(retry)
 
     assert schema["required"] == [YEAR, "language"]
     assert schema["properties"][YEAR] == {"type": "integer", "minimum": 2000, "title": "Year"}
     assert schema["properties"]["language"]["description"] == "da: Danish\nen: English"
-    assert (outcome, [problem["loc"] for problem in problems]) == ("retried", [["inputs", YEAR]])
+    assert (outcome, [problem["loc"] for problem in mend["problems"]]) == (
+        "retried",
+        [["inputs", YEAR]],
+    )
+    assert mend["inputs_schema"] == schema
     assert last == succeeded({"result": "The report on 2025"})
     assert caller.written == ["2025 in da"]
 
@@ -188,6 +193,25 @@ def test_a_graph_taken_from_the_caller_does_not_run_on_an_earlier_yes() -> None:
     )
     assert told(last) == [("retried", "There is no graph 'report@2'.")]
     assert caller.written == []
+
+
+def test_a_graph_that_is_gone_since_the_inputs_were_checked_does_not_run() -> None:
+    caller = Caller({"report@2"})
+    found = iter([GRAPHS["report@2"], None])
+
+    async def find_once(ctx: RunContext[Caller], id: str) -> Graph[Any] | None:
+        return next(found)
+
+    result = agent_of(GraphToolset(find_once), [REPORT]).run_sync("x", deps=caller)
+    assert told(result) == [("retried", "There is no graph 'report@2'.")]
+    assert caller.written == []
+
+
+def test_nobody_is_asked_about_a_call_with_a_wrong_input() -> None:
+    wrong = run_of("report@2", **{YEAR: 1999, "language": "da"})
+    agent = agent_of(GraphToolset(find).approval_required(is_report), [wrong])
+    result = agent.run_sync("x", deps=Caller({"report@2"}))
+    assert (result.output, [outcome for outcome, _ in told(result)]) == ("done", ["retried"])
 
 
 class MadeElsewhere(WrapperToolset[Caller]):
@@ -260,6 +284,22 @@ def test_a_graph_with_problems_is_the_hosts_mistake_and_not_the_models() -> None
     agent = agent_of(GraphToolset(find), [("get_graph_inputs", {"id": "broken@1"})])
     with pytest.raises(UserError, match="The graph 'broken@1' can't run: "):
         agent.run_sync("x", deps=Caller({"broken@1"}))
+
+
+@pytest.mark.parametrize("call", [("get_graph_inputs", {"id": "row@1"}), run_of("row@1")])
+def test_a_row_that_find_cannot_read_ends_the_agents_run_and_is_not_told_to_the_model(
+    call: Call,
+) -> None:
+    async def find_row(ctx: RunContext[Caller], id: str) -> Graph[Any] | None:
+        return Graph.compile({"nodes": "a secret"}, registry)
+
+    agent = agent_of(GraphToolset(find_row), [call])
+    with pytest.raises(UserError, match="^find failed on the graph 'row@1'.$"):
+        agent.run_sync("x", deps=Caller(set()))
+
+
+def test_the_toolset_has_the_id_it_is_given() -> None:
+    assert GraphToolset(find, id="graphs").id == "graphs"
 
 
 async def test_a_custom_event_a_node_emits_is_in_the_agents_stream() -> None:

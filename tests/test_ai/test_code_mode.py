@@ -2,8 +2,8 @@
 
 import pytest
 from conductor import Ask, Graph, NodeRegistry, Run, RunError, make_graph
-from conductor_ai import NodeToolset, tool_result
-from pydantic_ai import DeferredToolRequests
+from conductor_ai import GraphToolset, NodeToolset, tool_result
+from pydantic_ai import DeferredToolRequests, RunContext
 from pydantic_ai_harness.code_mode import CodeMode
 
 from tests.test_ai.scripted import Call, EndsOnFailure, agent_of, told
@@ -86,6 +86,22 @@ def test_the_models_code_reads_a_result_by_the_shape_every_tool_has() -> None:
         capabilities=[CodeMode()],
     )
     assert told(agent.run_sync("x")) == [("success", "A1!")]
+
+
+def test_any_graph_may_ask_so_run_graph_is_kept_out_of_the_code() -> None:
+    graph = Graph.compile(make_graph(registry["approve"]), registry)
+
+    async def find(ctx: RunContext[object], id: str) -> Graph[None]:
+        return graph
+
+    agent = agent_of(
+        GraphToolset(find),
+        [("run_graph", {"id": "1", "inputs": {"order": "A1"}})],
+        capabilities=[CodeMode()],
+    )
+    stopped = agent.run_sync("x")
+    assert isinstance(stopped.output, DeferredToolRequests)
+    assert [stopped.output.kind(call.tool_call_id) for call in stopped.output.calls] == ["question"]
 
 
 def test_a_tool_a_person_approves_is_kept_out_of_the_code_by_its_metadata() -> None:

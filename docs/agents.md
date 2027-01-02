@@ -618,7 +618,10 @@ The first tool gives the JSON schema of the inputs, with their titles, their des
 !!! tip
     The model knows only the ids you give it. Write them in the instructions, or make a tool that searches your graphs.
 
-    And do write that it should read the inputs first. Some models guess them otherwise.
+    And do write that it should read the inputs first. Some models guess them otherwise. A wrong guess goes back to the model with the JSON schema of the inputs, so it can still get it right.
+
+!!! tip "Give it a few tries"
+    Each wrong call counts against the agent's `retries`, whichever graph it was for, and so does an id that isn't there. That's 1 unless you set it, so two wrong calls after one another end the agent's run. With many graphs, write `Agent(..., retries=3)`. See [how many tries the model gets](#what-the-model-is-told).
 
 ### Who may run what
 
@@ -637,6 +640,8 @@ It's asked each time: when the model reads the inputs, when they are checked, an
 
 !!! note
     Return only a graph that can run. One with problems ends the agent's run with a `UserError`, since the model can't mend it. If your users' graphs may have some, return `None` for those: `graph if graph.is_runnable else None`.
+
+    A stored graph that can't be read ends the agent's run too, when `find` lets out the `InvalidCallError` or another `ValidationError` of pydantic's.
 
 ### A yes for some of the graphs
 
@@ -768,6 +773,9 @@ print(heard(last.all_messages())[-1])  # {'outputs': {'result': 'lease.pdf in 20
 ```
 
 The file is no input of the graph, so the model never sees it. It fills in the rest, the graph starts, and Ida chooses the file. It's a question like [any other](#a-node-that-asks-a-person).
+
+!!! note
+    The run has already begun, so nobody asks `find` when it goes on with the answer. If the access can change in the meantime, check it again before you resume the run.
 
 ### Other words for the two tools
 

@@ -151,7 +151,7 @@ def _tool(node: NodeDescription, graph: Graph[Any], names: Mapping[str, str]) ->
         Run(graph, arguments)
 
     async def call(ctx: RunContext[Any], /, **arguments: Any) -> dict[str, JsonValue]:
-        return await run_for_model(graph, arguments, ctx)
+        return await run_for_model(Run(graph, arguments), ctx)
 
     returns = result_schema(graph)
 

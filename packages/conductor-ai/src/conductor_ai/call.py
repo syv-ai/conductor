@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
 
-from conductor import Graph, InvalidCallError, Run, RunError
+from conductor import InvalidCallError, Run, RunError
 from conductor.events import Event, NodeEmitted, RunEnd
 from pydantic import JsonValue
 from pydantic_ai import CallDeferred, CustomEvent, RunContext, ToolFailed, UserError
@@ -18,23 +18,19 @@ from conductor_ai.result import tool_result
 NATIVE_IN_CODE_MODE = "native_in_code_mode"
 
 
-async def run_for_model(
-    graph: Graph[Any], inputs: Mapping[str, Any], ctx: RunContext[Any]
-) -> dict[str, JsonValue]:
-    """Runs the graph for a tool call, and returns what the model is told of it.
+async def run_for_model(run: Run[Any], ctx: RunContext[Any]) -> dict[str, JsonValue]:
+    """Makes the run of a tool call, and returns what the model is told of it.
 
     What its nodes emit for the agent goes into the agent's event stream.
 
     Raises:
-        InvalidCallError: An input is wrong. It is a pydantic ``ValidationError``, which Pydantic AI sends back to the
-            model to mend.
         CallDeferred: The run waits for a person. The metadata has the graph's record and the saved run.
         ToolFailed: The run failed. Its ``__cause__`` is a ``RunError`` with the run's ``cause``.
         UserError: The agent's ``deps`` can't be the run's context.
     """
-    run = await _run_to_its_end(Run(graph, inputs), ctx)
+    run = await _run_to_its_end(run, ctx)
     if run.status == "waiting":
-        held = {"graph": graph.record.model_dump(mode="json"), "run": run.to_json()}
+        held = {"graph": run.graph.record.model_dump(mode="json"), "run": run.to_json()}
         raise CallDeferred(held, kind="question")
     result = tool_result(run)
     if isinstance(result, ToolFailed):
