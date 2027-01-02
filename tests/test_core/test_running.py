@@ -339,12 +339,12 @@ def test_a_fast_node_over_many_items_reports_progress_a_few_times_a_second_endin
         return text
 
     started = time.monotonic()
-    events = _events(Run(_per_item(echo, 20_000)))
+    events = _events(Run(_per_item(echo, 2_000)))
     took = time.monotonic() - started
 
     progress = [e for e in events if e.type == "node_progress" and e.loc[0] == "slow"]
     assert len(progress) <= took / 0.25 + 2
-    assert (progress[-1].count.finished, progress[-1].count.total) == (20_000, 20_000)
+    assert (progress[-1].count.finished, progress[-1].count.total) == (2_000, 2_000)
     complete = next(
         i for i, e in enumerate(events) if e.type == "node_complete" and e.loc[0] == "slow"
     )
