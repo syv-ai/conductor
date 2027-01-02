@@ -5,6 +5,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 ## [Unreleased]
 
 - **A guide to language models in a graph, and two new sections in the guide to agents.** "A model in your graph" shows a node that asks a model, why to retry on the agent and not in the node's `Policy`, how to count the cost, a node whose model, answer and tools the user picks, and a model that asks a person. "Nodes as an agent's tools" now shows a tool whose run a job makes, after a person has looked its inputs over, and tools that come with a skill.
+- **The guide to 5.0 says which title `words(problem, name=...)` takes.** It is that of the input the sentence names, which isn't always the one in the problem's `loc`. The guide also says to show the place beside an `unknown_output` or an `unknown_source_node`, whose sentence doesn't have it.
 
 ## [5.2.0]
 
