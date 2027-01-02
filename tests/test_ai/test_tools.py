@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 import conductor_nodes
 import pytest
@@ -111,6 +111,23 @@ def test_a_table_is_offered_as_rows_first() -> None:
 
 
 # --- names -------------------------------------------------------------------
+
+
+def test_a_tool_with_an_input_of_no_type_is_never_sent_in_openais_strict_mode() -> None:
+    """That mode refuses such an input, and with it the whole request. Any other tool is left for Pydantic AI to choose."""
+    registry = NodeRegistry()
+
+    @registry.node("show")
+    def show(value: Any) -> str:
+        return str(value)
+
+    @registry.node("shout")
+    def shout(text: str) -> str:
+        return text.upper()
+
+    tools = definitions(NodeToolset(registry, registry))
+
+    assert (tools["show"].strict, tools["shout"].strict) == (False, None)
 
 
 @pytest.mark.parametrize(
