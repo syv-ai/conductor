@@ -34,16 +34,14 @@ from pydantic_ai import (
     CustomEvent,
     RunContext,
     ToolDefinition,
-    ToolFailed,
     UserError,
-    WrapperToolset,
 )
 from pydantic_ai.exceptions import ToolRetriesExceeded
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from tests.test_ai.scripted import agent_of, calling, succeeded, told
+from tests.test_ai.scripted import EndsOnFailure, agent_of, calling, succeeded, told
 
 SECRET = "S3CRET-4711"
 
@@ -116,16 +114,10 @@ def test_a_run_that_failed_is_a_failed_call_with_the_message_of_its_cause(node_i
 def test_a_toolset_around_it_can_read_why_the_run_failed_and_end_the_agents_run(
     node_id: str,
 ) -> None:
-    class Ends(WrapperToolset[None]):
-        async def call_tool(self, *args: Any) -> Any:
-            try:
-                return await super().call_tool(*args)
-            except ToolFailed as failed:
-                assert isinstance(failed.__cause__, RunError)
-                raise failed.__cause__ from None
-
     graph = Graph.compile(make_graph(failing[node_id]), failing)
-    agent = agent_of(Ends(NodeToolset(failing, failing)), [(node_id, {"customer": SECRET})])
+    agent = agent_of(
+        EndsOnFailure(NodeToolset(failing, failing)), [(node_id, {"customer": SECRET})]
+    )
     with pytest.raises(RunError) as raised:
         agent.run_sync("x")
     assert raised.value.problems == [graph.run_sync({"customer": SECRET}).cause]

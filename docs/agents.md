@@ -179,6 +179,14 @@ A node that fails is different. Conductor makes the retries in the node's `Polic
 
 **What if the result isn't JSON?** An output such as an open connection ends the agent's run with a `RunError`. Keep that node inside a subgraph.
 
+!!! warning "Set time limits on the node, not on the tool"
+    Use `Policy(attempt_timeout=)`.
+
+    Pydantic AI also has a `timeout` for a tool, but don't use it here. It tells the model to try again, while a `def` node is still running on its thread. So a node that pays could pay twice.
+
+!!! tip
+    The model can also be told beforehand what a tool returns. Write `toolset.include_return_schemas()`.
+
 ### Stop the agent when a tool fails
 
 When a node fails, the model is told, and goes on. Often that's what you want: there was no such order, so it asks for another number.
@@ -203,9 +211,9 @@ class StopsOnFaults(WrapperToolset[Services]):
             raise
 ```
 
-The `ToolFailed` is what the model would be told. Its `__cause__` is a `RunError`, the same one that `run.outputs` raises for a run that failed, and it has the [problem](glossary.md#problem) that ended the run.
+The `ToolFailed` is what the model would be told. Its `__cause__` is a `RunError`, and it has the [problem](glossary.md#problem) that ended the run. If a node raised, its traceback is in the log.
 
-Here a `NodeError` still goes to the model, since that's a node that says no in its own words. Anything else ends the agent's run:
+Here a `NodeError` still goes to the model, since that's a node that says no in its own words. Did you give it a `type` of its own? Then that's the problem's type, so list those the model may be told. Anything else ends the agent's run:
 
 ```python
 unsure = NodeRegistry(context_type=Services)
@@ -224,16 +232,11 @@ except RunError as error:
     print(error.problems[0].type)  # execution_failed
 ```
 
-!!! tip
-    Did you give a `NodeError` a `type` of its own? Then that's the problem's type, so list those the model may be told.
+!!! note
+    If the model made several calls at once, a `def` node that had begun still finishes.
 
-!!! warning "Set time limits on the node, not on the tool"
-    Use `Policy(attempt_timeout=)`.
-
-    Pydantic AI also has a `timeout` for a tool, but don't use it here. It tells the model to try again, while a `def` node is still running on its thread. So a node that pays could pay twice.
-
-!!! tip
-    The model can also be told beforehand what a tool returns. Write `toolset.include_return_schemas()`.
+!!! warning "With `CodeMode`"
+    Inside [code that the model writes](#let-the-model-write-code), your error is only an exception in that code, and the model goes on. So keep these tools out of it: `StopsOnFaults(...).with_metadata(native_in_code_mode=True)`.
 
 ## Which tools, and when
 

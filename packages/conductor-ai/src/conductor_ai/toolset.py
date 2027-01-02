@@ -60,8 +60,8 @@ class NodeToolset[D](FunctionToolset[D]):
     A call's arguments are checked before anything else happens, and a wrong one goes back to the model to mend. What
     the model is told of the call is what ``tool_result`` says, and the tool's ``return_schema`` describes it.
 
-    A call whose run failed raises Pydantic AI's ``ToolFailed``, and its ``__cause__`` is the ``RunError`` that
-    ``run.outputs`` would raise. So a toolset of yours around this one can read why, and end the agent's run instead.
+    A call whose run failed raises Pydantic AI's ``ToolFailed``, and its ``__cause__`` is a ``RunError`` with
+    the run's ``cause`` as its one problem. So a toolset of yours around this one can read why, and end the agent's run instead.
 
     A node that raises ``Ask`` defers the call, with ``kind="question"``. Its metadata has the run that waits:
     ``graph``, the record of the tool's graph, and ``run``, the saved run.
