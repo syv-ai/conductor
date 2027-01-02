@@ -4,7 +4,7 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
-- **The docs are a site, with new pages.** There is a page to get started with, a page on working with a coding agent, three whole examples (approving invoices over HTTP, a table from a pile of documents, and a support agent that asks before it refunds) and a glossary. Every page is rewritten in plain words, and the guide to writing nodes is now ten pages. Each page is also there as Markdown, listed in the site's `llms.txt`.
+- **The docs are a site, https://syv-ai.github.io/conductor/, with new pages.** There is a page to get started with, a page on working with a coding agent, three whole examples (approving invoices over HTTP, a table from a pile of documents, and a support agent that asks before it refunds) and a glossary. Every page is rewritten in plain words, and the guide to writing nodes is now ten pages. Each page is also there as Markdown, listed in the site's `llms.txt`.
 
 ## [5.1.0]
 

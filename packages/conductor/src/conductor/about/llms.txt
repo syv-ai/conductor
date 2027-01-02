@@ -776,7 +776,7 @@ The `loc` goes down to the fault. An entry of no kind or of two ends at its inpu
 
 - The graph keeps its own copy of the definitions it resolved, so a later change to the registry doesn't reach it. It keeps its own copy of the record too, so a change to the caller's `GraphRecord` after compiling changes neither `graph.record` nor `graph.fingerprint`.
 - `graph.fingerprint` is a short hash of the graph's record: its record without its labels (`record.without_labels()`, "The graph record"), and the record of each subgraph it uses. The nodes' code is not in it. So two records with one fingerprint, compiled on one registry, are the same graph however they are labelled, and a host compares records by it, such as to tell whether an edit changed anything a run reads. It is 8 bytes, which is enough to tell a change by and too few to prove one record is another: for an approval, hash `record.without_labels()`. It stays the same across the releases of one major version, since every saved run names its graph by it: a release that changes it is a major one.
-- A graph that uses subgraphs made for one request is compiled with a registry of its own: a new `NodeRegistry`, then `add_subregistry(shared)`, then `add(*definitions)`. `docs/subgraphs.md` teaches it.
+- A graph that uses subgraphs made for one request is compiled with a registry of its own: a new `NodeRegistry`, then `add_subregistry(shared)`, then `add(*definitions)`. [`subgraphs.md`](https://syv-ai.github.io/conductor/subgraphs.md) teaches it.
 - `graph.inputs` is the graph inputs the record declares, by name. Each is the `PortDescription` a caller gives a value for. Its `default` is the record's default as JSON, and is absent when it is `required`.
 - `graph.inputs_up_to(up_to)` is those of `graph.inputs` that a run up to the nodes named takes ("Going up to a node").
 - A graph input with no value yet is not a problem. A required input that gets nothing is `input_has_no_value`.
@@ -1918,7 +1918,7 @@ A widget tells an editor how to draw a port. Widgets are frozen models with a `t
 - The checks are `hook_failed`, `example_hook_failed`, `needs_example`, `subgraph_broken`, `upgrade_broken`, `changed_its_inputs`, `example_run_failed`, `example_not_compiled`, `example_refused` and `example_for_no_node`. `python -m conductor.about problems` says what each means and how to fix it. These are `check_registry`'s own, in `REGISTRY_CHECK_PROBLEMS.types` and not in `PROBLEMS.types`.
 - It also gives `context_does_not_fit` and `context_does_not_fit_missing_member`, the problems a graph gets, for each version of a node whose `Context[X]` the registry's `context_type` doesn't fit, since no graph on the registry can use it. A registry that names no `context_type` isn't checked for this: it may be a package's, meant to be added to a host's that names one ("The run's context"). To check such nodes, add them to a registry that names a class: `host = NodeRegistry(context_type=X)`, `host.add_subregistry(package)`, `check_registry(host)`.
 - A node known to fail goes in a test of its own, marked `pytest.mark.xfail(strict=True)`, that checks `registry.filter(...)` down to that node. `python -m conductor.about example-run-failed` shows one.
-- A released version isn't held to its ports by `check_registry`, which sees only today's nodes. A host or node package that keeps each released version as it was, by the reference's rule in "Saving a run" that a version's ports change only as a new version, writes down what each `(id, version)` declares, from `describe()` and `versions`, and compares it in a test: "Keep a released version as it is" in `docs/nodes-versions.md` shows the test, and which fields it keeps is its own choice.
+- A released version isn't held to its ports by `check_registry`, which sees only today's nodes. A host or node package that keeps each released version as it was, by the reference's rule in "Saving a run" that a version's ports change only as a new version, writes down what each `(id, version)` declares, from `describe()` and `versions`, and compares it in a test: "Keep a released version as it is" in [`nodes-versions.md`](https://syv-ai.github.io/conductor/nodes-versions.md) shows the test, and which fields it keeps is its own choice.
 
 `with emitted(registry) as events:` collects, in order, what a node called directly inside the block hands to `emit`, checked against the registry's `event_type` as a stream checks it. A value the type refuses raises `InvalidCallError` (`invalid_event`) from `emit`, and again as the block ends if the node caught it, since a stream fails the call either way. So a test of a refusal wraps the whole block: `with pytest.raises(InvalidCallError), emitted(registry):`. With a registry that names no `event_type` the list stays empty, as a stream drops the values.
 
@@ -1931,13 +1931,13 @@ Every event model, `Event`, their union on `type`, and `EventOf[E]`, the same un
 
 ### conductor.about
 
-The reference, as the command prints it: the rules, one section, the section slugs and the problems page. `fill_placeholders` fills a page's `names` and `problems` markers, so a package can list its own catalogue of problems as `docs/serving-runs.md` does.
+The reference, as the command prints it: the rules, one section, the section slugs and the problems page. `fill_placeholders` fills a page's `names` and `problems` markers, so a package can list its own catalogue of problems as [`serving-runs.md`](https://syv-ai.github.io/conductor/serving-runs.md) does.
 
 <!-- names: conductor.about -->
 
 ## Serving Runs
 
-The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, resumes them on any number of processes that share it, and serves them over HTTP with FastAPI. `docs/serving-runs.md`, `docs/many-workers.md` and `docs/runs-in-your-database.md` are its guide.
+The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, resumes them on any number of processes that share it, and serves them over HTTP with FastAPI. [`serving-runs.md`](https://syv-ai.github.io/conductor/serving-runs.md), [`many-workers.md`](https://syv-ai.github.io/conductor/many-workers.md) and [`runs-in-your-database.md`](https://syv-ai.github.io/conductor/runs-in-your-database.md) are its guide.
 
 **The modules.** Each public name is imported from one of three.
 
@@ -2037,7 +2037,7 @@ The core has no HTTP in it. `syv-conductor-providers` keeps runs in a database, 
 
 **One table.** A host may keep runs in a table of its own: conductor owns the ten columns of a `conductor_providers.StoredRun`, not the table, and a store reads and writes them by name beside the host's own. The host's writes (create, answer, decline, cancel, admit) go in its own transaction; the worker's writes (claim, checkpoint, lease, the end of a resume call, events) stay on its `conductor_providers.RunStore`.
 
-- A `conductor_providers.StoredRun` is a dataclass, so a host names its columns with `dataclasses.fields` and fills them with `dataclasses.asdict(row)`, never listing them itself: `{**dataclasses.asdict(row), "requested_by": user}` inserts a row with a column of the host's beside them, and the row is read back from any object of the host's own, such as an ORM row, by building it from `getattr(ticket, field.name)` for each field. `docs/serving-runs.md` shows both.
+- A `conductor_providers.StoredRun` is a dataclass, so a host names its columns with `dataclasses.fields` and fills them with `dataclasses.asdict(row)`, never listing them itself: `{**dataclasses.asdict(row), "requested_by": user}` inserts a row with a column of the host's beside them, and the row is read back from any object of the host's own, such as an ORM row, by building it from `getattr(ticket, field.name)` for each field. [`serving-runs.md`](https://syv-ai.github.io/conductor/serving-runs.md) shows both.
 - `worker.writes` is a `conductor_providers.HostWrites`, on the worker's `nodes_for`, `metadata_type`, `max_items` and `hold_runs`. It never resumes a run, and takes no `allows=`: the host checks the metadata of each row it reads before it writes. Its methods are plain, sync functions with no I/O of conductor's own, each giving the same write for the same arguments, but for the `at` in its `event`.
 - `writes.create(graph, inputs, metadata, *, run_id, previous=None)` and `writes.again(row, inputs, metadata, *, run_id, forget=())` return the row to insert, at `rev` 0. `run_id` is required; `previous` is the previous run's row, which the host read and checked. Both compile the graph on `nodes_for`.
 - An answer that a run takes at once, on the worker or in `writes.answer`, also writes the row's `outcome` from the answered run, so a reader, or a host's own query over `outcome`, never sees an answered question as waiting. A run that takes queued answers as its resume call ends shows the run that took them too.
@@ -2106,7 +2106,7 @@ How the worker gives a run the answers and declines sent to it, through the rout
 
 ## Nodes as an Agent's Tools
 
-The core knows nothing of agents. `syv-conductor-ai` is built on Pydantic AI, and makes nodes of a registry the tools of its agents. `docs/agents.md` is its guide, and `docs/agent-chat.md` a whole chat over HTTP. It has two names, `conductor_ai.NodeToolset` and `conductor_ai.tool_result`.
+The core knows nothing of agents. `syv-conductor-ai` is built on Pydantic AI, and makes nodes of a registry the tools of its agents. [`agents.md`](https://syv-ai.github.io/conductor/agents.md) is its guide, and [`agent-chat.md`](https://syv-ai.github.io/conductor/agent-chat.md) a whole chat over HTTP. It has two names, `conductor_ai.NodeToolset` and `conductor_ai.tool_result`.
 
 **The tools.** `conductor_ai.NodeToolset(registry, nodes, *, id=None)` is a `pydantic_ai.FunctionToolset`, with one tool for each function or subgraph whose id is in `nodes`, as the registry has it when the toolset is made. A registry gives its ids, so `conductor_ai.NodeToolset(registry, registry)` offers every node. The model can call each, by itself and with any arguments it takes. The other nodes a subgraph is made of are no tools.
 
