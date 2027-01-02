@@ -6,6 +6,9 @@ An agent is a language model that calls tools until it has an answer. And your n
 
 The package is built on [Pydantic AI](https://pydantic.dev/docs/ai/).
 
+!!! tip
+    Do you want it the other way round, with a model as a node in your graph? See [A model in your graph](model-in-a-graph.md).
+
 ## Install it
 
 ```bash
@@ -319,6 +322,47 @@ A question to a person, or an approval, would be an error inside that code. So a
 
 You have to do the same yourself for the tools a person approves: `writers.approval_required().with_metadata(native_in_code_mode=True)`.
 
+### Skills
+
+An agent with many tools also needs to know how you do things: say sorry first, and only then pay. You can write all that in its `instructions`. But then the model reads every rule, also when nobody complains.
+
+A skill is instructions that the model loads when it needs them. With Pydantic AI's `Capability`, the tools come along:
+
+```python
+from pydantic_ai.capabilities import Capability
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+complaints = Capability[Services](
+    id="complaints",
+    description="How to answer a complaint.",
+    instructions="Say sorry first. Then pay the customer back with `refund`.",
+    toolsets=[NodeToolset(registry, ["refund"])],
+    defer_loading=True,
+)
+
+
+seen: list[list[str]] = []
+
+
+def scripted(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """In place of a real model: loads the skill, and answers."""
+    seen.append([tool.name for tool in info.function_tools])
+    if len(messages) == 1:
+        return ModelResponse([ToolCallPart("load_capability", {"id": "complaints"})])
+    return ModelResponse([TextPart("I'm sorry about that.")])
+
+
+support = Agent(FunctionModel(scripted), deps_type=Services, toolsets=[readers], capabilities=[complaints])
+print(support.run_sync("My lamp is broken!", deps=Services("ida")).output)  # I'm sorry about that.
+print(seen[0])  # ['load_capability', 'price']
+print(seen[1])  # ['load_capability', 'price', 'refund']
+```
+
+At first the model sees only the description of the skill. Once it has loaded it, it gets the instructions, and `refund` too.
+
+Do you have skills as folders with a `SKILL.md`? [pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/) reads those, and they work beside a `NodeToolset`. But then only the text is loaded when it's needed. The tools are there from the start.
+
 ### Each user has their own nodes
 
 Maybe your users write nodes themselves. Then make the toolset in a function:
@@ -417,6 +461,94 @@ last = both.run_sync(message_history=stopped.all_messages(), deferred_tool_resul
 print(isinstance(last.output, str))  # True
 ```
 
+## A tool whose run is made elsewhere
+
+Some tools take minutes, such as one that writes a yearly report. You don't want a chat to hold on to a request for that long. You'd rather start a job, and go on when it's done.
+
+Or maybe a person should see what the model filled in, and correct it, before anything runs.
+
+For both, stop the agent at the call, and make the [run](glossary.md#run) yourself. Here's the node, and a toolset of your own around the `NodeToolset`:
+
+```python
+from pydantic_ai import CallDeferred
+
+reports = NodeRegistry(context_type=Services)
+
+
+@reports.node("yearly_report")
+def yearly_report(ctx: Context[Services], year: Annotated[int, Param(ge=2000)]) -> str:
+    """Writes the report on a year."""
+    return f"The report on {year}, for {ctx.user}"
+
+
+class MadeElsewhere(WrapperToolset[Services]):
+    async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: RunContext[Services], tool: ToolsetTool[Services]) -> Any:
+        node_id = (tool.tool_def.metadata or {})["id"]
+        record = make_graph(reports[node_id], inputs={given: f"{node_id}.{given}" for given in tool_args})
+        raise CallDeferred({"graph": record.model_dump(mode="json"), "inputs": tool_args})
+
+
+analyst = Agent(
+    TestModel(),
+    deps_type=Services,
+    toolsets=[MadeElsewhere(NodeToolset(reports, ["yearly_report"]))],
+    output_type=[str, DeferredToolRequests],
+)
+stopped = analyst.run_sync("Write the report on last year.", deps=Services("ida"))
+assert isinstance(stopped.output, DeferredToolRequests)
+[call] = stopped.output.calls
+held = stopped.output.metadata[call.tool_call_id]
+print(held["inputs"])  # {'year': 2000}
+```
+
+`CallDeferred` stops the agent, as a question does. The call's metadata is what you gave it: the graph to run, and the inputs the model filled in. It's all JSON, so you can store it.
+
+The model's arguments are checked before this. If one is wrong, the model is told, and nothing stops.
+
+Now a person can look the inputs over. Ida sees that the year is wrong, and corrects it:
+
+```python
+inputs = {**held["inputs"], "year": 2026}
+Run(Graph.compile(held["graph"], reports), inputs)  # raises an InvalidCallError if an input is wrong
+```
+
+Then the job makes the run. It can be in another process, and it gets everything it needs from you:
+
+```python
+def job(graph: dict[str, Any], inputs: dict[str, Any], user: str) -> str:
+    """yours: a task in your queue."""
+    return Graph.compile(graph, reports).run_sync(inputs, context=Services(user)).to_json()
+
+
+saved = job(held["graph"], inputs, "ida")
+```
+
+The agent's `deps` don't follow along. So tell the job who the user is, and let it make the [context](glossary.md#context).
+
+When it's done, give the agent what `tool_result` makes of the run, just as for a question:
+
+```python
+report = Run.from_json(saved, Graph.compile(held["graph"], reports))
+results = stopped.output.build_results(calls={call.tool_call_id: tool_result(report)})
+last = analyst.run_sync(message_history=stopped.all_messages(), deferred_tool_results=results, deps=Services("ida"))
+print(last.output)  # {"yearly_report":{"outputs":{"result":"The report on 2026, for ida"},"failed_calls":[]}}
+```
+
+If the run failed, the model is told why, as with any tool.
+
+What if...
+
+- **...the person says no?** Then there is no run. Give the call a `ToolFailed("Ida doesn't want the report.")` instead of a `tool_result`.
+- **...the run asks a question?** Answer it first. `tool_result` takes only a run that has ended.
+- **...you have a [worker](glossary.md#worker)?** It can be the job: `worker.create(...)` starts the run, and `await worker.load(...)` gives it to you when it has ended. See [Your own routes](serving-runs.md#your-own-routes).
+- **...the person writes more in the meantime?** As with a question, Pydantic AI takes no new prompt while a call is open.
+
+!!! tip
+    The model isn't told that a person changed an input. If it should know, let the node return it, as the year here.
+
+!!! note
+    The model knows an input by [a name that may have changed a little](#the-names), such as `full_name` for `full name`. A node whose inputs have such names needs them changed back in `call_tool`.
+
 ## What a model and a client may see
 
 Before you go live, think about who reads what.
@@ -511,3 +643,4 @@ Its adapters for a frontend send it on to the client. If you don't want that, wr
 - The model reads your titles and descriptions, and conductor checks what it fills in.
 - Use Pydantic AI's own `filtered` and `approval_required` to decide who can do what.
 - When a node asks a person, the agent stops. Answer the run, and give the agent `tool_result(run)`.
+- For a tool that takes long, stop the agent with `CallDeferred`, and make the run in a job.
