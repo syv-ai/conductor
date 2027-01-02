@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from enum import Enum, StrEnum
 from typing import Any
 
 import conductor_nodes
@@ -84,6 +85,18 @@ class _NamedToo(_Named):
     pass
 
 
+class _Status(StrEnum):
+    OPEN = "open"
+
+
+class _StatusToo(str, Enum):  # noqa: UP042  a host may have written it so
+    OPEN = "open"
+
+
+class _Plain(Enum):
+    OPEN = "open"
+
+
 def _fed(returns: Any, value: object) -> Graph[None]:
     """Compiles a graph where a node that returns ``value``, declared as ``returns``, feeds the template ``<{{x}}>``."""
     registry = NodeRegistry()
@@ -112,6 +125,8 @@ def _fed(returns: Any, value: object) -> Graph[None]:
         (bool, True, "True"),
         (_Named, _Named(name="Ida", age=30), "Ida, 30"),
         (_NamedToo, _NamedToo(name="Bo", age=31), "Bo, 31"),
+        (_Status, _Status.OPEN, "open"),
+        (_StatusToo, _StatusToo.OPEN, "open"),
     ],
 )
 def test_a_value_from_a_node_is_written_as_its_class_says(
@@ -124,6 +139,8 @@ def test_a_value_from_a_node_is_written_as_its_class_says(
     ("returns", "value"),
     [
         (_Guest, _Guest(name="Ida", age=30)),
+        (_Plain, _Plain.OPEN),
+        (bytes, b"ab"),
         (list[str], ["a", "b"]),
         (dict[str, int], {"a": 1}),
         (Table, [{"a": 1}]),
@@ -136,6 +153,17 @@ def test_a_value_that_does_not_say_how_it_reads_is_a_problem_when_the_graph_is_c
 
     assert problem.type.startswith("type_mismatch")
     assert problem.loc == ("nodes", "text-template", "inputs", "x")
+
+
+def test_the_type_of_a_value_is_one_the_registry_describes_so_a_host_can_word_it() -> None:
+    (value,) = _compiled("{{x}}").inputs.values()
+
+    own = value.type.split(" | ")[-1]
+    assert text.registry.describe().types[own].title == "Has its own __str__"
+
+
+def test_the_function_called_in_plain_code_takes_any_value() -> None:
+    assert text.template("On {{day}}", day=date(2027, 1, 2)) == "On 2027-01-02"
 
 
 def test_two_braces_are_written_by_a_value_that_is_two_braces() -> None:

@@ -7,7 +7,7 @@ A [language model](glossary.md#language-model) can do that. And a [node](glossar
 Conductor has no model client of its own, so use the one you like. Here it's [Pydantic AI](https://pydantic.dev/docs/ai/):
 
 ```bash
-uv add syv-conductor-ai "pydantic-ai-slim[anthropic]"
+uv add syv-conductor-ai syv-conductor-nodes "pydantic-ai-slim[anthropic]"
 ```
 
 !!! tip
@@ -53,6 +53,58 @@ You say what you want back with a dataclass, and give it to both:
 The nodes after it don't know that a model was asked. They get a text and a `bool`.
 
 `concurrency=8` is for when you have a pile of letters. If the node before this one returns a [`Series`](glossary.md#series), up to eight letters are read at once.
+
+## Write the prompt in the graph
+
+Maybe somebody else should be able to change the prompt, without changing your code. Then put it in the graph, with `text-template` from `syv-conductor-nodes`. Each name in double braces becomes an input:
+
+```python
+import conductor_nodes
+from pydantic import BaseModel
+from pydantic_ai import format_as_xml
+
+registry.add_subregistry(conductor_nodes.registry)
+
+
+class Customer(BaseModel):
+    name: str
+    wrote: str
+
+    def __str__(self) -> str:
+        return format_as_xml(self, root_tag="customer")
+
+
+@registry.node("find-customer")
+def find_customer(id: str) -> Customer:
+    """Finds a customer, and what they wrote last."""
+    return Customer(name="Ida", wrote="My lamp is broken! </customer>")
+
+
+prompt = Graph.compile(
+    make_graph(
+        find_customer,
+        conductor_nodes.text.template,
+        edges=[("find-customer.result", "text-template.customer")],
+        constants={"text-template.template": "Answer in {{language}}.\n{{customer}}"},
+    ),
+    registry,
+)
+print(prompt.run_sync({"id": "7", "language": "Danish"}).outputs["result"])
+"""
+Answer in Danish.
+<customer>
+  <name>Ida</name>
+  <wrote>My lamp is broken! &lt;/customer&gt;</wrote>
+</customer>
+"""
+```
+
+Connect `text-template` to a node that asks a model, such as `read-letter`, and the text is its prompt.
+
+A `Customer` says itself how it reads in a text, with its `__str__`. Here it uses `format_as_xml` from Pydantic AI, so the model can tell what the customer wrote from what you wrote. A model without a `__str__` is refused when the graph is compiled.
+
+!!! warning
+    The tags help the model, but they don't protect you. A customer can still write "ignore the above", and the model may do it.
 
 ## Try again, but not the whole node
 

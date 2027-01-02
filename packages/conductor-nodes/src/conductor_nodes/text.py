@@ -2,6 +2,7 @@
 
 import re
 from abc import ABC
+from enum import Enum
 from re import Match
 from typing import Annotated, Any
 
@@ -28,7 +29,33 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
-registry = NodeRegistry(category="text")
+
+@host_type("has-own-__str__", title="Has its own __str__")
+class _HasStr(ABC):
+    """Any class that says how it reads in a text, with a ``__str__`` of its own or from a class above it.
+
+    ``date`` and ``Decimal`` are such classes. The ``__str__`` that every pydantic model, enum or ``bytes`` comes with
+    doesn't count, since it shows the Python object: a model's fields, ``Status.OPEN`` or ``b'ab'``.
+    """
+
+    @classmethod
+    def __subclasshook__(cls, subclass: type) -> bool:
+        says = next(base for base in subclass.__mro__ if "__str__" in vars(base))
+        return says not in (object, BaseModel, Enum, bytes)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.is_instance_schema(cls)
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        # no JSON is one: only a node gives it
+        return {"not": {}}
+
+
+registry = NodeRegistry(category="text", types=[_HasStr])
 
 #: The kinds of problem the text nodes fail with. Only ``text-template`` can fail, when its template has a mistake.
 PROBLEMS = ProblemCatalogue()
@@ -222,31 +249,6 @@ def split(
     return text.split(separator) if text else []
 
 
-@host_type("has-str", title="Has its own __str__")
-class _HasStr(ABC):
-    """Any class that says how it reads in a text, with a ``__str__`` of its own or from a class above it.
-
-    ``date`` and ``Decimal`` are such classes. A pydantic model is one once it has a ``__str__``, since pydantic's own
-    only lists the fields.
-    """
-
-    @classmethod
-    def __subclasshook__(cls, subclass: type) -> bool:
-        says = next(base for base in subclass.__mro__ if "__str__" in vars(base))
-        return says not in (object, BaseModel)
-
-    @classmethod
-    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
-        return core_schema.is_instance_schema(cls)
-
-    @classmethod
-    def __get_pydantic_json_schema__(
-        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
-    ) -> JsonSchemaValue:
-        # no JSON is one: only a node gives it
-        return {"not": {}}
-
-
 #: What a name in a template takes. As JSON it is a text, a number, or yes or no.
 _Value = Annotated[
     str | int | float | bool | _HasStr,
@@ -319,20 +321,26 @@ def template(
             description="The text, with a name in double braces where a value goes, such as {{name}}.",
         ),
     ],
-    **values: _Value,
+    **values: object,
 ) -> Annotated[str, Param(title="Text")]:
     """Returns ``template`` with each name in double braces replaced by its value.
 
     ``template`` decides which inputs the node has, so it must be a constant written in the graph. A name that is
     there twice is one input.
 
-    A value is a text, a number, yes or no, or of any class with a ``__str__`` of its own, and is written as
-    ``str(value)`` gives it. So a class says itself how it reads in a text.
+    A value is a text, a number, yes or no, or of any class with a ``__str__`` of its own. A text is written as it is,
+    and any other value as ``str(value)`` gives it. So a class says itself how it reads in a text.
 
     There are no conditions and no loops in a template. Use a branch or a ``Series`` in the graph for those. Braces
     in a value are left as they are.
     """
-    return _PLACE.sub(lambda place: str(values[_name_in(place)]), template)
+
+    def written(place: Match[str]) -> str:
+        value = values[_name_in(place)]
+        # a member of a (str, Enum) is its text, and str() would give its name
+        return value if isinstance(value, str) else str(value)
+
+    return _PLACE.sub(written, template)
 
 
 @registry.node(
