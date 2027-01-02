@@ -7,13 +7,14 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 Three of the ready-made nodes took or gave a value of any type where they work on a few. Now they say which.
 
 - **Stored graphs:** one that uses a form below has to be changed by hand. `registry.upgrade` moves a node to its newest version, never to another node or into a subgraph.
-- **Saved runs:** a run keeps the graph it started with, so changing the stored graph doesn't help it. Before you upgrade, finish or cancel the open runs of these graphs on 5.x. Otherwise they can fail to load, with `saved_run_unreadable` or a problem in their graph.
+- **Saved runs:** a run keeps the graph it started with, so changing the stored graph doesn't help it. Before you upgrade, finish or cancel the open runs of these graphs on 5.x. Otherwise they can fail to load, with `saved_run_unreadable` or a problem in their graph. A run you saved yourself with `run.to_json()` may no longer load, even one that has ended, so keep `run.outputs_to_json()` of those you still show.
 
 The changes:
 
 - **`text-list` has no `for_each` (breaking, `syv-conductor-nodes`).** It is `text_list(items)`, and gives the texts one at a time. A graph that wires `for_each` gets `unknown_input`.
   - **What a host changes:** to get every text for every document, put `text-list` and the node that takes the texts in a subgraph, and wire the documents into the subgraph node. The package's README shows it, under "Every text for every document".
 - **`logic-compare` compares two single values (breaking, `syv-conductor-nodes`).** `value` and `other` each take a text, a number, a yes or no, a `date`, a `datetime` or a `Decimal`, or `None`. An output of any other type is refused when the graph is compiled, such as a list, a dict, a table, a model, a `time`, a `UUID`, `bytes`, a plain `Enum` or the `JsonValue` of `json-parse`. The problem `not_a_single_value` is gone.
+  - **No error when compiled:** from a node that returns `Any`, a list, a dict, a table or a model fails the call with `invalid_edge_value`, and a plain `Enum` is now compared as the text of its value.
   - **Graph inputs:** one that declares no type, and feeds only `logic-compare` or also an input of type `Any`, was `Any`. Now it takes single values only, and a list is refused when the graph is called. A model that has the node as a tool sees the new type.
   - **What a host changes:** after `json-parse`, put a `json-get` with a blank path before the `logic-compare`. To compare two values of another type, write a node of your own.
 - **The relations `is_empty` and `is_not_empty` of `logic-compare` are gone (breaking, `syv-conductor-nodes`).** The new node `logic-is-empty` takes a value of any type. A graph with one of the two gets `invalid_value` when it is compiled, or `invalid_input` when it is called if the `relation` comes from a graph input.
