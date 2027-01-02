@@ -126,8 +126,8 @@ The function reads one document, and knows nothing about the others.
 The [`Policy`](glossary.md#policy) says the rest:
 
 - `concurrency=4`: up to four documents are read at once.
-- `retries=2` and `retry_on=TRANSIENT_MODEL_ERRORS`: if the model's provider says "too many requests", has an error of its own, or can't be reached, try again, up to two times. A wrong key isn't tried again, since that fails every time.
-- `attempt_timeout=60`: give up on a call after a minute. That counts as a try too, so a slow document can cost three calls.
+- `retries=2` and `retry_on=TRANSIENT_MODEL_ERRORS`: if the model's provider says "too many requests", has an error of its own, or can't be reached, try again, up to two times. A wrong key isn't tried again, since that fails every time. The provider's client may also try again by itself, within each of these tries. Those of OpenAI and Anthropic do, twice.
+- `attempt_timeout=60`: give up on a call after a minute. That counts as a try too, so a slow document can take three minutes, and cost you each time.
 - `on_failure="skip"`: if the call for one document fails in the end, go on with the others.
 
 The last node takes all the rows, and makes the table:

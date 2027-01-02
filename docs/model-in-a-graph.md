@@ -4,14 +4,6 @@ Customers write letters to you, and somebody has to read them: what is it about,
 
 A [language model](glossary.md#language-model) can do that. And a [node](glossary.md#node) is a function, so a model in your [graph](glossary.md#graph) is a function that asks one.
 
-On this page you:
-
-- Get typed answers from a model.
-- Try again when the line is lost, without paying a customer twice.
-- Keep an eye on what it costs.
-- Let the people who draw the graph pick the model, its answer and its tools.
-- Let the model ask a person, and go on when the answer comes.
-
 Conductor has no model client of its own, so use the one you like. Here it's [Pydantic AI](https://pydantic.dev/docs/ai/):
 
 ```bash
@@ -75,7 +67,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 payments: list[str] = []
-to_lose: list[str] = []
+requests: list[str] = []
 
 
 @registry.node("pay")
@@ -85,16 +77,17 @@ def pay(order: str) -> str:
     return f"{order} is paid back"
 
 
-def loses_the_line(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """In place of a real model: pays, and then the line is lost, once."""
-    if len(messages) == 1:
+def pays(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """In place of a real model: pays, and then says so. The line is lost at the second request."""
+    requests.append("one more")
+    if len(requests) == 2:
+        raise ModelConnectionError("test", "The line was lost.")
+    if len(messages) == 1:  # only the letter so far
         return ModelResponse([ToolCallPart("pay", {"order": "A1"})])
-    if to_lose:
-        raise ModelConnectionError("test", to_lose.pop())
     return ModelResponse([TextPart("You have your money back.")])
 
 
-clerk = Agent(FunctionModel(loses_the_line), toolsets=[NodeToolset(registry, ["pay"])])
+clerk = Agent(FunctionModel(pays), toolsets=[NodeToolset(registry, ["pay"])])
 
 
 @registry.node("clerk", policy=Policy(retries=2, retry_delay=0.01, retry_on=(ModelAPIError,)))
@@ -103,7 +96,6 @@ async def ask_clerk(letter: str) -> str:
     return (await clerk.run(letter)).output
 
 
-to_lose.append("the line")
 run = Graph.compile(make_graph(ask_clerk), registry).run_sync({"letter": "I want my money back for A1."})
 print(run.status, payments)  # complete ['A1', 'A1']
 ```
@@ -118,7 +110,7 @@ Put the retry on the agent instead, with `RetryOnModelErrors`:
 from pydantic_ai.capabilities import RetryOnModelErrors
 
 careful_clerk = Agent(
-    FunctionModel(loses_the_line),
+    FunctionModel(pays),
     toolsets=[NodeToolset(registry, ["pay"])],
     capabilities=[RetryOnModelErrors(initial_delay=0.01)],  # yours: leave the delay out
 )
@@ -131,7 +123,7 @@ async def ask_careful_clerk(letter: str) -> str:
 
 
 payments.clear()
-to_lose.append("the line")
+requests.clear()
 run = Graph.compile(make_graph(ask_careful_clerk), registry).run_sync({"letter": "I want my money back for A1."})
 print(run.status, payments)  # complete ['A1']
 ```
@@ -141,14 +133,14 @@ Now only the request that was lost is sent again. What the agent had done so far
 There's a second reason. We told the node to retry every `ModelAPIError`. That's also what you get when your key is wrong, or the request is, and it fails the same way each time. `RetryOnModelErrors` knows the difference. It tries again when it may help: after a lost line, too many requests, or an error on the provider's side.
 
 !!! warning "The node can still be called twice"
-    If the server stops in the middle of a call, or you resume a run that failed, the whole node is called again, with its tools. So a tool that pays should be one that's safe to call twice. See [A call that must happen once](nodes-errors.md#a-call-that-must-happen-once).
+    If the server stops in the middle of a call, or you resume or run again a run that failed there, the whole node is called again, with its tools. So a tool that pays should be one that's safe to call twice. See [A call that must happen once](nodes-errors.md#a-call-that-must-happen-once).
 
 !!! tip
     An agent with no tools does nothing twice. There, retries in the `Policy` are fine too, as in [A table from a pile of documents](example-documents.md).
 
 ## See what it costs
 
-You pay for each request. So let the node tell the [host](glossary.md#host) what it used, with `emit`:
+You pay for each request. So let the node tell the [host](glossary.md#host) what it used, with [`emit`](nodes-context.md#saying-how-far-a-node-has-got):
 
 ```python
 import asyncio
@@ -192,8 +184,6 @@ async def bill(text: str) -> list[object]:
 print(asyncio.run(bill("My lamp is broken!")))  # [1, 'complete']
 ```
 
-One request, and the run is complete.
-
 `RunUsage` is Pydantic AI's count. You make it, and the agent adds to it for each answer it gets.
 
 Why not read it from the result? Because there may be no result. A model that never answers in the right form costs money too, and `finally` counts it:
@@ -205,14 +195,12 @@ with reader.override(model=TestModel(custom_output_args={"about": "a broken lamp
 
 The model was told what was missing, and got it wrong again. So that's two requests, and no answer.
 
-You find more about `emit` in [Saying how far a node has got](nodes-context.md#saying-how-far-a-node-has-got).
-
 !!! warning
     Only somebody who reads the run's [events](glossary.md#event) gets these, as here with `stream`. `graph.run` drops them.
 
-    And a call that is given up at its `Policy(attempt_timeout=)` can't emit any more. If you need its cost, set the limit inside the node: put `async with asyncio.timeout(60):` around the line that runs the agent.
+    And some costs can't be seen here: those of a request that got no answer, and of a call that was given up at its `Policy(attempt_timeout=)`.
 
-### Running again costs nothing
+### Running again reuses the answers
 
 When you [run again](OVERVIEW.md#running-again), conductor [reuses](glossary.md#reuse) the answers from last time, where the input and the code are the same. So if one letter of a hundred changed, you pay for one.
 
@@ -233,9 +221,9 @@ So far you wrote what the model should find. But maybe the people who use your a
 First, what they can choose from:
 
 ```python
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
-from conductor import Param, Series
+from conductor import Series
 from pydantic import BaseModel
 from pydantic_ai.models import Model
 
@@ -243,6 +231,80 @@ MODELS: dict[str, Model | str] = {
     "fast": TestModel(custom_output_args={"items": ["lamp", "chair"], "total": 600, "angry": False}),
     "careful": TestModel(),
 }  # yours: {"fast": "anthropic:claude-haiku-5-5", "careful": "anthropic:claude-opus-5-6"}
+
+TYPES: dict[str, Any] = {"text": str, "number": float, "yes or no": bool, "texts": Series[str]}
+
+
+class AnswerField(BaseModel):
+    type: Literal["text", "number", "yes or no", "texts"]
+    description: str
+```
+
+An `AnswerField` is one thing the model should find. A person picks its type, describes it, and gives it a name.
+
+Each field should be an output of the node. You can't write those in the signature, since you don't know them yet. So you write a [hook](glossary.md#hook), a function that works them out from what the person filled in:
+
+```python
+from typing import Annotated, TypedDict
+
+from conductor import Param
+
+FieldName = Annotated[str, Param(pattern="^[a-z][a-z0-9_]*$")]
+
+
+def outputs_of(fields: dict[FieldName, AnswerField]) -> dict[str, Any]:
+    return {name: Annotated[TYPES[field.type], Param(description=field.description)] for name, field in fields.items()}
+```
+
+Now the node:
+
+```python
+typed_dict: Any = TypedDict  # a type checker wants the fields written out, and here a person picks them
+drawn = NodeRegistry()
+
+
+@drawn.node("language-model", compute_outputs=outputs_of, policy=Policy(concurrency=8))
+async def language_model(
+    prompt: str,
+    model: Annotated[str, Param(constant_only=True, choices=list(MODELS))],
+    fields: Annotated[dict[FieldName, AnswerField], Param(constant_only=True, min_length=1)],
+) -> dict[str, Any]:
+    """Asks a language model, and gives each part of its answer as an output."""
+    answer = typed_dict("Answer", outputs_of(fields))
+    agent = Agent(MODELS[model], output_type=answer, capabilities=[RetryOnModelErrors()])
+    return (await agent.run(prompt)).output
+```
+
+- `compute_outputs=outputs_of` tells conductor to call your hook. The node calls it too, for the form the model answers in. So the two are always the same.
+- `constant_only=True` means that a person sets it in the graph, as a [constant](glossary.md#constant). No other node can.
+- `choices` is the list an editor shows.
+
+Let's do what an editor does, and fill them in:
+
+```python
+fields = {
+    "items": {"type": "texts", "description": "Each item the letter asks for, in one word"},
+    "angry": {"type": "yes or no", "description": "Whether the writer is angry"},
+}
+record = make_graph(language_model, constants={"language-model.model": "fast", "language-model.fields": fields})
+graph = Graph.compile(record, drawn)
+print({name: output.type for name, output in graph.describe().nodes["language-model"].outputs.items()})  # {'items': 'str', 'angry': 'bool'}
+print(graph.run_sync({"prompt": "I'd like a lamp and a chair."}).outputs)  # {'items': ['lamp', 'chair'], 'angry': False}
+```
+
+Two fields, two outputs, each with its type. So the editor can tell which inputs they fit.
+
+`items` is a `Series`. What a person connects to it runs once for the lamp, and once for the chair.
+
+### Add tools
+
+People can choose the model's [tools](glossary.md#tool) too. Put those you offer in a registry of their own, and let a list of their ids be one more input:
+
+```python
+from conductor import ExternalError, NodeError
+from pydantic_ai import UsageLimits
+from pydantic_ai.capabilities import TRANSIENT_MODEL_ERRORS
+from pydantic_ai.exceptions import OutputRetriesExceeded, UsageLimitExceeded
 
 tools = NodeRegistry()
 
@@ -253,89 +315,44 @@ def price(item: str) -> int:
     return 300
 
 
-TYPES: dict[str, Any] = {"text": str, "number": float, "yes or no": bool, "texts": Series[str]}
+ToolId = Annotated[str, Param(choices=list(tools))]
 
 
-class AnswerField(BaseModel):
-    name: Annotated[str, Param(pattern="^[a-z][a-z0-9_]*$")]
-    type: Literal["text", "number", "yes or no", "texts"]
-    description: str
-```
-
-An `AnswerField` is one thing the model should find. A person gives it a name, picks a type, and describes it.
-
-Each field should be an output of the node. You can't write those in the signature, since you don't know them yet. So you write a [hook](glossary.md#hook), a function that works them out from what the person filled in:
-
-```python
-from conductor import ExternalError, NodeError
-from pydantic import create_model
-from pydantic_ai import UsageLimits
-from pydantic_ai.exceptions import AgentRunError
-
-
-def outputs_of(fields: list[AnswerField]) -> dict[str, Any]:
-    return {field.name: Annotated[TYPES[field.type], Param(description=field.description)] for field in fields}
-
-
-drawn = NodeRegistry()
-
-
-@drawn.node("language-model", compute_outputs=outputs_of, policy=Policy(concurrency=8))
-async def language_model(
+@drawn.node("model-with-tools", compute_outputs=outputs_of, policy=Policy(concurrency=8))
+async def model_with_tools(
     prompt: str,
     model: Annotated[str, Param(constant_only=True, choices=list(MODELS))],
-    fields: Annotated[list[AnswerField], Param(constant_only=True, min_length=1)],
-    may_use: Annotated[list[Annotated[str, Param(choices=list(tools))]], Param(constant_only=True)],
+    fields: Annotated[dict[FieldName, AnswerField], Param(constant_only=True, min_length=1)],
+    may_use: Annotated[list[ToolId], Param(constant_only=True)],
 ) -> dict[str, Any]:
-    """Asks a language model, and gives each part of its answer as an output."""
-    answer: type[BaseModel] = create_model("Answer", **outputs_of(fields))
+    """Asks a language model that can use tools."""
     agent = Agent(
         MODELS[model],
-        output_type=answer,
+        output_type=typed_dict("Answer", outputs_of(fields)),
         toolsets=[NodeToolset(tools, may_use)],
         capabilities=[RetryOnModelErrors()],
     )
     try:
-        result = await agent.run(prompt, usage_limits=UsageLimits(request_limit=10))
-    except ModelAPIError as error:
+        return (await agent.run(prompt, usage_limits=UsageLimits(request_limit=10))).output
+    except TRANSIENT_MODEL_ERRORS as error:
         raise ExternalError("The language model can't be reached right now.") from error
-    except AgentRunError as error:
+    except UsageLimitExceeded as error:
+        raise NodeError("The language model wasn't done after ten requests.") from error
+    except OutputRetriesExceeded as error:
         raise NodeError("The language model gave no answer that fits the fields.") from error
-    return dict(result.output)
+
+
+fields["total"] = {"type": "number", "description": "What they cost together, in kroner"}
+settings = {"model": "fast", "fields": fields, "may_use": ["price"]}
+record = make_graph(model_with_tools, constants={f"model-with-tools.{name}": value for name, value in settings.items()})
+print(Graph.compile(record, drawn).run_sync({"prompt": "What is a lamp and a chair?"}).outputs)  # {'items': ['lamp', 'chair'], 'angry': False, 'total': 600.0}
 ```
 
-`outputs_of` is used twice. Conductor calls it for the node's outputs, and the node calls it for the form the model answers in. So the two are always the same.
+`request_limit=10` is a brake, since you don't know what people write in a prompt. And the three messages are for them.
 
-An editor shows `model` as a list to pick from, and `may_use` as the tools the model can have. All three settings are [constants](glossary.md#constant), so a person sets them in the graph.
+A wrong key isn't one of the three. That's yours to mend, so it fails as a bug does, and the details are in the `conductor` log.
 
-Let's do what an editor does, and fill them in:
-
-```python
-fields = [
-    {"name": "items", "type": "texts", "description": "Each item the letter asks for, in one word"},
-    {"name": "total", "type": "number", "description": "What they cost together, in kroner"},
-    {"name": "angry", "type": "yes or no", "description": "Whether the writer is angry"},
-]
-record = make_graph(
-    language_model,
-    constants={"language-model.model": "fast", "language-model.fields": fields, "language-model.may_use": ["price"]},
-)
-graph = Graph.compile(record, drawn)
-print({name: output.type for name, output in graph.describe().nodes["language-model"].outputs.items()})  # {'items': 'str', 'total': 'float', 'angry': 'bool'}
-
-run = graph.run_sync({"prompt": "I'd like a lamp and a chair. What is that together?"})
-print(run.outputs)  # {'items': ['lamp', 'chair'], 'total': 600.0, 'angry': False}
-```
-
-Three fields, three outputs, each with its type. So the editor can tell which inputs they fit.
-
-`items` is a `Series`. What a person connects to it runs once for the lamp, and once for the chair.
-
-What else is in the node:
-
-- **The messages are for people.** They see "The language model can't be reached right now.", and not the name of an exception.
-- **`request_limit=10` is a brake.** You don't know what people write in a prompt. An agent that goes round in circles stops after ten requests.
-- **The tools have a registry of their own.** You choose what goes in it, and people choose from that. So nobody can give a model a node that you didn't mean for it.
+If a tool fails, the model is told why, and goes on. So it may answer without a price. If you'd rather stop, see [Stop the agent when a tool fails](agents.md#stop-the-agent-when-a-tool-fails).
 
 !!! warning
     Don't offer a tool that [asks a person](nodes-asking.md) here. The agent runs inside a call, and nobody could answer, so the call fails. The next section has a way that works.
@@ -409,8 +426,8 @@ async def turn(says: str, conversation: str | None = None, may_ask: bool = True)
 ```
 
 - `output_type=[str, Question]` lets the model choose: a text when it's done, or a `Question`.
-- `question` and `answer` are two [branches](glossary.md#branch). Only the one it chose goes on.
-- `conversation` has every message so far, as JSON. The next turn starts from it.
+- `question` and `answer` have the default `SKIPPED`, which makes them [branches](glossary.md#branch). The turn gives a value to one of them, and the nodes after the other aren't called.
+- `conversation` has every message so far, as JSON. The next turn starts from it. Your `instructions` are in it too, and whoever draws the graph can show it.
 
 Then a node that asks the person, and one that takes the answer, from whichever turn it came:
 
@@ -473,7 +490,7 @@ run = run.answer(run.waiting[0], "Monday").resume_sync()
 print(run.outputs)  # {'result': 'Dear Ida, see you on Monday.'}
 ```
 
-The conversation is an output, so it's in the saved [run](glossary.md#run). Any process can go on with it, and no request to the model is made twice. 🎉
+The conversation is an output, so it's in the saved [run](glossary.md#run). Any process can go on with it, and nothing the model has said is asked for again. 🎉
 
 Some things to know:
 
