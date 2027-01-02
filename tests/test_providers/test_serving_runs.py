@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from signal import Signals
-from subprocess import Popen
+from subprocess import PIPE, Popen
 from types import ModuleType
 from typing import Any
 
@@ -94,7 +94,7 @@ class Worker:
             [
                 sys.executable,
                 "-m",
-                "uvicorn",
+                "uvicorn_for_a_test",
                 "served_app:app",
                 "--port",
                 str(self.port),
@@ -103,6 +103,7 @@ class Worker:
             ],
             cwd=directory,
             env=env,
+            stdin=PIPE,  # open for as long as this process is there
         )
         self.client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
 
@@ -263,6 +264,15 @@ _APPROVE = _graph(
 @pytest.fixture
 def served(tmp_path: Path) -> Served:
     return Served(tmp_path)
+
+
+def test_a_server_ends_when_the_test_run_that_started_it_is_gone(served: Served) -> None:
+    worker = served.worker()
+    assert worker.process.stdin is not None
+
+    worker.process.stdin.close()  # as the system does for a process that is killed
+
+    assert worker.process.wait(10) == 1
 
 
 def test_the_pages_curl_steps_take_its_node_to_a_complete_run(served: Served) -> None:
