@@ -720,31 +720,24 @@ QUESTIONS = ["Who are the parties?", "When does it end?", "What does it cost?"]
 
 
 def test_scenario_14_each_document_by_three_typed_questions():
-    graph = Graph.compile(
+    """The questions and the node that asks them are a subgraph, which is called once for each document."""
+    ask_each = subgraph(
+        "ask-each-question",
         make_graph(
-            upload,
             text_list,
             llm,
-            edges=[
-                ("upload.result", "text-list.for_each"),
-                ("text-list.result", "llm.prompt"),
-                ("upload.result.text", "llm.text"),
-            ],
+            edges=[("text-list.result", "llm.prompt")],
             constants={"text-list.items": QUESTIONS},
         ),
-        REGISTRY,
+        title="Ask each question",
+        description="Asks every question about one document.",
     )
-    assert graph.describe().nodes["text-list"].loops_over == Source(
-        "upload", "result"
-    ) and graph.describe().nodes["llm"].loops_over == Source("text-list", "result")
-    feeds = {
-        i.port.name: (i.source.mode, i.source.series)
-        for i in graph.describe().nodes["llm"].inputs.values()
-    }
-    assert feeds == {
-        "prompt": ("item", Source("text-list", "result")),
-        "text": ("outer_value", Source("upload", "result")),
-    }
+    graph = Graph.compile(
+        make_graph(upload, ask_each, edges=[("upload.result.text", "ask-each-question.text")]),
+        registry_with(ask_each),
+    )
+    assert graph.problems == []
+    assert graph.describe().nodes["ask-each-question"].loops_over == Source("upload", "result")
 
     ASKED.clear()
     first = graph.run_sync({"files": CONTRACTS})
@@ -761,7 +754,7 @@ def test_scenario_14_each_document_by_three_typed_questions():
     )
 
 
-def test_scenario_14_without_the_for_each_wire_the_two_series_do_not_nest_and_the_problem_names_the_wire():
+def test_scenario_14_in_one_graph_the_questions_and_the_documents_are_two_series_that_do_not_nest():
     graph = Graph.compile(
         make_graph(
             upload,

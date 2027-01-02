@@ -18,15 +18,7 @@ from conductor import (
     host_type,
 )
 from conductor.widgets import Dropdown, Textarea
-from pydantic import (
-    BaseModel,
-    GetCoreSchemaHandler,
-    GetJsonSchemaHandler,
-    TypeAdapter,
-    ValidationError,
-    WithJsonSchema,
-)
-from pydantic.json_schema import JsonSchemaValue
+from pydantic import BaseModel, GetCoreSchemaHandler, TypeAdapter, ValidationError
 from pydantic_core import CoreSchema, core_schema
 
 
@@ -36,6 +28,9 @@ class _HasStr(ABC):
 
     ``date`` and ``Decimal`` are such classes. The ``__str__`` that every pydantic model, enum or ``bytes`` comes with
     doesn't count, since it shows the Python object: a model's fields, ``Status.OPEN`` or ``b'ab'``.
+
+    One comes from a node, or from a graph input declared as such a class. No JSON is read as this class, so pydantic
+    leaves it out of the JSON schema of a union.
     """
 
     @classmethod
@@ -46,13 +41,6 @@ class _HasStr(ABC):
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         return core_schema.is_instance_schema(cls)
-
-    @classmethod
-    def __get_pydantic_json_schema__(
-        cls, schema: CoreSchema, handler: GetJsonSchemaHandler
-    ) -> JsonSchemaValue:
-        # no JSON is one: only a node gives it
-        return {"not": {}}
 
 
 registry = NodeRegistry(category="text", types=[_HasStr])
@@ -249,11 +237,8 @@ def split(
     return text.split(separator) if text else []
 
 
-#: What a name in a template takes. As JSON it is a text, a number, or yes or no.
-_Value = Annotated[
-    str | int | float | bool | _HasStr,
-    WithJsonSchema({"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}]}),
-]
+#: What a name in a template takes.
+_Value = str | int | float | bool | _HasStr
 
 #: A name in double braces. Neither the name nor the spaces around it have a brace.
 _PLACE = re.compile(r"\{\{([^{}]*)\}\}")
@@ -346,23 +331,16 @@ def template(
 @registry.node(
     "text-list",
     title="Text list",
-    description="A list of texts that you enter. Wire a list of items to 'for each' to get the whole list once for each item.",
+    description="A list of texts that you enter, so what follows runs once for each text.",
     policy=Policy(costs_nothing=True),
 )
 def text_list(
     items: Annotated[list[str], Param(description="The texts, in the order to give them.")],
-    for_each: Annotated[
-        Any,
-        Param(
-            description="Wire a list here to get all the texts once for each of its items. What the items are doesn't matter. Left out, the texts are given once."
-        ),
-    ] = None,
 ) -> Annotated[Series[str], Param(title="Texts")]:
     """Returns ``items``, the texts written in the graph, as a ``Series``.
 
-    The node never looks at ``for_each``. It is there so you can put the node inside a loop. Wire a ``Series`` into
-    it, and the node runs once for each item, returning the whole list each time. Say ``items`` is ``["q1", "q2"]``
-    and two documents are wired to ``for_each``. Then each document gets both questions, ``["q1", "q2"]``.
+    To use every text on every item of another loop, such as each question on each document, put this node and the
+    node that takes the texts in a subgraph. Then call the subgraph once for each document.
     """
     return items
 

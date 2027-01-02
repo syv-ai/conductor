@@ -998,24 +998,15 @@ def test_collect_called_in_python_takes_any_sequence_of_cells(cells: Any):
 # -- text-list and text-split -------------------------------------------------------------------------------
 
 
-def test_text_list_gives_its_texts_once_and_once_per_item_of_what_is_wired_to_for_each():
-    alone = compile_graph(
+def test_text_list_gives_its_texts_one_at_a_time():
+    graph = compile_graph(
         text.text_list,
         shout,
         edges=[("text-list.result", "shout.text")],
         constants={"text-list.items": ["a", "b"]},
     )
-    assert alone.describe().nodes["text-list"].loops_over is None and alone.run_sync().results[
-        "shout"
-    ]["result"] == ["A", "B"]
-    inside = compile_graph(
-        words,
-        text.text_list,
-        edges=[("words.result", "text-list.for_each")],
-        constants={"text-list.items": ["x", "y", "z"]},
-    )
-    assert inside.describe().nodes["text-list"].loops_over == Source("words", "result")
-    assert inside.run_sync().results["text-list"]["result"] == [["x", "y", "z"], ["x", "y", "z"]]
+    assert graph.describe().nodes["text-list"].loops_over is None
+    assert graph.run_sync().results["shout"]["result"] == ["A", "B"]
 
 
 def test_text_split_is_titled_split_text_splits_on_a_newline_and_an_empty_text_has_no_parts():

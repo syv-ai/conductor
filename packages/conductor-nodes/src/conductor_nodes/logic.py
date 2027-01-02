@@ -1,30 +1,63 @@
-"""Nodes that answer yes or no: ``logic-compare``, ``logic-all``, ``logic-any`` and ``logic-not``.
+"""Nodes that answer yes or no: ``logic-compare``, ``logic-is-empty``, ``logic-all``, ``logic-any`` and ``logic-not``.
 
 Wire the answer into a case of ``control-if`` to send a value one way or the other. ``logic-compare`` is the one
-comparison: equal, greater, contains, matches a pattern, empty and the rest, picked by its ``relation``.
-``logic-all`` and ``logic-any`` join several answers into one.
+comparison: equal, greater, contains, matches a pattern and the rest, picked by its ``relation``.
+``logic-is-empty`` tells whether a value of any type is missing or has nothing in it. ``logic-all`` and ``logic-any``
+join several answers into one.
 """
 
 import math
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Sized
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-import polars as pl
-from conductor import Choice, NodeError, NodeRegistry, Param, Policy, ProblemCatalogue
+from conductor import (
+    Choice,
+    NodeError,
+    NodeRegistry,
+    Param,
+    Policy,
+    ProblemCatalogue,
+    host_type,
+)
+from pydantic import GetCoreSchemaHandler
+from pydantic_core import CoreSchema, core_schema
 
 from . import regex_ops
 
 registry = NodeRegistry(category="logic")
 
 
-def _empty(value: object) -> bool:
-    """Whether ``value`` is ``None``, a text of only spaces, or has a length of 0, like ``[]`` or a table with no rows."""
-    if isinstance(value, str):
-        return not value.strip()
-    return value is None or (isinstance(value, Sized) and len(value) == 0)
+if TYPE_CHECKING:
+    # a type checker doesn't see what is registered below, so it gets the types themselves
+    type _DateOrDecimal = date | Decimal
+else:
+
+    @host_type("date-or-decimal", title="Date or decimal number")
+    class _DateOrDecimal(ABC):
+        """A ``date``, a ``datetime`` or a ``Decimal``: the single values JSON has no kind of its own for.
+
+        One comes from a node, or from a graph input declared as a date or a ``Decimal``. No JSON is read as this
+        class, so pydantic leaves it out of the JSON schema of a union.
+        """
+
+        @classmethod
+        def __get_pydantic_core_schema__(
+            cls, source: Any, handler: GetCoreSchemaHandler
+        ) -> CoreSchema:
+            return core_schema.is_instance_schema(cls)
+
+        # Dates and decimals have a __str__ of their own. Saying so here lets one graph input feed this and a name in
+        # a text-template, which takes any class that has one.
+        @abstractmethod
+        def __str__(self) -> str: ...
+
+    # a datetime is a date
+    _DateOrDecimal.register(date)
+    _DateOrDecimal.register(Decimal)
 
 
 def _is_nan(value: object) -> bool:
@@ -77,12 +110,12 @@ class _Relation:
     Attributes:
         title: What a person sees for it.
         takes: What it compares. ``"any"`` takes any two values, ``"text"`` two texts, and ``"order"`` two values of
-            one ordered kind (see ``_order_kind``). ``"one"`` looks only at ``value``, and takes ``None``.
+            one ordered kind (see ``_order_kind``).
         test: Tests the relation on ``value``, ``other`` and ``ignore_case``.
     """
 
     title: str
-    takes: Literal["any", "text", "order", "one"]
+    takes: Literal["any", "text", "order"]
     test: Callable[[Any, Any, bool], bool]
 
 
@@ -102,35 +135,12 @@ _RELATIONS = {
         "Ends with", "text", lambda a, b, i: _folded(a, i).endswith(_folded(b, i))
     ),
     "matches": _Relation("Matches pattern", "text", lambda a, b, i: regex_ops.match(a, b, i)),
-    "is_empty": _Relation("Is empty", "one", lambda a, b, i: _empty(a)),
-    "is_not_empty": _Relation("Is not empty", "one", lambda a, b, i: not _empty(a)),
 }
 
 
 #: The kinds of problem the nodes that answer yes or no fail with. ``logic-compare``'s ``matches`` also fails with
 #: ``invalid_pattern`` and ``pattern_timeout``, as ``regex-match`` does, and those are ``regex_ops.PROBLEMS``'.
 PROBLEMS = ProblemCatalogue()
-
-
-@PROBLEMS.problem
-def not_a_single_value(*, relation: str, title: str, value_type: str, other_type: str) -> str:
-    """``logic-compare`` got a table or a polars ``Series`` for a relation that compares two single values.
-
-    Only ``is_empty`` and ``is_not_empty`` take a table or a ``Series``. It is found when the node runs.
-
-    To fix it, compare one value per row, after a ``series-split``, or pick ``is_empty``.
-
-    Args:
-        relation: The relation's id, such as ``greater``.
-        title: The relation's title, in the words the node declares, such as "Is greater than". A host that titles the
-            relation in its own words looks it up by ``relation``.
-        value_type: The class name of ``value``, such as ``DataFrame``.
-        other_type: The class name of ``other``.
-    """
-    return (
-        f"'{title}' compares two single values, and got {value_type} and {other_type}. "
-        "Compare one value per row, or pick 'Is empty'."
-    )
 
 
 @PROBLEMS.problem
@@ -181,9 +191,8 @@ def _check_operands(relation: str, value: object, other: object) -> None:
     """Checks that ``relation`` can compare ``value`` and ``other``, neither of them ``None``.
 
     Raises:
-        NodeError: ``not_a_single_value`` if either is a table or a polars ``Series``. ``not_text`` if a text
-            relation gets a value that isn't text. ``not_ordered`` if a relation that puts values in order gets two
-            values that can't be: of no ordered kind, or of two kinds.
+        NodeError: ``not_text`` if a text relation gets a value that isn't text. ``not_ordered`` if a relation that
+            puts values in order gets two values that can't be: of no ordered kind, or of two kinds.
     """
     chosen = _RELATIONS[relation]
     given = {
@@ -192,8 +201,6 @@ def _check_operands(relation: str, value: object, other: object) -> None:
         "value_type": type(value).__name__,
         "other_type": type(other).__name__,
     }
-    if isinstance(value, pl.DataFrame | pl.Series) or isinstance(other, pl.DataFrame | pl.Series):
-        raise NodeError.from_problem(not_a_single_value(**given))
     if chosen.takes == "text" and not (isinstance(value, str) and isinstance(other, str)):
         raise NodeError.from_problem(not_text(**given))
     if chosen.takes == "order" and (
@@ -205,15 +212,13 @@ def _check_operands(relation: str, value: object, other: object) -> None:
 @registry.node(
     "logic-compare",
     title="Compare",
-    description="Tells whether the value relates to the other value as you pick: equals, is greater than, contains, is empty and more.",
+    description="Tells whether the value relates to the other value as you pick: equals, is greater than, contains and more.",
     policy=Policy(costs_nothing=True),
 )
-def compare[T](
+def compare[T: str | int | float | bool | _DateOrDecimal](
     value: Annotated[
         T | None,
-        Param(
-            description="The value to test. When it is missing the answer is no, unless you ask whether it is empty."
-        ),
+        Param(description="The value to test. When it is missing, the answer is no."),
     ],
     relation: Annotated[
         str,
@@ -228,18 +233,18 @@ def compare[T](
     other: Annotated[
         T | None,
         Param(
-            description="What to compare the value with. For 'Matches pattern' it is the pattern. 'Is empty' and 'Is not empty' don't use it, and for the rest the answer is no when it is missing."
+            description="What to compare the value with. For 'Matches pattern' it is the pattern. When it is missing, the answer is no."
         ),
-    ] = None,
+    ],
     ignore_case: Annotated[
         bool, Param(description="Whether capital and small letters count as the same.")
     ] = False,
 ) -> Annotated[bool, Param(title="Holds")]:
     """Whether ``value`` stands in ``relation`` to ``other``, such as ``3`` ``greater`` ``2``.
 
-    The relations:
+    Each of the two is one single value: a text, a number, a yes or no, a date or a ``Decimal``. The relations:
 
-    - ``equals`` and ``not_equals`` take any two values. A number and a text are never equal, and a NaN equals
+    - ``equals`` and ``not_equals`` take any two of them. A number and a text are never equal, and a NaN equals
       nothing.
     - ``greater``, ``less``, ``at_least`` and ``at_most`` take two numbers (``int``, ``float`` or ``Decimal``, mixed
       as you like), two texts (in alphabetical order, by code point), two dates, or two dates with a time. A
@@ -247,32 +252,41 @@ def compare[T](
       ``Decimal("0.1")``. A NaN has no order.
     - ``contains``, ``starts_with``, ``ends_with`` and ``matches`` take two texts. Every text contains ``""``. For
       ``matches``, ``other`` is a regular expression, found anywhere in ``value``, as ``regex-match`` finds it.
-    - ``is_empty`` and ``is_not_empty`` look only at ``value``, and ignore ``other``. Empty is ``None``, a text of
-      only spaces, or anything with a length of 0: ``[]``, ``{}``, a table with no rows. ``0`` is not empty.
 
-    A missing value makes every relation false, ``not_equals`` included, but ``is_empty`` and ``is_not_empty``.
-    That holds for a ``None`` on either side, and for an ``other`` left out. So a value that is missing sends a
-    ``control-if`` down its ``else``. To ask whether a value is missing, use ``is_empty``. A value from a branch
+    A missing value, a ``None`` on either side, makes every relation false, ``not_equals`` included. So it sends a
+    ``control-if`` down its ``else``. To ask whether a value is missing, use ``logic-is-empty``. A value from a branch
     not taken still skips the node, as it skips any node.
-
-    A table or a polars ``Series`` is a single value only to ``is_empty`` and ``is_not_empty``.
 
     ``ignore_case`` compares two texts in lower case, for every relation. ``other`` takes the type of what is wired
     to ``value``, so after ``text-length``, a constant ``3`` is the number 3.
 
     Raises:
-        NodeError: ``not_a_single_value`` if a relation but the two on emptiness gets a table or a polars
-            ``Series``. ``not_text`` if a text relation gets a value that isn't text. ``not_ordered`` if ``greater``,
+        NodeError: ``not_text`` if a text relation gets a value that isn't text. ``not_ordered`` if ``greater``,
             ``less``, ``at_least`` or ``at_most`` gets two values that can't be put in order. ``invalid_pattern``
             or ``pattern_timeout`` from ``matches``, as ``regex-match`` raises them.
     """
-    chosen = _RELATIONS[relation]
-    if chosen.takes == "one":
-        return chosen.test(value, other, ignore_case)
     if value is None or other is None:
         return False
     _check_operands(relation, value, other)
-    return chosen.test(value, other, ignore_case)
+    return _RELATIONS[relation].test(value, other, ignore_case)
+
+
+@registry.node(
+    "logic-is-empty",
+    title="Is empty",
+    description="Tells whether the value is missing, a blank text, or a list or table with nothing in it.",
+    policy=Policy(costs_nothing=True),
+)
+def is_empty(
+    value: Annotated[object, Param(description="The value to look at. It can be of any type.")],
+) -> Annotated[bool, Param(title="Empty")]:
+    """Whether ``value`` is ``None``, a text of only spaces, or has a length of 0, like ``[]`` or a table with no rows.
+
+    ``0`` and ``False`` are not empty. For "is not empty", wire the answer into ``logic-not``.
+    """
+    if isinstance(value, str):
+        return not value.strip()
+    return value is None or (isinstance(value, Sized) and len(value) == 0)
 
 
 def _yes_or_no_inputs(count: int) -> dict[str, Any]:

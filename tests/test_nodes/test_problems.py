@@ -40,7 +40,7 @@ _UNKNOWN = object()
 #: Each kind of the catalogue, by its type.
 KINDS = {kind.type: kind for kind in conductor_nodes.PROBLEMS}
 
-#: A table of one row, for ``table-collect`` and ``logic-compare``.
+#: A table of one row, for ``table-collect``.
 ONE_ROW = pl.DataFrame({"a": [1]})
 
 #: Each way a node fails when it runs, as a call of the node's function.
@@ -55,7 +55,7 @@ RUN_FAILURES: dict[str, Callable[[], object]] = {
     "a number too large for a float": lambda: json_ops.parse("1e999"),
     "inf written as JSON": lambda: json_ops.stringify(float("inf")),
     "a number of too many digits written as JSON": lambda: json_ops.stringify([10**4_300]),
-    "a table compared": lambda: logic.compare(ONE_ROW, "greater", 1),
+    "a list picked out of JSON": lambda: json_ops.get_path({"a": [1]}, "a"),
     "a number as a text": lambda: logic.compare(1, "contains", "a"),
     "a number and a text in order": lambda: logic.compare(1, "at_most", "a"),
     "an invalid pattern to match": lambda: logic.compare("a", "matches", "("),

@@ -47,8 +47,8 @@ EXAMPLES = {
     "logic-compare": [
         {"value": 3, "relation": "greater", "other": 2},
         {"value": "Hi", "relation": "starts_with", "other": "h", "ignore_case": True},
-        {"value": None, "relation": "is_empty"},
     ],
+    "logic-is-empty": [{"value": []}],
     "logic-all": [{"count": 2, "value_1": True, "value_2": False}],
     "logic-any": [{"count": 2, "value_1": True, "value_2": False}],
     "logic-not": [{"value": True}],
