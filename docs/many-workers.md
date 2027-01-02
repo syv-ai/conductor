@@ -1,56 +1,116 @@
 # Many workers
 
-Run as many workers on one store as you like. Each of them serves every run.
+You can run as many [workers](glossary.md#worker) on one [store](glossary.md#store) as you like, and each of them serves every [run](glossary.md#run).
 
-A worker holds a lease on each run it works on. A sweep looks for runs whose lease ran out, three times a `lease`, so every 10 seconds by default. A resume call is one stretch of work on a run, until the run stops or the worker hands it back.
+There is nothing to set up. If you have the [app from the last page](serving-runs.md#the-smallest-app), this starts four processes, each with a worker, on the same SQLite file:
 
-## A time limit
+```bash
+uv run uvicorn app:app --workers 4
+```
 
-A worker sets no time limit of its own. Give it `timeout=`, in seconds, to end a run `timed_out` when one resume call of it takes longer. No new node call starts after that, and the calls going on are waited for. `POST /resume` goes on with such a run. A node that may hang needs an `attempt_timeout` in its `Policy`.
+A run that one process started can be read, followed and answered through any of the others. And if a process dies, another one goes on with its runs.
 
-## Sharing the load
+## How they share the runs
 
-By default a worker takes every run that is due, so the first to sweep takes them all. Give each worker `max_runs`, the most runs it resumes at once, such as `Worker(..., max_runs=8)`, and the replicas share the load.
+Three words are good to know:
 
-While a worker resumes `max_runs` runs, neither its sweep nor any of its methods takes another. A run it leaves stays due: another worker's sweep takes it, or this worker's own, which sweeps at once each time one of its runs stops. A sweep takes the run whose lease ran out longest ago first, so no run waits for ever. So `create` or `resume` on a full worker is no error. It returns the run running and held by no worker, and a run that had ended early is written that way. `resume_here`, the testing helper, isn't capped.
+- A worker holds a **lease** on each run it's working on, and keeps renewing it. It lasts 30 seconds by default (`lease=30`).
+- Each worker **sweeps** three times per lease, so every 10 seconds by default. It looks for runs that no one holds any more, and takes them.
+- While it works on a run, the worker saves a **checkpoint** every few seconds (`checkpoint_every=5`). That's the run, with every call that is done.
 
-A run keeps its place until it stops, and runs have no priority. So with `max_runs=3`, three runs of an hour hold up every short one for that hour. Without `max_runs`, all of them run beside each other, and share the process's memory and processor. To let the short ones by, make the worker with `hold_runs=True` and [admit the runs yourself](runs-in-your-database.md#starting-runs-when-you-choose): a short one at once, and the long ones a few at a time. More workers help too, as long as there are more places than long runs.
+## When a worker dies { #a-kill }
 
-## A kill
+Say a process is killed in the middle of a run.
 
-A running run is saved every few seconds (`checkpoint_every`) as its calls finish, also while the next one runs. The seconds count from when the last save landed, so a slow store gets fewer saves. Choose `checkpoint_every` as the seconds of finished calls you can afford to make again after a crash. The time your store takes comes on top, as `python -m conductor.about retries-and-timeouts` says. Its worker keeps renewing its lease. When a worker dies, its lease runs out (`lease`, 30 seconds), and another worker goes on from the last checkpoint, and logs one line with the run's id at `INFO` on the `conductor_providers` logger. Only the calls made since that checkpoint are made again, and the calls that were going on.
+Its lease isn't renewed any more, so it runs out. Another worker then takes the run, and goes on from the last checkpoint. It also logs a line with the run's id, at `INFO` on the `conductor_providers` logger.
 
-If your calls cost money, pass `checkpoint_every=0`. Then a save follows every outcome recorded. Each save writes the whole run, so [keep large values out of it](writing-nodes.md#large-values). While one is being written no other is made; once it lands, the next comes with the run as it is then. So a crash makes again the calls going on and those since the last save that landed. `0` suits a few calls that cost money; on a long series of cheap calls, a save every few seconds costs less. [A call that must happen once](writing-nodes.md#a-call-that-must-happen-once), such as a payment, needs more than that.
+What was done before the checkpoint isn't done again. Two kinds of [calls](glossary.md#call) are made again:
 
-## What a follower sees
+- Those that were going on when the process died.
+- Those that finished after the last checkpoint.
 
-A run's stored events are a sequence of streams, each opened by `run_start`, one per resume call. So after a takeover a node whose call was going on gets a second `node_start`, and the values that call emitted may come again. A reader that shows the calls going on starts afresh at each `run_start`. A write of yours can add a `run_end` with no `run_start` before it: a decline of a run that isn't running, or a cancel of a run no worker holds, with nothing queued.
+So choose `checkpoint_every` as the seconds of finished calls you can afford to make again. The time your store takes to save comes on top (`python -m conductor.about retries-and-timeouts` has the details). The seconds count from when the last save was done, so a slow store gets fewer saves.
 
-## When things happened
+### If your calls cost money
 
-Each stored event has `at`, the time it happened, such as `"2026-12-26T09:30:00.250000Z"`, by the clock of the process that made it. A `node_complete` has `seconds`, how long the node's calls took, added up without the waits between retries. It counts only the calls of its own resume call, so after a takeover, or after a person answered, the time spent before is missing. An event that 3.0 stored has neither key, and `TypeAdapter(Event)` reads both as `None`. Order events by their number, since the clocks of two workers may differ.
+Pass `checkpoint_every=0`. Then the run is saved after every call, so less is made again after a crash: the calls going on, and those since the last save that got through.
 
-## A deploy
+Each save writes the whole run, so [keep large values out of it](nodes-types.md#large-values). Only one save is written at a time. What finishes meanwhile is in the next one.
 
-When a worker shuts down, it stops starting nodes, waits for the calls already going on, saves the run and hands it back. Another worker picks it up within seconds, and no call is made twice.
+`0` is good for a few calls that cost money. For a long [series](glossary.md#series) of cheap calls, a save every few seconds costs less.
 
-## The upgrade from 4.x
+!!! warning
+    A call that must happen only once, such as a payment, [needs more than that](nodes-errors.md#a-call-that-must-happen-once).
 
-Stop every 4.x worker before the first 5.0 one starts: [Upgrading from 4.x to 5.0](upgrading-to-5.0.md#stop-the-4x-workers-first) says why.
+## When you deploy
 
-## The upgrade from 3.0
+When a worker shuts down, it:
 
-Workers of 3.0 and 4.0 can share a table, so deploy one replica at a time: [Upgrading from 3.0 to 4.0](upgrading-to-4.0.md#30-and-40-side-by-side) says what to mind.
+1. Stops starting new calls.
+2. Waits for the calls that are going on.
+3. Saves the run, and hands it back.
 
-## The upgrade from 2.x
+Another worker picks the run up within seconds, and no call that finished is made twice.
 
-No 2.x process may share a table with a later one, so stop them all first: [Upgrading from 2.x to 3.0](upgrading-to-3.0.md) has the steps.
+Give the process time for that. If it's killed before its longest call is done, that call is made again.
 
-## A graph change
+## Share the load
 
-A saved run reads back only into the graph record it was made on, so the store keeps that record in each run's row, under `graph`, and every worker reads the run back into it. Edit a graph while its runs wait, as in replacing an entry of `saved_graphs` in [your own routes](serving-runs.md#your-own-routes), and the runs already stored go on with the record they started with, while each run `create` starts takes the edited one. `worker.again` keeps the record of the run it is made from. The nodes are not kept: `nodes_for` gives a waiting run the nodes of the day, so a node removed, a type changed so that a saved value or an edge no longer fits it, or a subgraph edited under the same version, stops a run made before the change from loading. Deploy such a change once the runs that use it are done, or as a new version of the node declared with `replaces=` the old one, since a record that names the old version runs that version.
+By default a worker takes every run that is due. So the first one to sweep takes them all.
 
-To move a waiting run onto the edited record instead, create a run of the edited record with `previous=` the old run's id, then cancel the old run. `worker.load` gives the old run, whose `inputs` are the ones the caller gave. They leave out each input whose value is the graph's default, so there the new run gets the edited graph's default. If the edit made such an input required, `create` refuses the move as `missing_input` and the old run goes on waiting: give the input yourself, as `{**old.inputs, "mark": old.graph.inputs["mark"].default}` for the value it had.
+Give each worker `max_runs`, the most runs it works on at once:
+
+```text
+worker = Worker(..., max_runs=8)
+```
+
+Now a full worker leaves the other runs for the others. And it sweeps again as soon as one of its own runs stops. The run that has been due the longest goes first, so no run waits for ever.
+
+It's no error to start a run on a full worker. You get it back as `running`, and it starts when a worker has room.
+
+### Long runs and short ones
+
+Runs have no priority, and a run keeps its place until it stops.
+
+So with `max_runs=3`, three runs that take an hour hold up every short one for that hour. You can:
+
+- Leave out `max_runs`. Then all the runs go side by side, and share the memory and the processor of the process.
+- Run more workers, so there are more places than long runs.
+- Decide yourself when each run starts. Make the worker with `hold_runs=True`, and [admit the runs](runs-in-your-database.md#starting-runs-when-you-choose): a short one at once, and the long ones a few at a time.
+
+## Set a time limit
+
+A worker has no time limit of its own. If you want one, give it `timeout=`, in seconds.
+
+The time counts from when a worker takes the run until the run stops or is handed back. When it's up, no new call starts, the calls going on are waited for, and the run ends `timed_out`. You can go on with it with `POST /runs/{id}/resume`.
+
+!!! tip
+    The worker waits for the calls going on, so a node that hangs still holds up the run. Give such a node an `attempt_timeout` in its [policy](glossary.md#policy).
+
+## Change a graph while its runs wait
+
+A run may wait for a week. What if you edit its [graph](glossary.md#graph) meanwhile?
+
+Nothing happens to the run. The store keeps the graph each run was started with, so the run goes on with that one. New runs take the edited graph, and `worker.again` keeps the graph of the run it's made from.
+
+### When you change the nodes
+
+The nodes aren't kept with the run. A run that waits gets the nodes your `nodes_for` gives on the day it goes on.
+
+So these changes stop a run that was made before them from loading:
+
+- You removed a node.
+- You changed a type, so a saved value or an [edge](glossary.md#edge) no longer fits it.
+- You edited a [subgraph](glossary.md#subgraph) and kept its version.
+
+There are two ways around it:
+
+- Deploy the change once the runs that use the node are done.
+- Make it a new version of the node, declared with `replaces=` the old one. A graph that names the old version still runs the old version.
+
+### Move a waiting run to the edited graph
+
+Maybe you fixed a mistake in the graph, and want the runs that wait to have the fix. Then make a new run from the old one, and cancel the old one:
 
 ```python
 from collections.abc import Callable
@@ -73,14 +133,71 @@ async def move_run(
     return moved.id  # yours: point the old run's links here
 ```
 
-The new run makes no call that the edit left under the same node id with the same arguments, and those calls keep their answers. A question still waiting goes on waiting, at its item's new place if the edit moved it; an answer sent to its old id is then refused as `not_waiting`, with the new id in `ctx.moved_to`. A call whose arguments the edit changed, or whose node's code changed, asks again under a new id. It is a new run all the same: it has its own id, and it starts at the worker's `max_items`.
+The new run has an id of its own, so point your links at it. It starts with the worker's own `max_items`.
 
-## A store outage
+A call isn't made again if it gets the same arguments, and its node is the same one as before: the same id in the graph, and the same version and code. A question that is answered there keeps its answer. So don't rename a node in the edit: under a new id it's called again, and asks again.
 
-If your store raises, the worker never fails the run for it. It stops the run and lets the lease run out. Once the store is back, a worker goes on from the last checkpoint.
+For a question that still waits:
 
-## Two answers at once
+- If the edit left its call as it was, it goes on waiting. In a series, its item may have another place in the list now. Then an answer to its old id is refused as `not_waiting`, with the new id in `ctx.moved_to`.
+- If the edit changed the call's arguments, or you changed its node's code, the question is asked again under a new id.
 
-Of two workers that answer one run at the same moment, one goes on with the run. The other reads the run again. If a worker is running the run, the second answer is queued, and the run turns it down as `not_waiting` in its `refused` when it stops. If no worker holds the run yet, or it has already finished, the second answer is a 422 with the same `type`, at once. Either way, the question was answered once.
+!!! note "When a default has changed"
+    `old.inputs` leaves out each input whose value is the graph's default. So the new run gets the default of the edited graph.
 
-The worker's docstrings have the finer points, such as a cancel during a take-over, a run that can't be saved, or an answer that lands while a run's end is being written.
+    If the edit took the default away, `create` refuses with `missing_input`, and the old run goes on waiting. Give the value yourself: `{**old.inputs, "mark": old.graph.inputs["mark"].default}` has the one it had.
+
+## When two people answer at once
+
+Two people may answer the same question at the same moment, each through their own worker. The question is answered once, and the other answer is refused as `not_waiting`.
+
+Where the second person sees that depends on the run:
+
+- If a worker is running the run, the answer is queued, and ends up in the run's `refused` when it stops.
+- If not, it's a 422 at once.
+
+## When the database is down
+
+A run never fails because your store does.
+
+The worker stops working on the run, and lets its lease run out. When the store is back, a worker goes on from the last checkpoint.
+
+## What a follower sees
+
+A page that [follows a run](serving-runs.md#following-a-run) gets the events from whichever worker has it. Each time a worker starts on the run, there is a new `run_start`.
+
+So when another worker takes over, you may see some things again:
+
+- A second `node_start` for a node that was being called.
+- The values that call already had emitted.
+
+If you show the calls that are going on, begin afresh at each `run_start`.
+
+!!! note
+    A `run_end` can also come with no `run_start` before it: when you decline a question in a run that isn't running, or cancel a run that no worker holds.
+
+### When things happened
+
+Each event has `at`, the time it happened, such as `"2026-12-26T09:30:00.250000Z"`. It's read from the clock of the process that made the event, and two computers' clocks may differ. So order events by their number, not by their time.
+
+A `node_complete` also has `seconds`, how long the node's calls took together, without the waits between retries. It counts only the calls made since the last `run_start`. What happened before another worker took over, or before a person answered, isn't in it.
+
+An event stored by conductor 3.0 has neither. Read into `Event`, both are `None`.
+
+## When you upgrade conductor
+
+| You come from | Can old and new workers share the table? |
+|---|---|
+| 4.x | No. [Stop every 4.x worker](upgrading-to-5.0.md#stop-the-4x-workers-first) before the first 5.0 one starts |
+| 3.0, going to 4.0 | Yes, so you can deploy one replica at a time. The guide says [what to mind](upgrading-to-4.0.md#30-and-40-side-by-side) |
+| 2.x | No. Stop them all first. [The guide](upgrading-to-3.0.md) has the steps |
+
+## Recap
+
+- Start as many workers as you like on one store. Each serves every run.
+- If one dies, another goes on from the last checkpoint. `checkpoint_every` decides how much is done again.
+- A deploy loses nothing, if the process gets the time to finish its calls.
+- `max_runs` shares the load, and `timeout` limits the time.
+- A run keeps the graph it was started with, but not the nodes.
+
+`python -m conductor.about serving-runs` has the finer points, such as what happens to a cancel while another worker takes a run over.

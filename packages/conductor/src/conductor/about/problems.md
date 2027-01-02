@@ -1,6 +1,12 @@
 # Problems
 
-Everything conductor reports is a `Problem`, whose `type` says which kind of problem it is and stays the same between versions. A `NodeDeclarationError` has its type as `error.problems[0].type`. This page has every type: when you get it, an example that makes it, and how to fix it. A `Problem` has four fields, as a pydantic error has: `type`, `loc` (where it is), `msg` (the message, in English, for whoever builds the graph) and `ctx` (the values the message is made from). A host that shows people its own words gives them with `PROBLEMS.reword`, by type, with the `ctx` keys below as fields. `PROBLEMS.types` has every type conductor's core writes; one not in it is a node's own, from `NodeError(type=)`.
+Did conductor tell you that something is wrong? Search this page for the problem's `type`. You'll find when you get it, an example that makes it, and how to fix it.
+
+The `type` stays the same between versions. A `NodeDeclarationError` has its type as `error.problems[0].type`.
+
+A `Problem` has four fields, as a pydantic error has: `type`, `loc` (where it is), `msg` (the message, in English, for whoever builds the graph) and `ctx` (the values the message is made from).
+
+A host that shows people its own words gives them with `PROBLEMS.reword`, by type, with the `ctx` keys below as fields. `PROBLEMS.types` has every type conductor's core writes; one not in it is a node's own, from `NodeError(type=)`.
 
 This page is printed from the code: each kind of problem from the function that declares it (`python -m conductor.about problems` prints the page). Every example runs after this setup, and a test checks that each one makes the problem it is listed under:
 

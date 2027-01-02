@@ -1,17 +1,15 @@
-"""The docs build's own step: the problems page, and the router's problems on the page on serving runs.
+"""The pages ``conductor.about`` has the text of: the problems page, and the router's problems on the page on serving runs.
 
 Neither is a file in ``docs/``: the problems page is ``python -m conductor.about problems``, printed from the
 functions that declare each kind of problem, with the ready-made nodes' kinds after conductor's own (``_NODES``). A
-``<!-- problems: ... -->`` line on any page is replaced by the kinds of that catalogue. ``mkdocs.yml`` names this file
-under ``hooks``.
+``<!-- problems: ... -->`` line on any page is replaced by the kinds of that catalogue.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
 
 from conductor.about import fill_placeholders, problems_page
-from mkdocs.structure.files import File, Files
 
 #: The section the problems page ends with: the problems of ``syv-conductor-nodes``, which the core's reference can't
 #: list, since the core doesn't import its companions.
@@ -23,12 +21,8 @@ The nodes of `syv-conductor-nodes` fail with problems of their own, declared in 
 """
 
 
-def on_files(files: Files, config: Any) -> Files:
-    """Adds ``problems.md``, as ``python -m conductor.about problems`` prints it, then the ready-made nodes' kinds."""
-    files.append(File.generated(config, "problems.md", content=f"{problems_page()}\n\n{_NODES}"))
-    return files
-
-
-def on_page_markdown(markdown: str, **_: Any) -> str:
-    """Replaces each placeholder line of a page by what it stands for."""
-    return fill_placeholders(markdown)
+def write_problems(docs: Path) -> None:
+    """Writes ``problems.md`` into ``docs``, and fills in each ``<!-- problems: ... -->`` line of the pages there."""
+    (docs / "problems.md").write_text(f"{problems_page()}\n\n{_NODES}")
+    for page in docs.glob("*.md"):
+        page.write_text(fill_placeholders(page.read_text()))

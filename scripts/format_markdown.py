@@ -52,7 +52,7 @@ SETEXT_UNDERLINE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 THEMATIC_BREAK = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
 TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 LINK_DEFINITION = re.compile(r"^\s*\[[^\]]+\]:\s")
-ADMONITION = re.compile(r"^\s*:::")
+ADMONITION = re.compile(r"^\s*(:::|!!!|\?\?\?)")
 BLOCK_QUOTE = re.compile(r"^\s*>")
 HTML_START = re.compile(r"^\s*<")
 

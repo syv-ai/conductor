@@ -1,24 +1,21 @@
 # Serving runs over HTTP
 
-Some runs outlive a request. A node might ask a person to approve something, and the answer comes the next day. Or the server restarts halfway through a long run. For that, `syv-conductor-providers` gives you a FastAPI router that keeps runs in your database. You can start a run, follow its events, answer its questions, resume it and cancel it, with one server process or ten.
+With `syv-conductor-providers` you can serve your graphs from a FastAPI app, and keep every [run](glossary.md#run) in a database.
 
-[Many workers](many-workers.md) says what a kill, a deploy and a graph change do to the runs, and [Runs in your own database](runs-in-your-database.md) how to write a store.
+That's useful when a run takes longer than a request. Maybe a [node](glossary.md#node) asks a person to approve an invoice, and the answer comes the next day. Or your server restarts in the middle of a long run.
+
+You get routes to start a run, follow its events, answer its questions, go on with it and cancel it. They work the same with one server process or ten.
 
 ```bash
-uv add "syv-conductor-providers[fastapi]"
+uv add "syv-conductor-providers[fastapi]" uvicorn
 ```
 
-`conductor_providers` has the worker and the store, and `conductor_providers.fastapi` the routes. Only the routes need FastAPI: leave out `[fastapi]` if you call the worker from another framework, or from none.
-
-A worker keeps each run as a row in a store. `SqliteRunStore` is one that comes with the package, in a file that every process on the machine can share. For a database of your own, such as Postgres, or for columns of your own beside a run's, you [write a store](runs-in-your-database.md#writing-a-store): six small methods.
-
-The test suite runs this page as written: two uvicorn workers on one SQLite file, one of them killed mid-run, one shut down mid-run, and two answers sent to one run at once.
-
-**When to run your own instead.** The worker calls nodes in its own process, so it can't stop a `def` node that hangs, or cap the memory one takes. If you need that, run each run in a process of its own, which you can kill and limit. There, save `run.to_json()` before you start, so a kill before the first checkpoint loses no inputs. Then loop over `run.stream(checkpoint_every=5)`, save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`, and after a kill go on in a new process with `Run.from_json(saved, graph)`. The reference has the loop, under `python -m conductor.about events`.
+!!! tip
+    Only the routes need FastAPI. They are in `conductor_providers.fastapi`, and the rest is in `conductor_providers`. If you use another framework, or none, leave out `[fastapi]` and call the worker yourself.
 
 ## The smallest app
 
-You need three things: a store, which keeps the runs, a worker, which does the real work, and the router, which puts routes in front of it. Save this as `app.py`. It has one node, which asks a person to approve an invoice:
+Save this as `app.py`. It has one node, and that node asks a person to approve an invoice:
 
 ```python
 from collections.abc import AsyncGenerator, Callable
@@ -77,7 +74,30 @@ app = FastAPI()
 app.include_router(run_router(worker, metadata=run_metadata, run_filter=own_runs))
 ```
 
-A client starts a run by sending a graph. An editor would build one. Here, `make_graph` makes a graph of the one node, and this prints it as JSON, in a Python shell after `from app import approve`:
+There are three parts in it:
+
+- **The [store](glossary.md#store)** keeps the runs. `SqliteRunStore("runs.db")` keeps them in a SQLite file.
+- **The [worker](glossary.md#worker)** runs them. It gets its nodes from `nodes_for`.
+- **The router** puts HTTP routes in front of the worker.
+
+!!! warning
+    One of the routes is `POST /runs`, and it runs any graph that is sent to it, made of the nodes you offer. That's what you want when your users make graphs in an editor. But then [guard it](#who-may-run-any-graph).
+
+    Do you choose the graphs yourself? Then leave the router out, and write your own routes, as in [Approve invoices over HTTP](example-invoices.md).
+
+The lines marked `yours` are where your own login and your own nodes go. We'll come back to `run_metadata`, `own_runs` and `run_context` further down.
+
+### Start it
+
+```bash
+uv run uvicorn app:app
+```
+
+Open `http://localhost:8000/docs`, and you'll see all the routes in FastAPI's interactive docs.
+
+### Start a run
+
+A client starts a run by sending a [graph record](glossary.md#graph-record), which is a graph as JSON. Normally an editor makes it. Here, `make_graph` makes one of the single node. Run this in a Python shell, after `from app import approve`:
 
 ```python
 from conductor import make_graph
@@ -85,25 +105,57 @@ from conductor import make_graph
 print(make_graph(approve).model_dump_json())  # {"inputs":{"invoice":{}},"nodes":{"approve":{"node":"approve","inputs":{"invoice":{"graph_input":"invoice"}}}},"outputs":{"result":{"node":"approve","output":"result"}}}
 ```
 
-Start the app with `uvicorn app:app`, and drive a run with `curl`:
+Now send it, with a value for `invoice`:
 
 ```bash
 curl -X POST localhost:8000/runs -H 'content-type: application/json' -d '{"graph": {"inputs":{"invoice":{}},"nodes":{"approve":{"node":"approve","inputs":{"invoice":{"graph_input":"invoice"}}}},"outputs":{"result":{"node":"approve","output":"result"}}}, "inputs": {"invoice": "A-17"}}'
 # {"waiting": [], "outputs": null, ..., "id": "9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b", ..., "status": "running", ...}
+```
+
+You get the answer at once, and the run goes on in the background. Keep its `id`, and read the run:
+
+```bash
 RUN=9b2c6f1e4d3a4f0e8c7b6a5d4e3f2a1b  # the id you got
 curl localhost:8000/runs/$RUN
 # {"waiting": [{"loc": ["approve"], "node": "approve", "version": 1, "prompt": "Approve A-17?", ..., "id": "approve~cf7f06c9"}], ..., "status": "waiting", ...}
+```
+
+It's waiting for a person. You can stop the server now and start it again tomorrow, and the run is still there.
+
+### Answer it
+
+Send the answer under the question's `id`:
+
+```bash
 curl -X POST localhost:8000/runs/$RUN/answers -H 'content-type: application/json' -d '{"answers": {"approve~cf7f06c9": true}}'
 # {"waiting": [], ..., "status": "running", ...}
 curl localhost:8000/runs/$RUN
 # {"waiting": [], "outputs": {"result": true}, ..., "status": "complete", ...}
 ```
 
-A waiting id names the call (`approve`) and, after the `~`, the question it asked. To answer later, such as from a link in an email, keep the id without its `~` part, which answers whatever question waits on that call, or read the id from the run again when the person comes back: every id a waiting run lists can be answered, also after a deploy. A whole id you kept may be out of date by then. A deploy that changes the node's code gives the question a new id, even when it reads the same, and the run lists that one once it goes on. An answer by the old one is then refused as `answer_stale`, with the new id in `ctx.current`.
+And the run is done. 🎉
 
-### The SQLite store
+### Answer it much later
 
-`SqliteRunStore` makes the file and its tables if they aren't there. Keep the file on a local disk, since SQLite can't share one over a network. The table `runs` has a column for each field of a `StoredRun`, and `events` has `run_id`, `seq` and `body`. SQL of yours may read both, such as to list one user's runs by the `metadata` they keep:
+The id of a question has two parts. `approve` is the [call](glossary.md#call) that asks. What comes after the `~` stands for the question it asked.
+
+If you deploy a change to the node's code, the question gets a new id, even when it reads the same. Once the run goes on, it lists the new one. An answer under the old id is then refused as `answer_stale`, with the new id in `ctx.current`.
+
+So if the answer may come days later, such as from a link in an email, do one of these:
+
+- Keep the id without its `~` part, `approve`. It answers whatever question waits on that call.
+- Read the run again when the person comes back, and use the id it lists. Every id a waiting run lists can be answered, also after a deploy.
+
+## The SQLite store
+
+`SqliteRunStore` makes the file and its tables if they aren't there. Every process on the machine can share the file.
+
+!!! warning
+    Keep the file on a local disk. SQLite can't share one over a network.
+
+The runs are in a table called `runs`, with a column for each field of a `StoredRun`. The events are in `events`, with `run_id`, `seq` and `body`.
+
+You can read both with SQL of your own. This lists one user's runs:
 
 ```python
 import sqlite3
@@ -118,7 +170,7 @@ def runs_of(path: str, user: str) -> list[tuple[str, str]]:
         ).fetchall()
 ```
 
-Your SQL may also delete a run that isn't `running`. Delete its events with it, in one transaction. If they stay, a new run under the same id begins with the old run's events:
+You can also delete a run that isn't `running`. Delete its events in the same transaction. If you leave them, a new run under the same id begins with the old run's events:
 
 ```python
 def delete_run(path: str, run_id: str) -> bool:
@@ -134,13 +186,25 @@ def delete_run(path: str, run_id: str) -> bool:
 
 Leave every other write to the worker.
 
+!!! tip
+    Do you want your runs in Postgres, or beside columns of your own? Then you [write a store](runs-in-your-database.md#writing-a-store): a class with six small methods.
+
 ## Who sees which run
 
-Every run keeps some metadata: whatever you want to know about it later, such as who started it. The router asks your `metadata` dependency for it when a run starts, and writes it to the run once. Above, it is `{"user": "anna"}`.
+Every run keeps some **metadata**: whatever you want to know about it later, such as who started it.
 
-Your `run_filter` dependency decides which runs a request may open. It gives back a test of a run's metadata, and the router asks it on every route under `/runs/{id}`, on the row it reads to answer anyway. A run it turns away answers 404, just like an id that doesn't exist. So nobody learns about runs they may not see.
+In the app above, two dependencies take care of that:
 
-The metadata can be a pydantic model of yours instead of a dict. Here a run is seen by everyone in the team it was started in:
+- `metadata=run_metadata` gives the metadata of a new run. Here it's `{"user": "anna"}`. It's written once, when the run starts.
+- `run_filter=own_runs` decides which runs a request may open. It returns a function that takes a run's metadata and says yes or no.
+
+The router asks your filter on every route under `/runs/{id}`. A run it says no to is a 404, the same as an id that doesn't exist. So nobody finds out about runs they may not see.
+
+Neither of them has a default, since no rule is safe for every app.
+
+### Everyone in a team
+
+The metadata can be a pydantic model instead of a dict. Here everyone in a team sees the runs that were started in it:
 
 ```python
 from pydantic import BaseModel
@@ -159,9 +223,21 @@ def team_runs(member: Annotated[Member, Depends(current_member)]) -> Callable[[M
     return lambda started: started.team == member.team
 ```
 
-Make the worker with `metadata_type=Member`, so it reads the metadata back as a `Member`, and pass `metadata=current_member, run_filter=team_runs` to the router. `nodes_for` and `context` then get a `Member` too, which is how you give each team its own nodes.
+To use it:
 
-**Reading and steering.** The router asks `run_filter` the same question on each route, so it can't tell someone who may read a run from someone who may also answer, resume or cancel it. The request can: every route that starts or changes a run is a `POST`, and so are `/compile` and `/estimate`. With this guard, a member with no `may_steer` only reads:
+- Make the worker with `metadata_type=Member`, so it reads the metadata back as a `Member`.
+- Give the router `metadata=current_member, run_filter=team_runs`.
+
+Your `nodes_for` and `context` then get a `Member` too. That's how you give each team its own nodes.
+
+!!! note
+    The worker checks the metadata against `metadata_type` before it stores a run. The metadata comes from your own code, so a value of another type is a bug there, and the request ends as a 500 with pydantic's error in your log.
+
+### Some may only read
+
+The router asks `run_filter` the same question on every route. So the filter can't tell a person who may read a run from one who may also answer it or cancel it.
+
+But the request can. Every route that starts or changes a run is a `POST`, and so are `/compile` and `/estimate`. So with this dependency, a colleague without `may_steer` can only read:
 
 ```python
 from fastapi import HTTPException, Request
@@ -180,7 +256,7 @@ def only_reads_or_steers(request: Request, colleague: Annotated[Colleague, Depen
         raise HTTPException(403, "You may read these runs, not change them.")
 ```
 
-Give it to the router, in place of the line in `app.py`:
+Give it to the router, in place of the last line in `app.py`:
 
 ```python
 app.include_router(
@@ -188,9 +264,19 @@ app.include_router(
 )
 ```
 
-It guards that router alone, so give it to each router of yours that starts or changes runs too, as [Your own routes](#your-own-routes) does. If it depends on the run, such as its owner alone may cancel it, let `run_filter` take the `Request` too, and turn a `POST` away there: that answers 404.
+It guards that router alone. If you have [routes of your own](#your-own-routes) that start or change runs, give it to them too.
 
-A host with no logins gives every run empty metadata and lets everyone in:
+If the rule depends on the run, such as "only the owner may cancel it", let `run_filter` take the `Request` as well, and say no to a `POST` there. That's a 404.
+
+### Who may run any graph
+
+`POST /runs`, `/estimate`, `/compile` and `GET /nodes` aren't about a run that is there already, so your filter doesn't guard them. Whoever can reach `POST /runs` can run any graph made of the nodes you give them.
+
+Guard them the usual FastAPI way, with a dependency in the same `dependencies=`. And choose which nodes a request may use with `nodes_for`, which gets the request's metadata.
+
+### No logins
+
+If your app has no logins, give every run empty metadata, and let everyone in:
 
 ```python
 def no_metadata() -> dict[str, str]:
@@ -201,46 +287,87 @@ def every_run() -> Callable[[dict[str, str]], bool]:
     return lambda metadata: True
 ```
 
-Neither dependency has a default, since no rule is safe for every host. The worker checks the metadata against its `metadata_type` before it stores a run. Since the metadata comes from your own code, a value of another type is a bug there, and pydantic's error is raised as a 500.
-
-The routes that take any graph (`POST /runs`, `/estimate`, `/compile` and `/nodes`) run whatever nodes the graph names. Guard them the usual FastAPI way, with a dependency of yours in the same `dependencies=`. On those routes, the metadata picks the nodes the request may use, through `nodes_for`.
-
 ## The routes
-
-Every route under `/runs` but the events route answers with the run as it is after the call: its `id`, `metadata`, `status`, `cause`, `waiting`, `outputs`, `failed_calls`, `progress`, `refused` and `admitted`, which is `false` only for a run held [until you admit it](runs-in-your-database.md#starting-runs-when-you-choose). Its `metadata` is the JSON the run keeps, whatever type you gave the worker. If a node of yours has `Policy(on_failure="skip")`, show `failed_calls` beside the `outputs`: the run is `complete` though those calls failed.
 
 | Route | What it does |
 |---|---|
 | `GET /nodes` | The nodes this request may use, as an editor's palette shows them. |
-| `POST /compile` | Compiles a graph record and describes it, with every problem. Nothing runs. |
-| `POST /runs` | Starts a run of `{"graph", "inputs"}`. With `"previous": run_id`, the run reuses that run's work. |
-| `POST /estimate` | Says how many calls that run would make, calling only the nodes that cost nothing. A call that reuses the work of a `previous` run is counted as `finished`, and its question still waiting as `waiting`. Nothing is stored. |
-| `GET /runs/{id}` | The run, as of when it last stopped, or as of its last checkpoint while it runs. Its outputs show once it is `complete`. |
-| `GET /runs/{id}/events` | The run's events, as server-sent events, from whichever worker runs it. See [Following a run](#following-a-run). |
-| `POST /runs/{id}/answers` | Answers what waits, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
-| `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined` with `answer_declined`, for good: a later answer or decline is refused. |
-| `POST /runs/{id}/resume` | Goes on with a run that ended early, or starts one that was stored and not started yet. A run already running is left as it is, and so is one [held until you admit it](runs-in-your-database.md#starting-runs-when-you-choose). So is one that waits, or that is `complete`, `cancelled` or `declined`. `{"max_items": n}` gives a run that ended early a new item limit, and `{"max_items": null}` removes the limit; any other run refuses both. Left out, the run keeps the limit it has. |
-| `POST /runs/{id}/again` | A new run of the same graph with some inputs changed, as `{"inputs": {...}}`. What didn't change isn't called again, but for the nodes `"forget": ["fetch"]` names, one inside a subgraph as `"round/notes"`. |
-| `POST /runs/{id}/cancel` | Ends the run `cancelled`, for good. `{"reason": ...}` says why. See [Cancelling a run](#cancelling-a-run). |
+| `POST /compile` | Checks a graph record and describes it, with every [problem](glossary.md#problem). Nothing runs. |
+| `POST /estimate` | Says how many calls a run would make. See [Estimating a run](#estimating-a-run). |
+| `POST /runs` | Starts a run of `{"graph", "inputs"}`. With `"previous": run_id`, it [reuses](glossary.md#reuse) that run's work. |
+| `GET /runs/{id}` | The run as it is now. |
+| `GET /runs/{id}/events` | The run's events, as they happen. See [Following a run](#following-a-run). |
+| `POST /runs/{id}/answers` | Answers questions, as `{"answers": {waiting_id: value}}`, and goes on with the run. |
+| `POST /runs/{id}/declines` | Declines one question, as `{"waiting_id": ..., "reason": ...}`. The run ends `declined`, for good, with the cause `answer_declined`. |
+| `POST /runs/{id}/resume` | Goes on with a run that ended early. See [Going on with a run](#going-on-with-a-run). |
+| `POST /runs/{id}/again` | Starts a new run of the same graph with some inputs changed. See [Running it again](#running-it-again). |
+| `POST /runs/{id}/cancel` | Ends the run `cancelled`, for good. See [Cancelling a run](#cancelling-a-run). |
 
-Each body is JSON, sent with `content-type: application/json`, and is read strictly: a key it doesn't have, a key written twice, or a value of another type is a 422, and nothing is written. So the inputs or the answers sent bare, with no `inputs` or `answers` around them, are refused too.
+### What you get back
 
-Text that isn't JSON, or that writes a key twice, is refused before your own dependencies are called. So a caller who isn't logged in gets the 422 for such a body, and your 401 for any other.
+Every route under `/runs`, but the one for events, gives you the run as it is after the call. A `POST` gives it with a 202, since the run may go on after you have your answer:
 
-The app's OpenAPI page names every body and answer. A client you generate from it has a type for the graph (`GraphRecord`), for a run (`RunView`), for what a refusal says (`Problem`), and for the events (`Event`, a union told apart by `type`).
+- `id`, and `metadata` as the JSON the run keeps, whatever type you gave the worker.
+- `status`, and `cause`, the problem that ended the run, if one did.
+- `waiting`: the questions that wait for a person. Each one also has all the inputs of the node that asks, so give that node only what the person may see.
+- `outputs`, once the run is `complete`.
+- `failed_calls`: the calls that failed without ending the run.
+- `progress`: how far it is.
+- `refused`: answers that were sent while the run was running, and that it turned down.
+- `admitted`, which is `false` only for a run that waits [until you let it start](runs-in-your-database.md#starting-runs-when-you-choose).
 
-With `openapi-typescript`, pass `--default-non-nullable=false`. Without it, a graph you write must have every key with a default, such as a node's `version` and `off`. With it, the few keys of an answer that have a default, such as a problem's `loc`, are typed as optional too, though they are always sent.
+A running run is saved every few seconds, and you see it as of its last save.
+
+!!! warning
+    If one of your nodes has `Policy(on_failure="skip")`, show `failed_calls` beside the `outputs`. The run is `complete`, even though those calls failed.
+
+### What you send
+
+Each body is JSON, sent with `content-type: application/json`.
+
+It's read strictly. An unknown key, a key written twice, or a value of the wrong type is a 422, and nothing is written. So if you send the answers bare, without `{"answers": ...}` around them, you are told.
+
+!!! info
+    Text that isn't JSON, or that writes a key twice, is refused before your own dependencies are called. So a caller who isn't logged in gets a 422 for such a body, and your 401 for any other.
+
+### Estimating a run
+
+`POST /estimate` takes the same body as `POST /runs`, and tells you how many calls that run would make. It calls only the nodes that cost nothing, and nothing is stored.
+
+With a `previous` run, a call that reuses its work is counted as `finished`, and a question that still waits as `waiting`.
+
+### Going on with a run
+
+`POST /runs/{id}/resume` goes on with a run that `failed`, was `stopped` or has `timed_out`. Calls that are done aren't made again. It also starts a run that was stored and not started yet.
+
+Any other run is left as it is, and you get it back: one that is running already, one that waits, one that is over for good, and one [held until you admit it](runs-in-your-database.md#starting-runs-when-you-choose).
+
+A run that was `stopped` hit its limit on the number of items. You can change the limit in the body:
+
+- `{"max_items": 500}` gives it a new limit.
+- `{"max_items": null}` removes the limit.
+- With no `max_items`, it keeps the one it has.
+
+Only a run that ended early takes a new limit. Any other run refuses it with a 409.
+
+### Running it again
+
+`POST /runs/{id}/again` takes the inputs you want to change, as `{"inputs": {"invoice": "A-18"}}`, and starts a new run. What didn't change isn't called again.
+
+If you want a node to be called again anyway, name it in `forget`, as `{"forget": ["fetch"]}`. A node inside a [subgraph](glossary.md#subgraph) is named by its path, `"round/notes"`.
 
 ### Following a run
 
-In a browser, an `EventSource` follows a run. Each message is one event, and its `data` is the event's JSON:
+In a browser, an `EventSource` follows a run. Each message is one [event](glossary.md#event), and its `data` is the event's JSON:
 
 ```js
 const source = new EventSource(`/runs/${id}/events`);
 source.onmessage = (message) => show(JSON.parse(message.data));  // yours: draw the event
 ```
 
-The stream ends when the run stops running. The browser then opens it again by itself after a few seconds, and goes on after the last event it got. What it gets depends on the run:
+It doesn't matter which worker runs the run.
+
+The stream ends when the run stops running. The browser opens it again by itself after a few seconds, and goes on after the last event it got. What happens then depends on the run:
 
 | The run is | The browser gets | And then |
 |---|---|---|
@@ -249,36 +376,106 @@ The stream ends when the run stops running. The browser then opens it again by i
 | `failed`, `stopped` or `timed_out` | nothing new | asks again, since a resume may go on with the run |
 | `complete`, `cancelled` or `declined` | a 204 | stops for good, since no more events will come |
 
-So a page that answers a question does nothing more: it keeps the `EventSource` it has, and the run's next events come within seconds. So they do on every other page that follows the run. To show them at once, or if you closed the stream at its `run_end`, open a new `EventSource`. It begins again at the run's first event, so clear what you drew.
+So when a person answers a question on your page, you don't have to do anything more. The page keeps its `EventSource`, and the next events come within seconds, there and on every other page that follows the run.
 
-A client that reads the stream another way opens it again with the header `Last-Event-ID`, the `id` of the last event it got, and stops at a 204.
+If you want them at once, call `source.close()` and open a new `EventSource`. Do that too if you closed the stream at its `run_end`. It begins at the run's first event, so clear what you drew.
 
-The events route forwards each stored event's JSON as it is, the values your nodes `emit` included. Your nodes choose what they emit, so you own how large those values are and who may see them: if two readers of one run may see different things, follow `worker.events` in a [route of your own](#your-own-routes) and filter there.
+!!! note
+    A client that isn't a browser does the same by hand. It opens the stream again with the header `Last-Event-ID`, set to the `id` of the last event it got, and stops when it gets a 204.
 
-Answers and declines sent while a worker is running a run are queued and given to the run when it stops, in the order they came, and so are those sent to a run a worker handed back with replies still queued. A running run no worker holds with nothing queued, such as one just stored, takes them at once. The route still answers 202, with the run `running`. Only an answer, or a reason, that can't be written as JSON is refused at once, with the same 422 a run that isn't running gives it. One the run turns down then shows up in the run's `refused`, by its waiting id. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken, and what a run whose resume call raised does with what it had queued.
+!!! warning
+    The events are sent as they were stored, with the values your nodes `emit`. You decide how large those values are and who may see them. If two people may see different things in one run, follow `worker.events` in [a route of your own](#your-own-routes), and filter there.
 
-A decline sent while a worker resumes the run is taken when the resume call stops. When its question waits, it also stops that call before its next node call, as a cancel does, so no more nodes are called for a run that will end `declined`. The worker that holds the run hears it at once, and one sent to another worker at the holder's next checkpoint or lease renewal. You don't need to send `POST /runs/{id}/cancel` beside it.
+### Answering a run that is running
+
+A run can ask one person while its other nodes are still working. So an answer may arrive while the run is running.
+
+The answer is then queued, and you get the run back, still `running`. When the run stops, it gets everything in the queue, in the order it came.
+
+If it turns an answer down, you find it in the run's `refused`, by its waiting id.
+
+A decline is queued the same way. When its question waits, the decline also stops the run before its next node call, so no more nodes are called for a run that will end `declined`. You don't have to send a cancel too. If another worker has the run, it hears about the decline the next time it saves the run or renews its hold on it.
+
+!!! info
+    An answer that can't be written as JSON is a 422 at once, and so is such a reason. A running run that no worker has taken yet, such as one that was just stored, takes an answer at once if nothing is queued. `python -m conductor.about answers-and-declines` has the rest of the queue's rules, such as which of two replies to one question is taken.
 
 ### Cancelling a run
 
-A cancel asks a running run to stop before its next node call. The run ends `cancelled`, for good: nothing waits in it, and a later answer or decline is refused, as for a declined run. Every call's outcome is kept, so `again` starts a new run that reuses them.
+`POST /runs/{id}/cancel` ends a run for good. Nothing waits in it any more, and a later answer or decline is refused. You can say why, with `{"reason": "Wrong invoice"}`, or send no body. If the run is over for good already, nothing changes.
 
-- **A run no worker holds, with nothing queued,** ends `cancelled` here and now: a waiting run, one that failed, stopped or timed out, a held one, and a running one no worker has taken yet. No worker resumes it for the cancel.
-- **A run that answers `running` here** ends `cancelled`, however its last calls go, and also if it completes first. Sent to another worker, a cancel is heard at the holding worker's next checkpoint or lease renewal, so calls may still be made until then.
-- **A pending cancel wins over answers.** Those queued beside it, before or after it, are kept on the run if the run can be loaded, and it ends `cancelled` all the same. Of a cancel and a decline, the one sent first wins, also only if the run can be loaded: if it can't, it ends `cancelled`, with every queued reply in `refused`.
-- **The reason** is kept in `ctx.reason` of the run's `run_cancelled`, in its cause and its `run_end`. The body may be left out; one with another key, or a `reason` that isn't text, is a 422. While a cancel is pending, a second one keeps the first one's reason.
+The calls it made are kept, so `again` can start a new run that reuses them.
+
+- **If no worker is running it**, such as a run that waits or has failed, it ends `cancelled` here and now.
+- **If a worker is running it**, you get it back as `running`. The worker stops it before its next node call, and then it ends `cancelled`, also if its last call fails, or if it gets done first.
+
+The reason is in the `ctx.reason` of the run's `cause`, and in its `run_end` event.
+
+??? note "The finer points"
+    - If another worker has the run, it hears about the cancel the next time it saves the run or renews its hold on it. Calls may still be made until then.
+    - A cancel wins over the answers in the queue, whether they came before or after it. They are kept on the run, and it ends `cancelled` all the same.
+    - Of a cancel and a decline, the one sent first wins.
+    - If the run can't be loaded, it ends `cancelled`, with everything queued in `refused`, also a decline that was sent first.
+    - If you cancel twice, the first reason is kept.
+    - A handed-back run with answers still in its queue is cancelled the way a running one is.
+
+### A client made from the OpenAPI page
+
+The app's OpenAPI page has every body and answer. So a client you generate from it has types for the graph (`GraphRecord`), a run (`RunView`), a refusal (`Problem`) and the events (`Event`, a union told apart by `type`).
+
+!!! tip
+    With `openapi-typescript`, pass `--default-non-nullable=false`. Without it, a graph you write must have every key that has a default, such as a node's `version` and `off`. With it, a few keys you read, such as a problem's `loc`, are typed as optional, though they are always sent.
 
 ## When a call is refused
 
-Every refusal has the shape of FastAPI's own 422: `{"detail": [{"type", "loc", "msg", "ctx"}, ...]}`, where an error of FastAPI's with nothing in its `ctx` leaves it out. None quotes what the request sent: a body or a header FastAPI refuses is answered without pydantic's `input`, the value it refused. Each route's OpenAPI entry declares the refusals it can answer with, as a list of `Problem`. A missing run, or one the filter hides, is a 404, `unknown_run`. When that run is the `previous` of `POST /runs` or `POST /estimate`, its `loc` is `["body", "previous"]`, and for the run of the route itself `["path", "run_id"]`. Giving a new item limit to a run that didn't end early is a 409. Everything else is a 422: a graph that doesn't compile, inputs it refuses, a wrong answer. Those problems are conductor's own, listed on the [problems page](problems.md). A body of the wrong shape is refused by FastAPI with pydantic's types, a graph record in it too, such as `extra_forbidden` at `["body", "graph", "nodes", "shout", "foo"]`. One that isn't JSON is `json_invalid`, and one that writes a key twice, such as two nodes with one id, is `repeated_key`, both at `["body"]`. So is a `previous` run that can't be loaded on this request's nodes. Its problems are the ones `Run.from_json` gives for its saved run, at `["body", "previous", ...]`, such as `saved_run_unreadable` for a saved run someone edited.
+A refusal looks like FastAPI's own 422:
 
-A refusal's `loc` is the path in the JSON you sent, with `body` in front as FastAPI writes it: `["body", "graph", "nodes", "shout", "inputs", "mark"]`, `["body", "inputs", "text"]`, or `["body", "answers", "approve~cf7f06c9"]`. A run you name by its id may no longer load, such as after a deploy that took out a node its graph has. The place in that run then comes after the id: `["path", "run_id", "nodes", "shout"]`, or `["body", "previous", "nodes", "shout"]`. The problems `POST /compile` answers with are the graph's own, so their `loc` is the path in the record, with no `body`.
+```json
+{"detail": [{"type": "...", "loc": ["..."], "msg": "...", "ctx": {}}]}
+```
 
-The worker's own problems are in `SERVING_PROBLEMS`:
+`type` is for your code, `msg` is for people, and `loc` says where the mistake is.
+
+| Status | When |
+|---|---|
+| 404 | The run isn't there, or your filter says no to it: `unknown_run` |
+| 409 | You gave a new item limit to a run that didn't end early: `new_item_limit_not_taken` |
+| 422 | Everything else: a graph that doesn't compile, inputs it refuses, a wrong answer, a body of the wrong shape |
+
+No refusal quotes the value you sent.
+
+### Where the mistake is
+
+`loc` is the path in the JSON you sent, with `body` in front, as FastAPI writes it:
+
+- `["body", "graph", "nodes", "shout", "inputs", "mark"]`: the input `mark` of the node `shout`.
+- `["body", "inputs", "text"]`: the value for the graph's input `text`.
+- `["body", "answers", "approve~cf7f06c9"]`: an answer.
+- `["path", "run_id"]`: the id in the address. For a `previous` run it's `["body", "previous"]`.
+
+Sometimes a run you name by its id no longer loads, such as after a deploy that took out a node its graph has. The place in that run then comes after the id: `["path", "run_id", "nodes", "shout"]`, or `["body", "previous", "nodes", "shout"]`.
+
+!!! note
+    The problems in the answer of `POST /compile` aren't a refusal. They are about the graph itself, so their `loc` is the path in the graph record, with no `body`.
+
+### What type it has
+
+Most types are conductor's own, and the [problems page](problems.md) lists them.
+
+A body of the wrong shape is refused by FastAPI, with pydantic's types. That goes for the graph in it too, such as `extra_forbidden` at `["body", "graph", "nodes", "shout", "foo"]`. FastAPI's own errors leave out `ctx` when there is nothing in it.
+
+A body that isn't JSON is `json_invalid`. One that writes a key twice, such as two nodes with one id, is `repeated_key`. Both are at `["body"]`.
+
+If a `previous` run can't be loaded with this request's nodes, you get the problems `Run.from_json` gives for it, such as `saved_run_unreadable` for a saved run someone has edited.
+
+The worker has a few problems of its own, in `SERVING_PROBLEMS`:
 
 <!-- problems: conductor_providers.SERVING_PROBLEMS -->
 
-To show people [your own words](OVERVIEW.md#in-your-own-words), give them to one catalogue of all the problems a run can have. A run's view and its events keep conductor's `msg`, so word a problem where you show it:
+### Say it in your own words
+
+To show people [your own words](OVERVIEW.md#in-your-own-words), join the catalogues of all the problems a run can have, and reword the ones you want.
+
+A run and its events keep conductor's `msg`, so you word a problem where you show it:
 
 ```python
 import conductor_nodes
@@ -296,9 +493,17 @@ def why_it_stopped(view: RunView) -> str | None:
 
 ## What a node gets
 
-A node that takes the run's context as its first parameter gets what your `context` yields. It is an async context manager, as FastAPI's `lifespan` is. The worker enters it as `context(run_id, metadata, stop)`, with the run's id, its metadata and a stop event, each time it resumes the run, on whichever worker that is. It leaves it once the nodes are done. A function that can't take those three is refused with a `TypeError` when the worker is made.
+A node can ask for the run's [context](glossary.md#context): things it needs that don't belong in the graph. On a server, you make it in the worker's `context`.
 
-So you can open a session for a run, on your app's event loop, and close it after:
+It's an async context manager, like FastAPI's `lifespan`. The worker calls it each time it goes on with a run, with three things:
+
+- `run_id`, the run's id.
+- `metadata`, the run's metadata.
+- `stop`, an event that is set when the run should stop.
+
+What you `yield` is what your nodes get. What comes after the `yield` happens once the nodes are done.
+
+So you can open an HTTP client for a run, and have it closed after:
 
 ```python
 import httpx
@@ -327,9 +532,19 @@ fetching_worker = Worker(
 )
 ```
 
-What `context` raises, as it opens or as it closes, ends the run `failed` with `raised_outside_a_node`, and a resume tries again. The calls it made are kept. It runs on the event loop, so await what it reads, or read it with `asyncio.to_thread`. `nodes_for` is a plain function the worker calls on a thread, so it may read your database. Several calls can run at once, so a cache it keeps must be safe to use from several threads.
+If your `context` raises, the run ends `failed` with `raised_outside_a_node`. The calls it has made are kept, and a resume tries again.
 
-A `def` node is called on a thread. Few connections may be used from another thread than the one that made them, so give such a node a way to connect, and let it open its own:
+!!! tip
+    `context` runs on the event loop, so `await` what it reads, or read it with `asyncio.to_thread`.
+
+    `nodes_for` is a plain function, and the worker calls it on a thread, so it may read your database directly. Several calls can run at once, so a cache in it must be safe to use from several threads.
+
+!!! info
+    A `context` that can't take those three arguments is refused with a `TypeError` when you make the worker.
+
+### A database connection in a `def` node
+
+A `def` node is called on a thread. Few connections may be used from another thread than the one that made them. So give the node a way to connect, and let it open its own:
 
 ```python
 import sqlite3
@@ -344,7 +559,11 @@ def count_runs(ctx: Context[HostContext], status: str) -> int:
         return count
 ```
 
-A cancel stops a run before its next node call, and cancels the calls of `async def` nodes that are going on ([how a node is stopped](writing-nodes.md#calling-an-async-client)). A call of a `def` node runs to its end. For a slow one that costs money, such as a language model streaming its reply, read the stop event. The worker sets it when the run is cancelled, when a decline of a question that waits is queued, or when another worker takes the run over.
+### Stop a slow node
+
+When a run is cancelled, no new calls are made, and the calls of `async def` nodes that are going on are cancelled ([how a node is stopped](nodes-context.md#calling-an-async-client)).
+
+But a `def` node runs to its end. If it's slow and costs money, such as a language model that streams its reply, look at the stop event between the steps:
 
 ```python
 from collections.abc import Iterator
@@ -367,13 +586,20 @@ def reply(ctx: Context[HostContext], prompt: str) -> str:
     return " ".join(chunks)
 ```
 
-Raise when you stop, and never return what you have so far. A value a node returns is kept, so a resume wouldn't call the node again.
+The event is also set when a question that waits is declined, and when this worker loses the run to another. It isn't set when your server shuts down: the worker waits for the calls going on, and keeps what they return.
+
+!!! warning
+    Raise when you stop. Never return what you have so far: a value a node returns is kept, so a resume wouldn't call the node again.
 
 ### The run's id
 
-Tracing, a usage record per run and a failure log each need the run's id. Your `context` is given it, as `RunView.id` has it, and the smallest app above puts it in the context, so a node reads `ctx.run_id`. An estimate is no stored run, and calls no `context`. While a worker resumes a run, `current_run_id()` gives the id too: in your `context`, in `nodes_for` called for that run, and in every node call, on whatever thread conductor makes it. Everywhere else, such as in `/estimate`, it is `None`.
+You need the run's id for tracing, for a usage record, or for a log of failures. The app above puts it in the context, so a node reads `ctx.run_id`. It's the same id the routes give.
 
-To see it in your logs, add `run_id_filter` to your log handler. Every record the handler gets then carries `record.run_id`: the worker's, conductor's and your nodes' own, `None` outside a resume call.
+Where nothing gives you the id, such as in `nodes_for` or a library your nodes call, `current_run_id()` does. It works in your `context`, in `nodes_for` and in every node call while a worker goes on with a run. Everywhere else it's `None`.
+
+That includes `/estimate`. An estimate isn't a stored run, and it doesn't call your `context`.
+
+To get the id in your logs, add `run_id_filter` to your log handler:
 
 ```python
 import logging
@@ -386,9 +612,13 @@ handler.setFormatter(logging.Formatter("%(levelname)s %(name)s run=%(run_id)s %(
 logging.getLogger("my_app").addHandler(handler)  # yours: the root logger, to tag every record
 ```
 
+Every record the handler gets now has `record.run_id`: the worker's, conductor's and your nodes' own. It's `None` for what is logged while no worker is going on with a run, such as in a route of yours, also when the line is about a run. There, give it yourself: `extra={"run_id": run_id}`.
+
 ## Your own routes
 
-The router is a thin layer over the `Worker`, and you can call the worker from routes of your own. Here is a route that offers a saved graph by name, so an end user fills in its inputs and never sends a graph:
+The router is a thin layer over the `Worker`. You can call the worker from routes of your own.
+
+Say you want to offer a few saved graphs by name. The user fills in the inputs, and never sends a graph:
 
 ```python
 from conductor import GraphRecord
@@ -415,15 +645,51 @@ async def start_saved_graph(
 app.include_router(own_routes)
 ```
 
-Its body is `{"inputs": {...}}`, as `embed=True` says. **A refusal names the argument, and says `path`, `query` or `body` by where the request has that name, in that order, so give each parameter the name of the argument you hand it to, and no parameter of a mount prefix the name of a key of the body.** Here a wrong value is at `["body", "inputs", "text"]`, and a saved graph that no longer compiles at `["path", "graph", "nodes", "shout"]`: the argument, then the place in what it names. With `Body()` alone, the body would be the inputs themselves, and no `inputs` would be in it. A route that reads a run by `{id}` and calls `worker.read(id, ...)` would answer `["body", "run_id"]`, so call it `{run_id}`.
+The body is `{"inputs": {...}}`, because of `embed=True`. The run it starts is read, answered and followed through the router's routes.
 
-Every method that changes a run also goes on with it: `create` and `again` store a run and start it, and `answer`, `decline`, `cancel` and `admit` write the change and then resume the run, if it is to go on and no other worker has it. Each returns the run as it is then. Another worker's sweep may take the run between the write and the resume, and may even have finished it, so `create` can return a run that is `complete` already. If your store fails between the two, the call still returns the run, and a sweep takes it.
+There is no `try` in it. When the worker refuses a call, it raises conductor's `InvalidCallError`, and `RefusalRoute` turns that into [the same refusal](#when-a-call-is-refused) as the router's.
 
-To write a run in a database transaction of your own, use [`worker.writes`](runs-in-your-database.md#one-table-the-hosts-writes-in-its-own-transaction), which only works the write out: apply it, commit, and then go on with the run. A process that never serves, such as a script that only queues runs, stores them the same way: `await store.create(worker.writes.create(...))`. The next sweep of any serving worker starts a run stored so, within a third of the `lease` (10 seconds by default).
+!!! tip
+    If you have routes of your own and don't include the router, enter `worker.serving()` in your app's lifespan. The router does it for you. A worker that isn't serving refuses to start a run, since nothing would pick the run up later.
 
-The worker refuses a call with conductor's `InvalidCallError`. `RefusalRoute`, the route class of the router's own routes, answers it on your routes the same way, as [When a call is refused](#when-a-call-is-refused) says, so the route above has no `try`. It reads a JSON body as the router does too, and declares the 422 on your OpenAPI page. So a route of yours may take a graph as a parameter, `record: GraphRecord`, and a key written twice in it is refused. A route that calls `await request.json()` itself gets the same: a body it can't read is the 422, not an error to catch. An `HTTPException` of your own, such as the 404 for a name with no saved graph, passes through as you wrote it: its `detail` is your text, not a list of problems. An `InvalidCallError` is also pydantic's `ValidationError`, so a route that catches pydantic's errors itself catches `InvalidCallError` first. A route that runs a graph itself and reads `run.outputs` gets conductor's `RunError` when a node fails. That is no refusal, so it is a 500, and the client sees nothing of the node's exception. The run this route starts is read, answered and followed through the router's routes.
+### Name parameters like the worker does
 
-Every worker method that acts on a run takes the run's id, and returns the run as it is after the call. Each of them takes your run filter as `allows=`, as the router passes it, and turns away a run the request may not see. So do `create` and `estimate`, which test it on a `previous` run, if you give one. With no logins, pass `allows=lambda metadata: True`. Following a run's events takes two steps: awaiting `worker.events(...)` checks the run, so a run that isn't there is refused before you start, and then you iterate what it gives. It gives `None` when you have the last event of a run that ended for good, which the router answers with a 204:
+A refusal's `loc` begins with the name of the worker's argument. `RefusalRoute` looks for that name in your request, first in the path, then in the query, and else says `body`.
+
+So give each parameter the name of the argument you hand it to. In the route above:
+
+- A wrong value is at `["body", "inputs", "text"]`.
+- A saved graph that no longer compiles is at `["path", "graph", "nodes", "shout"]`.
+
+A route that reads a run by `{id}` would answer `["body", "run_id"]` for a run that isn't there. Call it `{run_id}`, and it's `["path", "run_id"]`.
+
+For the same reason, don't give a parameter in a mount prefix the name of a key in a body.
+
+!!! note "More about `RefusalRoute`"
+    - It reads a JSON body as the router does. So a route can take `record: GraphRecord`, and a key written twice in it is refused. That also goes for a route that calls `await request.json()` itself.
+    - It puts the 422 on your OpenAPI page.
+    - An `HTTPException` of yours, such as the 404 above, goes through as you wrote it.
+    - `InvalidCallError` is also pydantic's `ValidationError`. If you catch pydantic's errors yourself, catch `InvalidCallError` first.
+    - If your route runs a graph itself and a node fails, `run.outputs` raises `RunError`. That's a 500, and the client sees nothing of the node's exception.
+
+### What the worker's methods do
+
+`create` and `again` store a new run and start it. `answer`, `decline`, `cancel` and `admit` write the change, and then go on with the run if there is more to do.
+
+They don't wait for the run to get done. You get the run as it is then, and it goes on in the background. If another worker was quick to take it, it may even be `complete` already.
+
+Each method that acts on a run takes the run's id, and your filter as `allows=`. It's required, so you can't forget it. `create` and `estimate` take it too, for a `previous` run. With no logins, pass `allows=lambda metadata: True`.
+
+If your store fails after the write and before the start, you still get the run, and a worker picks it up later.
+
+!!! tip
+    Do you want to create a run in the same database transaction as your own rows? Don't call `worker.create` there, since it starts the run before you commit. Use [`worker.writes`](runs-in-your-database.md#your-writes).
+
+    A script that only queues runs can do the same: `await store.create(worker.writes.create(...))`. A serving worker picks the run up within a third of its `lease`, so 10 seconds by default.
+
+### Follow the events
+
+This takes two steps. First you await `worker.events(...)`, which checks that the run is there and may be seen. Then you loop over what you get:
 
 ```python
 async def print_events(run_id: str, after: int = -1) -> None:
@@ -434,7 +700,11 @@ async def print_events(run_id: str, after: int = -1) -> None:
         print(number, body)
 ```
 
-A view has the graph's outputs, and only once the run is complete. To see what each node gave, one [inside a subgraph](subgraphs.md#finding-what-happened-inside) too, also in a run that waits or failed, load the run itself. It is a `Run`, compiled on the nodes of its metadata, and as of the last checkpoint while a worker resumes it:
+`None` means the run has ended for good and you have its last event. The router answers that with a 204.
+
+### See what each node gave
+
+What the routes give has the graph's outputs, and only once the run is complete. If you want what each node gave, also while the run waits or after it failed, load the run itself:
 
 ```python
 async def steps(run_id: str) -> dict[str, dict[str, object]]:
@@ -442,11 +712,18 @@ async def steps(run_id: str) -> dict[str, dict[str, object]]:
     return run.results  # by node id, or a path such as "round/notes", then by output name
 ```
 
-It reads the whole run, which can be megabytes, so use `worker.read` for a run's status, what waits in it and its outputs. What you load is a copy: `run.resume()` on it calls nodes and stores nothing.
+This works for a node [inside a subgraph](subgraphs.md#finding-what-happened-inside) too. While a worker is running the run, you get it as of its last save.
 
-Enter `worker.serving()` in your app's lifespan, as the router does for you. A worker that never served refuses to start or resume a run, since nothing of its own would ever pick the run up. In a test, that means FastAPI's `TestClient` goes in a `with` block: `with TestClient(app) as client:` starts the app, and a `TestClient` without `with` never does.
+It reads the whole run, which can be megabytes. For the status, the questions and the outputs, use `worker.read`.
 
-A test that runs inside a transaction it never commits, such as a savepoint per test, can't serve: a sweep or a background task on another connection would never see its rows. Write the run with `worker.writes` and your store, then call `resume_here(worker, run_id)` from `conductor_providers.testing`. It takes the run as a sweep would, once its lease has run out, and resumes it in the test's own task, on the worker's store, until it stops running. It starts no background task, no sweep and no lease renewal, and leaves the row and its events as a serving worker leaves them. It raises what the store raises, rather than logging it.
+!!! note
+    What you load is a copy. If you call `run.resume()` on it, nodes are called, and nothing is stored.
+
+## Testing
+
+In a test, use FastAPI's `TestClient` in a `with` block: `with TestClient(app) as client:`. That starts the app, and the worker with it. Without `with`, the worker never serves, and starting a run is an error that says so.
+
+Some tests run inside a transaction that is never committed, such as a savepoint per test. A serving worker can't see those rows, since it uses another connection. So don't serve there. Write the run with `worker.writes` and your store, and take it on with `resume_here`:
 
 ```python
 from conductor_providers.testing import resume_here
@@ -461,3 +738,32 @@ async def approve_in_a_test(store: SqliteRunStore, graph: GraphRecord, inputs: d
     assert write is not None and await store.update("r1", write.rev, write.changes, write.event)
     return await resume_here(worker, "r1")  # complete
 ```
+
+`resume_here` runs the run in the test's own task, on the worker's store, until the run stops. It leaves the same row and the same events as a serving worker does. If the store raises, it raises too.
+
+It takes a run only when a worker may take it, as when it's new or was just answered.
+
+## When to run your own instead
+
+The worker calls your nodes in its own process. So it can't stop a `def` node that hangs, and it can't limit how much memory one uses.
+
+If you need that, run each run in a process of its own, which you can kill and limit:
+
+1. Save `run.to_json()` before you start. Then a kill loses no inputs.
+2. Loop over `run.stream(checkpoint_every=5)`, and save `event.run.to_json()` at each `run_checkpoint` and at the `run_end`.
+3. After a kill, go on in a new process with `Run.from_json(saved, graph)`.
+
+`python -m conductor.about events` has the loop, under "Saving a stream".
+
+## Recap
+
+- A store keeps the runs, a worker runs them, and `run_router` gives you the routes.
+- Your `metadata` and `run_filter` decide who sees which run.
+- A page follows a run with an `EventSource`, and sends answers with a `POST`.
+- Your `context` gives the nodes what they need, for as long as the run is being worked on.
+- The worker has the same methods for routes of your own.
+
+Next, see what happens when you run [many workers](many-workers.md), or keep the [runs in your own database](runs-in-your-database.md).
+
+!!! info
+    The tests of conductor run the app on this page as it's written, with two workers on one SQLite file. One is killed in the middle of a run, one is shut down in the middle of a run, and two answers are sent to one run at once.

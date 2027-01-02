@@ -4,6 +4,8 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
+- **The docs are a site, with new pages.** There is a page to get started with, a page on working with a coding agent, three whole examples (approving invoices over HTTP, a table from a pile of documents, and a support agent that asks before it refunds) and a glossary. Every page is rewritten in plain words, and the guide to writing nodes is now ten pages. Each page is also there as Markdown, listed in the site's `llms.txt`.
+
 ## [5.1.0]
 
 - **Nodes are tools of a Pydantic AI agent, with the new package `syv-conductor-ai` (additive).** It is built on Pydantic AI. `Agent(model, toolsets=[NodeToolset(registry, ["price", "refund"])])` gives the model a tool for each node and subgraph you name. A wrong argument goes back to the model, a complete one gives it `{"outputs": {...}, "failed_calls": []}`, which the tool's `return_schema` describes, a failed run tells it why, and a node that raises `Ask` pauses the agent with the saved run in its `DeferredToolRequests`. `tool_result(run)` makes of the answered run what the agent goes on with. Under the `CodeMode` of pydantic-ai-harness, such a node stays a tool outside the model's code, so that its question is asked. It needs `pydantic-ai-slim>=2.85,<3`. `syv-conductor[ai]` installs it, and `syv-conductor[all]` now does too. The guide is `docs/agents.md`, and `docs/agent-chat.md` is a whole chat over HTTP.
