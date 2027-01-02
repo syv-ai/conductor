@@ -403,6 +403,11 @@ Do you show people your own text in place of conductor's? Then `reword`, which w
 
 `words(problem, name=...)` puts your title in place of `{graph_input}` or `{input}`. So write `{graph_input}` for `{name}` in a kind of your own that is about a graph input.
 
+Two things to look at when you show a problem:
+
+- **Which title do you give as `name`?** If `problem.ctx` has a `graph_input`, it's the title of that graph input. So don't take it from `problem.loc`, which can be the node's input that reads it, as in `unknown_graph_input` and `graph_input_used_two_ways`.
+- **Do you show where it is?** `unknown_output` and `unknown_source_node` say which output is wrong, and only `loc` says what reads it. So if two edges have the same mistake, they have the same sentence. Put the place in front, such as the titles of the node and its input.
+
 To find the types in your code, and in files of texts, search for them:
 
 ```bash
