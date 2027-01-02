@@ -4,11 +4,12 @@ All notable changes to `syv-conductor`, `syv-conductor-nodes`, `syv-conductor-pr
 
 ## [Unreleased]
 
+- **A guide to language models in a graph, and two new sections in the guide to agents.** "A model in your graph" shows a node that asks a model, why to retry on the agent and not in the node's `Policy`, how to count the cost, a node whose model, answer and tools the user picks, and a model that asks a person. "Nodes as an agent's tools" now shows a tool whose run a job makes, after a person has looked its inputs over, and tools that come with a skill.
+
 ## [5.2.0]
 
 - **An app can see why a tool's run failed (additive, `syv-conductor-ai`).** The model is told of a failure by its message alone. The `ToolFailed` that a tool of a `NodeToolset` raises now has the `RunError` as its `__cause__`, with the run's own problem in `problems`. So a toolset of yours around it can end the agent's run when a node has a bug, or when a service is down, and let the model go on when a node said no. See "Stop the agent when a tool fails" in the guide.
 - **The docs are a site, https://syv-ai.github.io/conductor/, with new pages.** There is a page to get started with, a page on working with a coding agent, three whole examples (approving invoices over HTTP, a table from a pile of documents, and a support agent that asks before it refunds) and a glossary. Every page is rewritten in plain words, and the guide to writing nodes is now ten pages. Each page is also there as Markdown, listed in the site's `llms.txt`.
-- **A guide to language models in a graph, and two new sections in the guide to agents.** "A model in your graph" shows a node that asks a model, why to retry on the agent and not in the node's `Policy`, how to count the cost, a node whose model, answer and tools the user picks, and a model that asks a person. "Nodes as an agent's tools" now shows a tool whose run a job makes, after a person has looked its inputs over, and tools that come with a skill.
 
 ## [5.1.0]
 
