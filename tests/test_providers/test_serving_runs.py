@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from signal import Signals
-from subprocess import Popen
+from subprocess import PIPE, Popen
 from types import ModuleType
 from typing import Any
 
@@ -94,7 +94,7 @@ class Worker:
             [
                 sys.executable,
                 "-m",
-                "uvicorn",
+                "uvicorn_for_a_test",
                 "served_app:app",
                 "--port",
                 str(self.port),
@@ -103,6 +103,8 @@ class Worker:
             ],
             cwd=directory,
             env=env,
+            # open for as long as this process is there
+            stdin=PIPE,
         )
         self.client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{self.port}", timeout=30)
 
@@ -265,6 +267,16 @@ def served(tmp_path: Path) -> Served:
     return Served(tmp_path)
 
 
+def test_a_server_ends_when_the_test_run_that_started_it_is_gone(served: Served) -> None:
+    worker = served.worker()
+    assert worker.process.stdin is not None
+
+    # as the system does for a process that is killed
+    worker.process.stdin.close()
+
+    assert worker.process.wait(10) == 1
+
+
 def test_the_pages_curl_steps_take_its_node_to_a_complete_run(served: Served) -> None:
     """Each body is the one the page shows, the waiting id in it included, so a reader can paste every step."""
     steps = PAGE.read_text().partition("RUN=")
@@ -329,11 +341,11 @@ def test_a_run_started_on_one_worker_is_followed_read_and_answered_on_the_other(
             assert await a.frames(run_id) == seen  # a follower that comes late gets every event
 
             (waiting_call,) = (await b.read(run_id))["waiting"]
-            assert (
-                await b.client.post(
-                    f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
-                )
-            ).json()["status"] == "running"
+            answered = await b.client.post(
+                f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
+            )
+            # the other worker may have taken the run and completed it by now
+            assert answered.json()["status"] in ("running", "complete")
             done = await a.until_status(run_id, "complete")
             assert done["outputs"] == {"result": True}
             assert served.calls == ["gate"]  # the gate node that already ran isn't called again
@@ -745,7 +757,8 @@ def test_the_pages_own_route_starts_a_saved_graph_that_either_worker_then_serves
             answered = await b.client.post(
                 f"/runs/{run_id}/answers", json={"answers": {waiting_call["id"]: True}}
             )
-            assert answered.json()["status"] == "running"
+            # the other worker may have taken the run and completed it by now
+            assert answered.json()["status"] in ("running", "complete")
             assert (await a.until_status(run_id, "complete"))["outputs"] == {"result": [True]}
             assert served.calls == ["after"]
             assert (await a.client.post("/saved/nope/runs", json={"inputs": {}})).status_code == 404
